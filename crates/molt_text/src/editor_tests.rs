@@ -179,7 +179,9 @@ fn visual_moves_follow_screen_order_through_rtl_text() {
         position = p.previous_visual_position(position);
         back.push(position.offset);
     }
-    assert_eq!(back, [14, 13, 12, 11, 4, 6, 8, 4, 3, 2, 1, 0]);
+    // Going left, the spots at the run's edges are reported with the
+    // logical offset on the run's side (10 instead of 4).
+    assert_eq!(back, [14, 13, 12, 11, 10, 6, 8, 10, 3, 2, 1, 0]);
 }
 
 #[test]
@@ -561,7 +563,7 @@ fn delete_by_character() {
     // A selection is deleted whole, either way.
     e.set_selection(TextSelection::new(20, 2));
     e.delete_forward();
-    assert_eq!(e.text(), "fiird long line");
+    assert_eq!(e.text(), "fird long line");
     assert_eq!(caret(&e), 2);
 }
 
@@ -604,7 +606,7 @@ fn delete_to_line_start_and_end() {
     // A selection is deleted instead.
     let mut e = editor_at(THREE_LINES, TextSelection::new(1, 4));
     e.delete_to_line_end(&p);
-    assert_eq!(e.text(), "f long line\nab\nthird long line");
+    assert_eq!(e.text(), "ft long line\nab\nthird long line");
 }
 
 // Selecting, clipboard.

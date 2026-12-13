@@ -585,8 +585,10 @@ impl TextEditor {
     }
 
     /// Removes the selected text and returns it, for the clipboard. `None`,
-    /// changing nothing, for a caret or when obscured.
+    /// changing only the clamping of the value, for a caret or when
+    /// obscured.
     pub fn cut(&mut self) -> Option<String> {
+        self.begin();
         let text = self.copy()?;
         self.delete_selection();
         Some(text)
