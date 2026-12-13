@@ -257,3 +257,174 @@ impl GestureRecognizer for DoubleTapGestureRecognizer {
         self.reset(cx);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use molt_core::Offset;
+
+    use super::*;
+    use crate::test_util::{ms, names};
+    use crate::{GestureSystem, RecognizerId, TapGestureRecognizer, TestPointer};
+
+    fn system() -> (GestureSystem, RecognizerId, RecognizerId) {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let double = system.add_recognizer(Box::new(DoubleTapGestureRecognizer::new()));
+        (system, tap, double)
+    }
+
+    fn assert_clean(system: &GestureSystem) {
+        assert!(system.arena().is_empty(), "arena leak: {:?}", system.arena());
+        assert!(!system.has_routes());
+        assert_eq!(system.next_deadline(), None);
+    }
+
+    #[test]
+    fn single_tap_waits_for_the_double_tap_timeout() {
+        let (mut system, tap, double) = system();
+        let mut p = TestPointer::new(1);
+        assert!(system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, double]).is_empty());
+        assert!(system.pointer_event(&p.up(ms(50))).is_empty());
+        // The first tap's arena is held until the timeout.
+        assert!(system.arena().is_held(p.pointer));
+        assert_eq!(system.next_deadline(), Some(ms(350)));
+        assert!(system.advance_time(ms(349)).is_empty());
+        let out = system.advance_time(ms(350));
+        assert_eq!(names(&out), vec![(tap, "TapDown"), (tap, "TapUp"), (tap, "Tap")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn two_quick_taps_make_a_double_tap() {
+        let (mut system, tap, double) = system();
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::new(10.0, 10.0), ms(0)), &[tap, double]);
+        system.pointer_event(&p1.up(ms(50)));
+        let out = system.pointer_down(&p2.down(Offset::new(20.0, 20.0), ms(150)), &[tap, double]);
+        assert_eq!(names(&out), vec![(double, "DoubleTapDown")]);
+        assert_eq!(
+            out[0].1,
+            GestureEvent::DoubleTapDown(TapDownDetails {
+                global_position: Offset::new(20.0, 20.0),
+                local_position: Offset::new(20.0, 20.0),
+                kind: Some(crate::PointerDeviceKind::Touch),
+            })
+        );
+        let out = system.pointer_event(&p2.up(ms(200)));
+        assert_eq!(names(&out), vec![(double, "DoubleTap")]);
+        assert!(system.advance_time(ms(1000)).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn late_second_tap_makes_two_single_taps() {
+        let (mut system, tap, double) = system();
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &[tap, double]);
+        system.pointer_event(&p1.up(ms(50)));
+        // The down at 400 first fires the timeout due at 350.
+        let out = system.pointer_down(&p2.down(Offset::ZERO, ms(400)), &[tap, double]);
+        assert_eq!(names(&out), vec![(tap, "TapDown"), (tap, "TapUp"), (tap, "Tap")]);
+        assert!(system.pointer_event(&p2.up(ms(450))).is_empty());
+        let out = system.advance_time(ms(750));
+        assert_eq!(names(&out), vec![(tap, "TapDown"), (tap, "TapUp"), (tap, "Tap")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn far_second_tap_drops_the_first_tap() {
+        // Flutter's behavior: the far second tap is ignored by the double tap
+        // recognizer and wins on its own at once, while the tap recognizer
+        // drops the first, unresolved tap when the second pointer goes down.
+        let (mut system, tap, double) = system();
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &[tap, double]);
+        system.pointer_event(&p1.up(ms(50)));
+        let out = system.pointer_down(&p2.down(Offset::new(150.0, 0.0), ms(150)), &[tap, double]);
+        assert_eq!(names(&out), vec![(tap, "TapDown")]);
+        let out = system.pointer_event(&p2.up(ms(200)));
+        assert_eq!(names(&out), vec![(tap, "TapUp"), (tap, "Tap")]);
+        let GestureEvent::TapUp { details, .. } = out[0].1 else {
+            panic!("expected tap up");
+        };
+        assert_eq!(details.global_position, Offset::new(150.0, 0.0));
+        assert!(system.advance_time(ms(350)).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn too_quick_second_tap_restarts() {
+        let (mut system, tap, double) = system();
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &[tap, double]);
+        system.pointer_event(&p1.up(ms(10)));
+        // 30 ms after the first down: under the 40 ms minimum. No double tap
+        // down; the second tap becomes a new first tap.
+        assert!(system.pointer_down(&p2.down(Offset::ZERO, ms(30)), &[tap, double]).is_empty());
+        assert!(system.pointer_event(&p2.up(ms(40))).is_empty());
+        assert_eq!(system.next_deadline(), Some(ms(340)));
+        let out = system.advance_time(ms(340));
+        assert_eq!(names(&out), vec![(tap, "TapDown"), (tap, "TapUp"), (tap, "Tap")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn second_tap_moving_away_cancels() {
+        let (mut system, tap, double) = system();
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &[tap, double]);
+        system.pointer_event(&p1.up(ms(50)));
+        system.pointer_down(&p2.down(Offset::ZERO, ms(150)), &[tap, double]);
+        let out = system.pointer_event(&p2.move_to(Offset::new(30.0, 0.0), ms(160)));
+        assert_eq!(names(&out), vec![(double, "DoubleTapCancel")]);
+        assert!(system.pointer_event(&p2.up(ms(170))).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn second_tap_cancel_cancels_the_double_tap() {
+        let (mut system, tap, double) = system();
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &[tap, double]);
+        system.pointer_event(&p1.up(ms(50)));
+        system.pointer_down(&p2.down(Offset::ZERO, ms(150)), &[tap, double]);
+        let out = system.pointer_event(&p2.cancel(ms(160)));
+        assert_eq!(names(&out), vec![(double, "DoubleTapCancel")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn double_tap_alone() {
+        let mut system = GestureSystem::new();
+        let double = system.add_recognizer(Box::new(DoubleTapGestureRecognizer::new()));
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &[double]);
+        system.pointer_event(&p1.up(ms(50)));
+        system.pointer_down(&p2.down(Offset::ZERO, ms(100)), &[double]);
+        let out = system.pointer_event(&p2.up(ms(120)));
+        assert_eq!(names(&out), vec![(double, "DoubleTap")]);
+        assert_clean(&system);
+        // A single tap that times out says nothing.
+        let mut p3 = TestPointer::new(3);
+        system.pointer_down(&p3.down(Offset::ZERO, ms(1000)), &[double]);
+        system.pointer_event(&p3.up(ms(1010)));
+        assert!(system.advance_time(ms(2000)).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn secondary_button_is_not_a_double_tap() {
+        let (mut system, tap, double) = system();
+        let mut p = TestPointer::new(1).with_buttons(PointerButtons::SECONDARY);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, double]);
+        assert!(system.pointer_event(&p.up(ms(10))).is_empty());
+        assert_clean(&system);
+    }
+}

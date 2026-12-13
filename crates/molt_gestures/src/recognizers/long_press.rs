@@ -302,3 +302,163 @@ impl PrimaryPointer for LongPressGestureRecognizer {
         self.check_long_press_start(cx);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use molt_core::Offset;
+
+    use super::*;
+    use crate::test_util::{close, ms, names};
+    use crate::{GestureSystem, RecognizerId, TapGestureRecognizer, TestPointer};
+
+    fn system() -> (GestureSystem, RecognizerId, RecognizerId) {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let long = system.add_recognizer(Box::new(LongPressGestureRecognizer::new()));
+        (system, tap, long)
+    }
+
+    fn assert_clean(system: &GestureSystem) {
+        assert!(system.arena().is_empty(), "arena leak: {:?}", system.arena());
+        assert!(!system.has_routes());
+        assert_eq!(system.next_deadline(), None);
+    }
+
+    #[test]
+    fn holding_past_the_timeout_is_a_long_press() {
+        let (mut system, tap, long) = system();
+        let mut p = TestPointer::new(1);
+        let out = system.pointer_down(&p.down(Offset::new(5.0, 5.0), ms(0)), &[tap, long]);
+        assert_eq!(names(&out), vec![(long, "LongPressDown")]);
+        assert_eq!(names(&system.advance_time(ms(100))), vec![(tap, "TapDown")]);
+        assert_eq!(system.next_deadline(), Some(ms(500)));
+        let out = system.advance_time(ms(500));
+        assert_eq!(
+            names(&out),
+            vec![(tap, "TapCancel"), (long, "LongPressStart"), (long, "LongPress")]
+        );
+        assert_eq!(
+            out[1].1,
+            GestureEvent::LongPressStart {
+                button: GestureButton::Primary,
+                details: LongPressStartDetails {
+                    global_position: Offset::new(5.0, 5.0),
+                    local_position: Offset::new(5.0, 5.0),
+                },
+            }
+        );
+        // Moving far after acceptance is allowed (no post-accept slop).
+        let out = system.pointer_event(&p.move_to(Offset::new(105.0, 5.0), ms(600)));
+        assert_eq!(names(&out), vec![(long, "LongPressMoveUpdate")]);
+        let GestureEvent::LongPressMoveUpdate { details, .. } = out[0].1 else {
+            panic!("expected move update");
+        };
+        assert_eq!(details.offset_from_origin, Offset::new(100.0, 0.0));
+        let out = system.pointer_event(&p.up(ms(700)));
+        assert_eq!(names(&out), vec![(long, "LongPressEnd"), (long, "LongPressUp")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn releasing_early_is_a_tap() {
+        let (mut system, tap, long) = system();
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, long]);
+        assert_eq!(names(&system.advance_time(ms(100))), vec![(tap, "TapDown")]);
+        let out = system.pointer_event(&p.up(ms(200)));
+        assert_eq!(names(&out), vec![(long, "LongPressCancel"), (tap, "TapUp"), (tap, "Tap")]);
+        assert!(system.advance_time(ms(1000)).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn moving_past_slop_before_the_timeout_cancels() {
+        let mut system = GestureSystem::new();
+        let long = system.add_recognizer(Box::new(LongPressGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[long]);
+        let out = system.pointer_event(&p.move_to(Offset::new(0.0, 19.0), ms(100)));
+        assert_eq!(names(&out), vec![(long, "LongPressCancel")]);
+        assert_eq!(system.next_deadline(), None);
+        assert!(system.advance_time(ms(600)).is_empty());
+        assert!(system.pointer_event(&p.up(ms(700))).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn end_reports_velocity() {
+        let mut system = GestureSystem::new();
+        let long = system.add_recognizer(Box::new(LongPressGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[long]);
+        system.advance_time(ms(500));
+        for i in 1..=5_u32 {
+            system.pointer_event(&p.move_to(Offset::new(10.0 * f64::from(i), 0.0), ms(500 + u64::from(i) * 10)));
+        }
+        let out = system.pointer_event(&p.up(ms(550)));
+        let GestureEvent::LongPressEnd { details, .. } = out[0].1 else {
+            panic!("expected long press end, got {out:?}");
+        };
+        assert!(close(details.velocity.pixels_per_second.dx, 1000.0, 1e-6), "{details:?}");
+        assert_eq!(details.global_position, Offset::new(50.0, 0.0));
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn cancel_before_and_after_acceptance() {
+        let mut system = GestureSystem::new();
+        let long = system.add_recognizer(Box::new(LongPressGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[long]);
+        let out = system.pointer_event(&p.cancel(ms(100)));
+        assert_eq!(names(&out), vec![(long, "LongPressCancel")]);
+        assert_clean(&system);
+
+        // As in Flutter, a cancel after the start still reports a cancel.
+        let mut p = TestPointer::new(2);
+        system.pointer_down(&p.down(Offset::ZERO, ms(1000)), &[long]);
+        system.advance_time(ms(1500));
+        let out = system.pointer_event(&p.cancel(ms(1600)));
+        assert_eq!(names(&out), vec![(long, "LongPressCancel")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn secondary_long_press_and_custom_duration() {
+        let mut system = GestureSystem::new();
+        let long = system.add_recognizer(Box::new(
+            LongPressGestureRecognizer::new()
+                .with_buttons(PointerButtons::SECONDARY)
+                .with_duration(ms(200)),
+        ));
+        let mut primary = TestPointer::new(1);
+        system.pointer_down(&primary.down(Offset::ZERO, ms(0)), &[long]);
+        assert!(system.advance_time(ms(300)).is_empty());
+        system.pointer_event(&primary.up(ms(310)));
+
+        let mut p = TestPointer::new(2).with_buttons(PointerButtons::SECONDARY);
+        system.pointer_down(&p.down(Offset::ZERO, ms(400)), &[long]);
+        assert_eq!(system.next_deadline(), Some(ms(600)));
+        let out = system.advance_time(ms(600));
+        assert_eq!(names(&out), vec![(long, "LongPressStart"), (long, "LongPress")]);
+        assert!(out.iter().all(|(_, e)| e.button() == Some(GestureButton::Secondary)));
+        let out = system.pointer_event(&p.up(ms(650)));
+        assert_eq!(names(&out), vec![(long, "LongPressEnd"), (long, "LongPressUp")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn button_change_before_acceptance_cancels() {
+        let mut system = GestureSystem::new();
+        let long = system.add_recognizer(Box::new(LongPressGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[long]);
+        let mv = p
+            .move_to(Offset::new(1.0, 0.0), ms(10))
+            .with_buttons(PointerButtons::PRIMARY | PointerButtons::SECONDARY);
+        assert_eq!(names(&system.pointer_event(&mv)), vec![(long, "LongPressCancel")]);
+        assert!(system.advance_time(ms(600)).is_empty());
+        system.pointer_event(&p.up(ms(700)));
+        assert_clean(&system);
+    }
+}

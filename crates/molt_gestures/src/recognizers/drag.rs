@@ -645,3 +645,458 @@ impl<A: DragAxis> OneSequence for DragGestureRecognizer<A> {
         self.state = DragState::Ready;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use molt_core::{Affine, Offset};
+
+    use super::*;
+    use crate::test_util::{close, ms, names, of};
+    use crate::{GestureEvents, GestureSystem, RecognizerId, TapGestureRecognizer, TestPointer};
+
+    fn assert_clean(system: &GestureSystem) {
+        assert!(system.arena().is_empty(), "arena leak: {:?}", system.arena());
+        assert!(!system.has_routes());
+        assert_eq!(system.next_deadline(), None);
+    }
+
+    fn tap_and_vertical(behavior: DragStartBehavior) -> (GestureSystem, RecognizerId, RecognizerId) {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let drag = system.add_recognizer(Box::new(
+            VerticalDragGestureRecognizer::new().with_drag_start_behavior(behavior),
+        ));
+        (system, tap, drag)
+    }
+
+    fn update(event: &GestureEvent) -> DragUpdateDetails {
+        match event {
+            GestureEvent::DragUpdate(d) => *d,
+            other => panic!("expected drag update, got {other:?}"),
+        }
+    }
+
+    fn end(events: &GestureEvents) -> DragEndDetails {
+        match events.last().map(|(_, e)| *e) {
+            Some(GestureEvent::DragEnd(d)) => d,
+            other => panic!("expected drag end, got {other:?}"),
+        }
+    }
+
+    /// Moves down by 10 px every 10 ms from `from` to `to` (inclusive), in ms.
+    fn steady_moves(system: &mut GestureSystem, p: &mut TestPointer, from: u64, to: u64) -> GestureEvents {
+        let mut out = Vec::new();
+        let mut t = from;
+        while t <= to {
+            out.extend(system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(t))));
+            t += 10;
+        }
+        out
+    }
+
+    #[test]
+    fn small_move_then_up_is_a_tap() {
+        let (mut system, tap, drag) = tap_and_vertical(DragStartBehavior::Start);
+        let mut p = TestPointer::new(1);
+        let out = system.pointer_down(&p.down(Offset::new(100.0, 100.0), ms(0)), &[tap, drag]);
+        assert_eq!(names(&out), vec![(drag, "DragDown")]);
+        assert!(system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(20))).is_empty());
+        let out = system.pointer_event(&p.up(ms(40)));
+        assert_eq!(
+            names(&out),
+            vec![(drag, "DragCancel"), (tap, "TapDown"), (tap, "TapUp"), (tap, "Tap")]
+        );
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn moving_past_slop_is_a_drag_with_start_behavior() {
+        let (mut system, tap, drag) = tap_and_vertical(DragStartBehavior::Start);
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::new(100.0, 100.0), ms(0)), &[tap, drag]);
+        assert_eq!(names(&system.advance_time(ms(100))), vec![(tap, "TapDown")]);
+        assert!(system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(110))).is_empty());
+        let out = system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(120)));
+        assert_eq!(names(&out), vec![(tap, "TapCancel"), (drag, "DragStart")]);
+        assert_eq!(
+            out[1].1,
+            GestureEvent::DragStart(DragStartDetails {
+                source_time_stamp: Some(ms(120)),
+                global_position: Offset::new(100.0, 120.0),
+                local_position: Offset::new(100.0, 120.0),
+                kind: Some(PointerDeviceKind::Touch),
+            })
+        );
+        let out = steady_moves(&mut system, &mut p, 130, 200);
+        assert_eq!(out.len(), 8);
+        for (i, (id, e)) in out.iter().enumerate() {
+            assert_eq!(*id, drag);
+            let u = update(e);
+            assert_eq!(u.delta, Offset::new(0.0, 10.0));
+            assert_eq!(u.primary_delta, Some(10.0));
+            let y = 130.0 + 10.0 * f64::from(u32::try_from(i).unwrap());
+            assert_eq!(u.global_position, Offset::new(100.0, y));
+        }
+        let out = system.pointer_event(&p.up(ms(200)));
+        assert_eq!(names(&out), vec![(drag, "DragEnd")]);
+        let e = end(&out);
+        assert!(close(e.velocity.pixels_per_second.dy, 1000.0, 1e-6), "{e:?}");
+        assert_eq!(e.velocity.pixels_per_second.dx, 0.0);
+        assert!(close(e.primary_velocity.unwrap(), 1000.0, 1e-6));
+        assert_eq!(e.global_position, Offset::new(100.0, 200.0));
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn down_behavior_reports_the_slop_as_first_update() {
+        let (mut system, tap, drag) = tap_and_vertical(DragStartBehavior::Down);
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::new(100.0, 100.0), ms(0)), &[tap, drag]);
+        system.pointer_event(&p.move_by(Offset::new(3.0, 10.0), ms(10)));
+        let out = system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(20)));
+        assert_eq!(names(&out), vec![(drag, "DragStart"), (drag, "DragUpdate")]);
+        let GestureEvent::DragStart(start) = out[0].1 else {
+            panic!("expected start");
+        };
+        assert_eq!(start.global_position, Offset::new(100.0, 100.0));
+        let u = update(&out[1].1);
+        // Only the axis part of the pending movement, at the corrected position.
+        assert_eq!(u.delta, Offset::new(0.0, 20.0));
+        assert_eq!(u.primary_delta, Some(20.0));
+        assert_eq!(u.global_position, Offset::new(100.0, 120.0));
+        assert_eq!(u.source_time_stamp, Some(ms(20)));
+    }
+
+    #[test]
+    fn upward_drag_has_negative_velocity() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::new(0.0, 500.0), ms(0)), &[tap, drag]);
+        for i in 1..=10_u64 {
+            system.pointer_event(&p.move_by(Offset::new(0.0, -15.0), ms(i * 10)));
+        }
+        let out = system.pointer_event(&p.up(ms(105)));
+        let e = end(&out);
+        assert!(close(e.velocity.pixels_per_second.dy, -1500.0, 1e-6), "{e:?}");
+        assert!(close(e.primary_velocity.unwrap(), -1500.0, 1e-6));
+    }
+
+    #[test]
+    fn slow_or_stopped_drags_are_not_flings() {
+        // 1 px every 10 ms: 100 px/s is above the minimum velocity, but the
+        // 100 ms window covers under 18 px, so it is not a fling.
+        let mut system = GestureSystem::new();
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[drag]);
+        for i in 1..=30_u64 {
+            system.pointer_event(&p.move_by(Offset::new(0.0, 1.0), ms(i * 10)));
+        }
+        let e = end(&system.pointer_event(&p.up(ms(300))));
+        assert_eq!(e.velocity, Velocity::ZERO);
+        assert_eq!(e.primary_velocity, Some(0.0));
+
+        // Fast, then holding still for more than 40 ms before lifting.
+        let mut p = TestPointer::new(2);
+        system.pointer_down(&p.down(Offset::ZERO, ms(1000)), &[drag]);
+        for i in 1..=10_u64 {
+            system.pointer_event(&p.move_by(Offset::new(0.0, 20.0), ms(1000 + i * 10)));
+        }
+        let e = end(&system.pointer_event(&p.up(ms(1141))));
+        assert_eq!(e.velocity, Velocity::ZERO);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn fling_velocity_is_clamped() {
+        let mut system = GestureSystem::new();
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[drag]);
+        for i in 1..=5_u64 {
+            // 20000 px/s.
+            system.pointer_event(&p.move_by(Offset::new(0.0, 200.0), ms(i * 10)));
+        }
+        let e = end(&system.pointer_event(&p.up(ms(50))));
+        assert_eq!(e.velocity.pixels_per_second, Offset::new(0.0, MAX_FLING_VELOCITY));
+        assert_eq!(e.primary_velocity, Some(MAX_FLING_VELOCITY));
+    }
+
+    #[test]
+    fn larger_movement_axis_wins() {
+        let mut system = GestureSystem::new();
+        let vertical = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let horizontal = system.add_recognizer(Box::new(HorizontalDragGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        let out = system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[vertical, horizontal]);
+        assert_eq!(names(&out), vec![(vertical, "DragDown"), (horizontal, "DragDown")]);
+        let out = system.pointer_event(&p.move_by(Offset::new(20.0, 5.0), ms(10)));
+        // The loser only reports the cancel of its pending drag.
+        assert_eq!(names(&out), vec![(vertical, "DragCancel"), (horizontal, "DragStart")]);
+        let out = system.pointer_event(&p.move_by(Offset::new(7.0, 30.0), ms(20)));
+        assert_eq!(names(&out), vec![(horizontal, "DragUpdate")]);
+        assert_eq!(update(&out[0].1).delta, Offset::new(7.0, 0.0));
+        let out = system.pointer_event(&p.up(ms(30)));
+        assert_eq!(names(&out), vec![(horizontal, "DragEnd")]);
+        assert_clean(&system);
+
+        let mut p = TestPointer::new(2);
+        system.pointer_down(&p.down(Offset::ZERO, ms(100)), &[vertical, horizontal]);
+        let out = system.pointer_event(&p.move_by(Offset::new(5.0, -20.0), ms(110)));
+        assert_eq!(names(&out), vec![(horizontal, "DragCancel"), (vertical, "DragStart")]);
+        let mut out = system.pointer_event(&p.move_by(Offset::new(5.0, -5.0), ms(120)));
+        assert_eq!(update(&out[0].1).primary_delta, Some(-5.0));
+        out.extend(system.pointer_event(&p.up(ms(130))));
+        assert!(of(&out, horizontal).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn movement_back_along_the_axis_cancels_out() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, drag]);
+        // +15 then -15 then +15: the signed distance never exceeds 18, so the
+        // drag does not accept. The tap is rejected by the first move only
+        // when the distance from the down position exceeds its slop, which
+        // it does not either.
+        for (i, dy) in [15.0, -15.0, 15.0].iter().enumerate() {
+            let t = ms(10 * (u64::try_from(i).unwrap() + 1));
+            assert!(system.pointer_event(&p.move_by(Offset::new(0.0, *dy), t)).is_empty());
+        }
+        let out = system.pointer_event(&p.up(ms(50)));
+        assert_eq!(names(&out)[0], (drag, "DragCancel"));
+        assert_eq!(names(&out)[3], (tap, "Tap"));
+    }
+
+    #[test]
+    fn pan_alone_starts_on_down_and_ends_on_up() {
+        let mut system = GestureSystem::new();
+        let pan = system.add_recognizer(Box::new(PanGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        let out = system.pointer_down(&p.down(Offset::new(5.0, 6.0), ms(0)), &[pan]);
+        assert_eq!(names(&out), vec![(pan, "DragDown"), (pan, "DragStart")]);
+        assert_eq!(
+            out[1].1,
+            GestureEvent::DragStart(DragStartDetails {
+                source_time_stamp: Some(ms(0)),
+                global_position: Offset::new(5.0, 6.0),
+                local_position: Offset::new(5.0, 6.0),
+                kind: Some(PointerDeviceKind::Touch),
+            })
+        );
+        let out = system.pointer_event(&p.up(ms(10)));
+        assert_eq!(
+            out,
+            vec![(
+                pan,
+                GestureEvent::DragEnd(DragEndDetails {
+                    velocity: Velocity::ZERO,
+                    primary_velocity: Some(0.0),
+                    global_position: Offset::new(5.0, 6.0),
+                    local_position: Offset::new(5.0, 6.0),
+                })
+            )]
+        );
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn pan_updates_in_both_axes_and_flings_diagonally() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let pan = system.add_recognizer(Box::new(PanGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, pan]);
+        // The pan slop is 36: 30 px rejects the tap but does not reach the
+        // pan's slop. The pan then wins by default as the sole member, after
+        // the event, and starts where the pointer is.
+        let out = system.pointer_event(&p.move_by(Offset::new(30.0, 0.0), ms(10)));
+        assert_eq!(names(&out), vec![(pan, "DragStart")]);
+        let out = system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(20)));
+        assert_eq!(names(&out), vec![(pan, "DragUpdate")]);
+        let u = update(&out[0].1);
+        assert_eq!(u.delta, Offset::new(0.0, 10.0));
+        assert_eq!(u.primary_delta, None);
+        // Long enough that the 100 ms window holds only the steady part.
+        for i in 3..=14_u64 {
+            system.pointer_event(&p.move_by(Offset::new(30.0, 40.0), ms(i * 10)));
+        }
+        let e = end(&system.pointer_event(&p.up(ms(140))));
+        assert!(close(e.velocity.pixels_per_second.dx, 3000.0, 1e-6), "{e:?}");
+        assert!(close(e.velocity.pixels_per_second.dy, 4000.0, 1e-6), "{e:?}");
+        assert_eq!(e.primary_velocity, None);
+    }
+
+    #[test]
+    fn pan_won_by_default_starts_right_away() {
+        // With a tap competitor the pan wins once the tap leaves.
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let pan = system.add_recognizer(Box::new(PanGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, pan]);
+        let out = system.pointer_event(&p.move_by(Offset::new(19.0, 0.0), ms(10)));
+        // Tap rejected; the pan wins by default after the event.
+        assert_eq!(names(&out), vec![(pan, "DragStart")]);
+        let GestureEvent::DragStart(start) = out[0].1 else {
+            panic!("expected start");
+        };
+        assert_eq!(start.global_position, Offset::new(19.0, 0.0));
+    }
+
+    #[test]
+    fn mouse_pan_uses_the_precise_slop() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let vertical = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let mut p = TestPointer::new(1).with_device(PointerDeviceKind::Mouse);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, vertical]);
+        // The drag's slop is the mouse hit slop (1); the tap keeps the touch
+        // slop and loses only because the drag claims the arena.
+        let out = system.pointer_event(&p.move_by(Offset::new(0.0, 1.5), ms(10)));
+        assert_eq!(names(&out), vec![(vertical, "DragStart")]);
+        assert!(system.pointer_event(&p.up(ms(20))).iter().all(|(id, _)| *id == vertical));
+        let _ = tap;
+    }
+
+    #[test]
+    fn latest_pointer_moves_the_drag() {
+        let mut system = GestureSystem::new();
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &[drag]);
+        let out = system.pointer_event(&p1.move_by(Offset::new(0.0, 10.0), ms(10)));
+        assert_eq!(update(&out[0].1).delta, Offset::new(0.0, 10.0));
+        assert!(system.pointer_down(&p2.down(Offset::new(50.0, 0.0), ms(20)), &[drag]).is_empty());
+        // The first pointer no longer moves the drag.
+        assert!(system.pointer_event(&p1.move_by(Offset::new(0.0, 10.0), ms(30))).is_empty());
+        let out = system.pointer_event(&p2.move_by(Offset::new(0.0, 5.0), ms(40)));
+        assert_eq!(update(&out[0].1).delta, Offset::new(0.0, 5.0));
+        assert!(system.pointer_event(&p2.up(ms(50))).is_empty());
+        // Back to the first pointer.
+        let out = system.pointer_event(&p1.move_by(Offset::new(0.0, 7.0), ms(60)));
+        assert_eq!(update(&out[0].1).delta, Offset::new(0.0, 7.0));
+        let out = system.pointer_event(&p1.up(ms(70)));
+        assert_eq!(names(&out), vec![(drag, "DragEnd")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn sum_all_pointers_adds_movement() {
+        let mut system = GestureSystem::new();
+        let mut recognizer = VerticalDragGestureRecognizer::new();
+        recognizer.multitouch_drag_strategy = MultitouchDragStrategy::SumAllPointers;
+        let drag = system.add_recognizer(Box::new(recognizer));
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &[drag]);
+        system.pointer_down(&p2.down(Offset::ZERO, ms(5)), &[drag]);
+        let out = system.pointer_event(&p1.move_by(Offset::new(0.0, 4.0), ms(10)));
+        assert_eq!(update(&out[0].1).delta, Offset::new(0.0, 4.0));
+        let out = system.pointer_event(&p2.move_by(Offset::new(0.0, 6.0), ms(20)));
+        assert_eq!(update(&out[0].1).delta, Offset::new(0.0, 6.0));
+    }
+
+    #[test]
+    fn cancel_before_and_after_acceptance() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, drag]);
+        let out = system.pointer_event(&p.cancel(ms(10)));
+        assert_eq!(names(&out), vec![(drag, "DragCancel")]);
+        assert_clean(&system);
+
+        // As in Flutter, cancelling a started drag ends it.
+        let mut p = TestPointer::new(2);
+        system.pointer_down(&p.down(Offset::ZERO, ms(100)), &[tap, drag]);
+        system.pointer_event(&p.move_by(Offset::new(0.0, 30.0), ms(110)));
+        let out = system.pointer_event(&p.cancel(ms(120)));
+        assert_eq!(names(&out), vec![(drag, "DragEnd")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn button_change_gives_up() {
+        let mut system = GestureSystem::new();
+        let drag = system.add_recognizer(Box::new(PanGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[drag]);
+        let mv = p
+            .move_by(Offset::new(50.0, 0.0), ms(10))
+            .with_buttons(PointerButtons::SECONDARY);
+        let out = system.pointer_event(&mv);
+        assert_eq!(names(&out), vec![(drag, "DragEnd")]);
+        assert!(system.pointer_event(&p.up(ms(20))).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn only_accept_on_threshold_waits_for_the_slop() {
+        let mut system = GestureSystem::new();
+        let mut recognizer = PanGestureRecognizer::new();
+        recognizer.only_accept_drag_on_threshold = true;
+        let pan = system.add_recognizer(Box::new(recognizer));
+        let mut p = TestPointer::new(1);
+        let out = system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[pan]);
+        assert_eq!(names(&out), vec![(pan, "DragDown")]);
+        assert!(system.pointer_event(&p.move_by(Offset::new(30.0, 0.0), ms(10))).is_empty());
+        let out = system.pointer_event(&p.move_by(Offset::new(10.0, 0.0), ms(20)));
+        assert_eq!(names(&out), vec![(pan, "DragStart")]);
+    }
+
+    #[test]
+    fn transformed_drag_measures_slop_globally() {
+        // The target is scaled 2x: local deltas are twice the global ones,
+        // but acceptance uses the global distance.
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let t = Some(Affine::scale(2.0, 2.0));
+        let mut p = TestPointer::new(1);
+        system.pointer_down_transformed(&p.down(Offset::ZERO, ms(0)), &[(tap, t), (drag, t)]);
+        assert!(system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(10))).is_empty());
+        let out = system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(20)));
+        assert_eq!(names(&out), vec![(drag, "DragStart")]);
+        let GestureEvent::DragStart(start) = out[0].1 else {
+            panic!("expected start");
+        };
+        assert_eq!(start.global_position, Offset::new(0.0, 20.0));
+        assert_eq!(start.local_position, Offset::new(0.0, 40.0));
+        let out = system.pointer_event(&p.move_by(Offset::new(0.0, 5.0), ms(30)));
+        let u = update(&out[0].1);
+        assert_eq!(u.delta, Offset::new(0.0, 10.0));
+        assert_eq!(u.global_position, Offset::new(0.0, 25.0));
+        assert_eq!(u.local_position, Offset::new(0.0, 50.0));
+    }
+
+    #[test]
+    fn trackpad_pan_zoom_drives_a_pan() {
+        let mut system = GestureSystem::new();
+        let pan = system.add_recognizer(Box::new(PanGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        let out = system.pointer_down(&p.pan_zoom_start(Offset::new(10.0, 10.0), ms(0)), &[pan]);
+        assert_eq!(names(&out), vec![(pan, "DragDown"), (pan, "DragStart")]);
+        let out = system.pointer_event(&p.pan_zoom_update(Offset::new(5.0, 0.0), Offset::new(5.0, 0.0), 1.0, 0.0, ms(10)));
+        let u = update(&out[0].1);
+        assert_eq!(u.delta, Offset::new(5.0, 0.0));
+        assert_eq!(u.global_position, Offset::new(15.0, 10.0));
+        let out = system.pointer_event(&p.pan_zoom_end(ms(20)));
+        assert_eq!(names(&out), vec![(pan, "DragEnd")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn dart_sign_matches_dart() {
+        assert_eq!(dart_sign(3.0), 1.0);
+        assert_eq!(dart_sign(-0.5), -1.0);
+        assert_eq!(dart_sign(0.0), 0.0);
+    }
+}
