@@ -14,6 +14,18 @@
 //! wakes the event loop for the next gesture timer
 //! (`ControlFlow::WaitUntil`), keeps drawing while an animation runs, and
 //! shows the cursor the widgets under the mouse ask for.
+//!
+//! Platform services: input method events go to the
+//! [`TextInput`](crate::TextInput) service and its state turns the input
+//! method on and places its candidate window; [`WindowHandle`](crate::WindowHandle)
+//! requests (title, fullscreen, close) are applied after every event and
+//! frame; the app lifecycle (resumed, suspended, occluded) is forwarded;
+//! the system clipboard and fonts are installed at startup (features
+//! `clipboard` and `system-fonts`); and with feature `accesskit` an
+//! AccessKit adapter exposes the semantics tree to screen readers,
+//! computing semantics only while the platform has accessibility on.
+//!
+//! One window per app: multiple windows are out of scope for now.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -26,14 +38,44 @@ use vello::util::{RenderContext, RenderSurface};
 use vello::wgpu;
 use vello::{AaConfig, RenderParams, Renderer};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey as WinitPhysicalKey};
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Window, WindowId, WindowLevel};
 
 use crate::headless::new_renderer;
-use crate::{AppEvent, AppRunner, MOUSE_POINTER, PointerKind, ShellError, WindowConfig};
+use crate::{
+    AppEvent, AppLifecycleState, AppRunner, ClipboardService, MOUSE_POINTER, PointerKind, ShellError,
+    TextInputEvent, TextInputState, WindowConfig, WindowHandle, WindowRequest,
+};
+
+/// Events sent to the event loop from other threads.
+#[derive(Debug)]
+enum UserEvent {
+    /// The AccessKit adapter: accessibility turned on or off, or an
+    /// assistive technology asked for an action.
+    #[cfg(feature = "accesskit")]
+    AccessKit(accesskit_winit::Event),
+}
+
+#[cfg(feature = "accesskit")]
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::AccessKit(event)
+    }
+}
+
+/// The AccessKit adapter of the window and the tree mirrored to it.
+#[cfg(feature = "accesskit")]
+struct Accessibility {
+    adapter: accesskit_winit::Adapter,
+    tree: crate::accessibility::AccessKitTree,
+    /// Whether an assistive technology asked for the tree.
+    active: bool,
+    /// Whether the next sync must send the whole tree.
+    needs_full_tree: bool,
+}
 
 /// The pointer id of trackpad gestures.
 const TRACKPAD_POINTER: u64 = u64::MAX;
@@ -54,10 +96,16 @@ const PRESENT_MODE: wgpu::PresentMode = wgpu::PresentMode::AutoVsync;
 /// error, a GPU or surface error, or the first frame error. Errors while
 /// running close the window and are returned here.
 pub fn run_app<M>(root: impl IntoWidget<M>, config: WindowConfig) -> Result<(), ShellError> {
-    let runner = AppRunner::new(root, config.app_config(1.0))?;
-    let event_loop = EventLoop::new()?;
+    let mut runner = AppRunner::new(root, config.app_config(1.0))?;
+    install_platform_services(&mut runner, &config);
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut shell = WindowShell {
+        #[cfg(feature = "accesskit")]
+        proxy: event_loop.create_proxy(),
+        #[cfg(feature = "accesskit")]
+        accessibility: None,
+        ime_state: TextInputState::default(),
         config,
         runner,
         render_cx: RenderContext::new(),
@@ -77,6 +125,22 @@ pub fn run_app<M>(root: impl IntoWidget<M>, config: WindowConfig) -> Result<(), 
     };
     event_loop.run_app(&mut shell)?;
     shell.error.map_or(Ok(()), Err)
+}
+
+/// Replaces the headless defaults with the platform's: the window title on
+/// the window handle, the system clipboard, and the system UI font.
+fn install_platform_services(runner: &mut AppRunner, config: &WindowConfig) {
+    let size = runner.logical_size();
+    let scale = runner.scale_factor();
+    runner.insert_service(WindowHandle::new(config.title.clone(), size, scale));
+    runner.insert_service(ClipboardService::system_or_memory());
+    #[cfg(feature = "system-fonts")]
+    if config.system_fonts
+        && let Some(fonts) = runner.owner_mut().service_mut::<molt_text::FontCollection>()
+    {
+        // Keeps the bundled fonts as a fallback when nothing is found.
+        let _ = crate::load_system_fonts(fonts);
+    }
 }
 
 /// A window with its surface.
@@ -102,6 +166,12 @@ enum Present {
 
 /// The winit application handler.
 struct WindowShell {
+    #[cfg(feature = "accesskit")]
+    proxy: winit::event_loop::EventLoopProxy<UserEvent>,
+    #[cfg(feature = "accesskit")]
+    accessibility: Option<Accessibility>,
+    /// The input method state last applied to the window.
+    ime_state: TextInputState,
     config: WindowConfig,
     runner: AppRunner,
     render_cx: RenderContext,
@@ -144,12 +214,27 @@ impl WindowShell {
         let window = if let Some(window) = self.suspended_window.take() {
             window
         } else {
-            let size = self.config.size;
-            let attributes = Window::default_attributes()
-                .with_title(self.config.title.clone())
-                .with_inner_size(LogicalSize::new(size.width, size.height))
-                .with_resizable(self.config.resizable);
-            Arc::new(event_loop.create_window(attributes)?)
+            let window = Arc::new(event_loop.create_window(window_attributes(&self.config))?);
+            // The AccessKit adapter must exist before the window is shown.
+            #[cfg(feature = "accesskit")]
+            {
+                let adapter =
+                    accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, self.proxy.clone());
+                self.accessibility = Some(Accessibility {
+                    adapter,
+                    tree: crate::accessibility::AccessKitTree::new(
+                        self.config.title.clone(),
+                        window.scale_factor(),
+                    ),
+                    active: false,
+                    needs_full_tree: false,
+                });
+            }
+            window.set_visible(true);
+            // Input methods stay off until a text widget asks.
+            window.set_ime_allowed(false);
+            self.ime_state = TextInputState::default();
+            window
         };
         let size = window.inner_size();
         let scale_factor = window.scale_factor();
@@ -184,7 +269,11 @@ impl WindowShell {
         let Some(active) = active.as_mut() else {
             return Ok(());
         };
+        let started = Instant::now();
         let outcome = present_frame(runner, render_cx, renderers, active)?;
+        if matches!(outcome, Present::Presented) {
+            runner.record_render_time(started.elapsed());
+        }
         match outcome {
             Present::Skipped => {}
             Present::Presented => {
@@ -293,6 +382,12 @@ impl WindowShell {
                 self.trackpad_event(phase, |(pan, scale, rotation)| (pan, scale, rotation + delta));
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers_of(modifiers.state()),
+            WindowEvent::Ime(ime) => self.send(AppEvent::Ime(match ime {
+                Ime::Enabled => TextInputEvent::Enabled,
+                Ime::Preedit(text, cursor) => TextInputEvent::Preedit { text, cursor },
+                Ime::Commit(text) => TextInputEvent::Commit(text),
+                Ime::Disabled => TextInputEvent::Disabled,
+            })),
             // Synthetic presses report keys held when the window gained
             // focus; the focus system starts with no keys held.
             WindowEvent::KeyboardInput {
@@ -375,7 +470,102 @@ impl WindowShell {
         self.tick_clock();
         self.runner.handle_event(event);
         self.update_cursor();
+        self.apply_app_requests();
     }
+
+    /// Applies what the app asked of the window since the last call:
+    /// window handle requests and the input method state.
+    fn apply_app_requests(&mut self) {
+        let requests = self.runner.take_window_requests();
+        let ime = self.runner.text_input_state();
+        let Some(active) = &self.active else {
+            return;
+        };
+        let window = &active.window;
+        for request in requests {
+            match request {
+                WindowRequest::SetTitle(title) => {
+                    window.set_title(&title);
+                    #[cfg(feature = "accesskit")]
+                    if let Some(a11y) = &mut self.accessibility {
+                        a11y.tree.set_title(&title);
+                    }
+                }
+                WindowRequest::SetFullscreen(on) => {
+                    window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+                }
+                // `close_requested` is now set; the event loop exits.
+                _ => {}
+            }
+        }
+        if ime != self.ime_state {
+            if ime.active != self.ime_state.active {
+                window.set_ime_allowed(ime.active);
+            }
+            if ime.active
+                && let Some(area) = ime.cursor_area
+            {
+                window.set_ime_cursor_area(
+                    LogicalPosition::new(area.left, area.top),
+                    LogicalSize::new(area.width().max(1.0), area.height().max(1.0)),
+                );
+            }
+            self.ime_state = ime;
+        }
+    }
+
+    /// Sends the semantics changes of the last frame to the AccessKit
+    /// adapter, while an assistive technology is listening.
+    #[cfg(feature = "accesskit")]
+    fn sync_accessibility(&mut self) {
+        let Some(a11y) = &mut self.accessibility else {
+            return;
+        };
+        if !a11y.active {
+            return;
+        }
+        a11y.tree.set_scale_factor(self.runner.scale_factor());
+        let update = self.runner.semantics_update();
+        let incremental = update.as_ref().map(|u| a11y.tree.apply(u));
+        if std::mem::take(&mut a11y.needs_full_tree) {
+            let tree = &a11y.tree;
+            a11y.adapter.update_if_active(|| tree.full_update());
+        } else if let Some(update) = incremental {
+            a11y.adapter.update_if_active(|| update);
+        }
+    }
+
+    #[cfg(not(feature = "accesskit"))]
+    #[expect(clippy::unused_self, reason = "same signature as with the feature")]
+    fn sync_accessibility(&mut self) {}
+}
+
+/// The winit attributes for `config`. The window starts hidden; it is
+/// shown once the accessibility adapter is attached.
+fn window_attributes(config: &WindowConfig) -> winit::window::WindowAttributes {
+    let size = config.size;
+    let mut attributes = Window::default_attributes()
+        .with_title(config.title.clone())
+        .with_inner_size(LogicalSize::new(size.width, size.height))
+        .with_resizable(config.resizable)
+        .with_decorations(config.decorations)
+        .with_transparent(config.transparent)
+        .with_visible(false)
+        .with_window_level(if config.always_on_top {
+            WindowLevel::AlwaysOnTop
+        } else {
+            WindowLevel::Normal
+        });
+    if let Some(min) = config.min_size {
+        attributes = attributes.with_min_inner_size(LogicalSize::new(min.width, min.height));
+    }
+    if let Some(max) = config.max_size {
+        attributes = attributes.with_max_inner_size(LogicalSize::new(max.width, max.height));
+    }
+    if let Some(position) = config.position {
+        attributes = attributes.with_position(LogicalPosition::new(position.dx, position.dy));
+    }
+    attributes
 }
 
 /// Draws the app's frame and presents it on `active`'s surface.
@@ -717,19 +907,32 @@ fn logical_position(position: PhysicalPosition<f64>, scale_factor: f64) -> Offse
     Offset::new(position.x / scale_factor, position.y / scale_factor)
 }
 
-impl ApplicationHandler for WindowShell {
+impl ApplicationHandler<UserEvent> for WindowShell {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.active.is_none()
             && let Err(error) = self.activate(event_loop)
         {
             self.fail(event_loop, error);
         }
+        self.send(AppEvent::Lifecycle(AppLifecycleState::Resumed));
     }
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         // Mobile platforms take the surface away while suspended.
         if let Some(active) = self.active.take() {
             self.suspended_window = Some(active.window);
+        }
+        self.send(AppEvent::Lifecycle(AppLifecycleState::Paused));
+    }
+
+    #[cfg_attr(
+        not(feature = "accesskit"),
+        expect(unused_variables, reason = "no user events")
+    )]
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            #[cfg(feature = "accesskit")]
+            UserEvent::AccessKit(event) => self.accesskit_event(event_loop, event.window_event),
         }
     }
 
@@ -741,6 +944,10 @@ impl ApplicationHandler for WindowShell {
             return;
         }
         let scale_factor = active.window.scale_factor();
+        #[cfg(feature = "accesskit")]
+        if let Some(a11y) = &mut self.accessibility {
+            a11y.adapter.process_event(&active.window, &event);
+        }
         match event {
             WindowEvent::CloseRequested => {
                 self.send(AppEvent::CloseRequested);
@@ -773,6 +980,11 @@ impl ApplicationHandler for WindowShell {
             }
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
+                self.send(AppEvent::Lifecycle(if occluded {
+                    AppLifecycleState::Hidden
+                } else {
+                    AppLifecycleState::Resumed
+                }));
                 if !occluded {
                     self.send(AppEvent::RedrawRequested);
                 }
@@ -788,8 +1000,13 @@ impl ApplicationHandler for WindowShell {
                     self.fail(event_loop, error);
                 }
                 self.update_cursor();
+                self.apply_app_requests();
+                self.sync_accessibility();
             }
             other => self.input_event(other, scale_factor),
+        }
+        if self.runner.close_requested() {
+            event_loop.exit();
         }
     }
 
@@ -798,6 +1015,11 @@ impl ApplicationHandler for WindowShell {
         // is still), then sleep until the next one.
         self.tick_clock();
         self.update_cursor();
+        self.apply_app_requests();
+        if self.runner.close_requested() {
+            event_loop.exit();
+            return;
+        }
         let wake = self
             .runner
             .next_wakeup()
@@ -812,6 +1034,51 @@ impl ApplicationHandler for WindowShell {
         {
             active.window.request_redraw();
             self.redraw_scheduled = true;
+        }
+    }
+}
+
+#[cfg(feature = "accesskit")]
+impl WindowShell {
+    /// Handles an event of the AccessKit adapter.
+    fn accesskit_event(&mut self, event_loop: &ActiveEventLoop, event: accesskit_winit::WindowEvent) {
+        use accesskit_winit::WindowEvent as A11yEvent;
+        match event {
+            A11yEvent::InitialTreeRequested => {
+                // Start from a fresh semantics tree, so the next update
+                // holds every node even if accessibility was already on.
+                self.runner.set_semantics_enabled(false);
+                self.runner.set_semantics_enabled(true);
+                if let Some(a11y) = &mut self.accessibility {
+                    a11y.tree.clear();
+                    a11y.active = true;
+                    a11y.needs_full_tree = true;
+                }
+                // Sends what the last frame laid out right away; a tree
+                // that needs layout follows after the next frame.
+                self.sync_accessibility();
+                self.runner.handle_event(AppEvent::RedrawRequested);
+                if let Some(active) = &self.active {
+                    active.window.request_redraw();
+                    self.redraw_scheduled = true;
+                }
+            }
+            A11yEvent::ActionRequested(request) => {
+                if let Some((node, action, args)) = crate::accessibility::semantics_action(&request) {
+                    self.tick_clock();
+                    self.runner.perform_semantics_action(node, action, args);
+                }
+            }
+            A11yEvent::AccessibilityDeactivated => {
+                self.runner.set_semantics_enabled(false);
+                if let Some(a11y) = &mut self.accessibility {
+                    a11y.tree.clear();
+                    a11y.active = false;
+                }
+            }
+        }
+        if self.runner.close_requested() {
+            event_loop.exit();
         }
     }
 }

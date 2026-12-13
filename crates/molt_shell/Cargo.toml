@@ -11,12 +11,23 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["winit", "screenshot"]
+default = ["winit", "screenshot", "accesskit", "clipboard", "system-fonts"]
 # The desktop window binding (`run_app`). Without it the crate is the
 # platform-free app core plus the headless renderer.
 winit = ["dep:winit"]
 # PNG output for screenshots (`write_png`, `run_or_screenshot`).
 screenshot = ["dep:png"]
+# Screen reader support: the semantics tree is sent to the platform's
+# accessibility API through AccessKit. The conversion itself
+# (`accessibility` module) has no winit types; the adapter needs the
+# window, so this feature turns `winit` on.
+accesskit = ["dep:accesskit", "dep:accesskit_winit", "winit"]
+# The system clipboard (`SystemClipboard`, through arboard). Without it the
+# `Clipboard` service is in-memory only.
+clipboard = ["dep:arboard"]
+# Loads fonts installed on the machine for windowed apps
+# (`load_system_fonts`). Pure Rust file scanning, no fontconfig.
+system-fonts = []
 
 [dependencies]
 molt_core.workspace = true
@@ -30,6 +41,10 @@ vello.workspace = true
 pollster.workspace = true
 winit = { version = "0.30.13", optional = true }
 png = { workspace = true, optional = true }
+molt_semantics.workspace = true
+accesskit = { workspace = true, optional = true }
+accesskit_winit = { workspace = true, optional = true }
+arboard = { workspace = true, optional = true }
 
 [dev-dependencies]
 molt_harness.workspace = true

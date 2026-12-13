@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use molt_core::{Color, Size};
+use molt_core::{Color, Offset, Size};
 use molt_widgets::IntoWidget;
 
 use crate::{AppConfig, ShellError};
@@ -13,7 +13,13 @@ use crate::{AppConfig, ShellError};
 pub const SCREENSHOT_ENV: &str = "MOLT_SCREENSHOT";
 
 /// Settings for the app window.
+///
+/// One window per app: multiple windows are not supported yet.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent window switches, as in winit"
+)]
 pub struct WindowConfig {
     /// The window title.
     pub title: String,
@@ -21,6 +27,26 @@ pub struct WindowConfig {
     pub size: Size,
     /// Whether the user can resize the window.
     pub resizable: bool,
+    /// The smallest inner size the user can resize to, logical pixels.
+    pub min_size: Option<Size>,
+    /// The largest inner size the user can resize to, logical pixels.
+    pub max_size: Option<Size>,
+    /// Where to put the window's top left corner on the desktop, logical
+    /// pixels. `None` lets the platform choose. Ignored on Wayland.
+    pub position: Option<Offset>,
+    /// Whether the window has the platform's title bar and borders.
+    pub decorations: bool,
+    /// Whether the window may be see-through where the app draws with
+    /// alpha (use a translucent `background`). The compositor and the GPU
+    /// surface must support it.
+    pub transparent: bool,
+    /// Whether the window stays above other windows.
+    pub always_on_top: bool,
+    /// Whether to load the platform's UI font at startup (feature
+    /// `system-fonts`) and make it the default family. The bundled test
+    /// fonts stay registered as a fallback. Screenshots never load system
+    /// fonts, so they look the same on every machine.
+    pub system_fonts: bool,
     /// The color the window is cleared to behind the app.
     pub background: Color,
     /// Close the window after presenting this many frames. For smoke tests
@@ -35,6 +61,13 @@ impl Default for WindowConfig {
             title: "molt".to_owned(),
             size: Size::new(800.0, 600.0),
             resizable: true,
+            min_size: None,
+            max_size: None,
+            position: None,
+            decorations: true,
+            transparent: false,
+            always_on_top: false,
+            system_fonts: true,
             background: Color::WHITE,
             exit_after_frames: None,
         }

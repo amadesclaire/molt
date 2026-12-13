@@ -30,6 +30,9 @@ molt_shell = { path = "crates/molt_shell" }
 molt_scroll = { path = "crates/molt_scroll" }
 molt_semantics = { path = "crates/molt_semantics" }
 molt_material = { path = "crates/molt_material" }
+accesskit = "0.25"
+accesskit_winit = { version = "0.34", default-features = false, features = ["accesskit_unix", "async-io", "rwh_06"] }
+arboard = { version = "3.7", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

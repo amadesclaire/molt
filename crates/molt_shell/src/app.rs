@@ -17,18 +17,23 @@
 use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use molt_core::{Affine, BoxConstraints, Color, Offset, Size};
 use molt_gestures::{PointerButtons, PointerDeviceKind, PointerEvent};
 use molt_paint::DisplayList;
+use molt_semantics::{ActionArgs, ActionDispatch, NodeId, SemanticsAction, SemanticsOwner, SemanticsUpdate};
 use molt_text::FontCollection;
-use molt_widgets::{BuildOwner, IntoWidget, KeyEvent, MouseCursor};
+use molt_widgets::{BuildOwner, FrameError, IntoWidget, KeyEvent, MouseCursor};
 use vello::Scene;
 use vello::peniko;
 
 use crate::ShellError;
+use crate::clipboard::ClipboardService;
 use crate::pointer::{MOUSE_POINTER, PointerConverter};
+use crate::stats::FrameStats;
+use crate::text_input::{self, TextInput, TextInputEvent};
+use crate::window_handle::{AppLifecycleState, WindowHandle, WindowRequest};
 
 /// The initial surface of an [`AppRunner`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -185,6 +190,13 @@ pub enum AppEvent {
     /// was exposed or reconfigured. The next frame is reported as changed
     /// even if nothing in the app changed.
     RedrawRequested,
+    /// An input method event, delivered to the attached
+    /// [`TextInput`](crate::TextInput) client.
+    Ime(TextInputEvent),
+    /// The app moved to another lifecycle state: the platform resumed or
+    /// suspended it, or the window was hidden or shown. Recorded on the
+    /// [`WindowHandle`](crate::WindowHandle).
+    Lifecycle(AppLifecycleState),
 }
 
 /// One drawn frame, borrowed from the [`AppRunner`] that drew it.
@@ -251,6 +263,11 @@ pub struct AppRunner {
     frame_count: u64,
     close_requested: bool,
     focused: bool,
+    /// The semantics tree, while accessibility is on. `None` costs nothing.
+    semantics: Option<SemanticsOwner>,
+    /// Semantics actions resolved but not yet taken by the app.
+    semantics_actions: Vec<ActionDispatch>,
+    stats: FrameStats,
 }
 
 impl fmt::Debug for AppRunner {
@@ -280,13 +297,18 @@ impl AppRunner {
         if owner.service::<FontCollection>().is_none() {
             owner.insert_service(FontCollection::with_test_fonts());
         }
+        let logical_size = sanitize_size(config.logical_size);
+        let scale_factor = sanitize_scale(config.scale_factor);
+        owner.insert_service(ClipboardService::in_memory());
+        owner.insert_service(TextInput::new());
+        owner.insert_service(WindowHandle::new("", logical_size, scale_factor));
         owner.set_root(root)?;
         Ok(Self {
             owner,
             encoder: molt_vello::SceneEncoder::new(),
             scene: Scene::new(),
-            logical_size: sanitize_size(config.logical_size),
-            scale_factor: sanitize_scale(config.scale_factor),
+            logical_size,
+            scale_factor,
             background: config.background,
             pointers: PointerConverter::default(),
             now: Duration::ZERO,
@@ -295,6 +317,9 @@ impl AppRunner {
             frame_count: 0,
             close_requested: false,
             focused: true,
+            semantics: None,
+            semantics_actions: Vec::new(),
+            stats: FrameStats::default(),
         })
     }
 
@@ -448,12 +473,27 @@ impl AppRunner {
                 }
                 self.logical_size = logical_size;
                 self.scale_factor = scale_factor;
+                if let Some(handle) = self.owner.service_mut::<WindowHandle>() {
+                    handle.set_metrics(logical_size, scale_factor);
+                }
                 self.request_frame();
                 true
             }
             AppEvent::Key(event) => self.owner.handle_key_event(event),
             AppEvent::FocusChanged(focused) => {
                 self.focused = focused;
+                if let Some(handle) = self.owner.service_mut::<WindowHandle>() {
+                    handle.set_focused(focused);
+                    match (handle.lifecycle(), focused) {
+                        (AppLifecycleState::Resumed, false) => {
+                            handle.set_lifecycle(AppLifecycleState::Inactive);
+                        }
+                        (AppLifecycleState::Inactive, true) => {
+                            handle.set_lifecycle(AppLifecycleState::Resumed);
+                        }
+                        _ => {}
+                    }
+                }
                 let ran = if focused {
                     false
                 } else {
@@ -469,6 +509,26 @@ impl AppRunner {
             }
             AppEvent::RedrawRequested => {
                 self.pending = Pending::ForcedFrame;
+                true
+            }
+            AppEvent::Ime(event) => text_input::deliver(&mut self.owner, event),
+            AppEvent::Lifecycle(state) => {
+                let focused = self.focused;
+                let Some(handle) = self.owner.service_mut::<WindowHandle>() else {
+                    return false;
+                };
+                // Visible again: resumed or inactive, by focus.
+                let state = match state {
+                    AppLifecycleState::Resumed if !focused => AppLifecycleState::Inactive,
+                    other => other,
+                };
+                if handle.lifecycle() == state {
+                    return false;
+                }
+                handle.set_lifecycle(state);
+                if state != AppLifecycleState::Paused && state != AppLifecycleState::Hidden {
+                    self.pending = Pending::ForcedFrame;
+                }
                 true
             }
             pointer => {
@@ -550,8 +610,27 @@ impl AppRunner {
     pub fn draw_frame(&mut self) -> Result<Frame<'_>, ShellError> {
         let forced = self.pending == Pending::ForcedFrame;
         self.pending = Pending::Idle;
+        let constraints = BoxConstraints::tight(self.logical_size);
+
+        // The phases of `BuildOwner::pump`, run one by one so each can be
+        // timed. `pump` then finds nothing to build or lay out, paints and
+        // runs the post-frame mouse check. Every phase runs even when an
+        // earlier one fails, as in `pump`.
+        let started = Instant::now();
         self.owner.begin_frame(self.now);
-        let output = self.owner.pump(BoxConstraints::tight(self.logical_size))?;
+        let build_result = self.owner.build_scope();
+        let built = Instant::now();
+        let layout = match self.owner.render_tree().root() {
+            Some(root) => self.owner.render_tree_mut().layout(root, constraints).map(|_| ()),
+            None => Ok(()),
+        };
+        let laid_out = Instant::now();
+        let output = self.owner.pump(constraints);
+        let painted = Instant::now();
+        build_result.map_err(FrameError::Build)?;
+        layout.map_err(FrameError::Layout)?;
+        let output = output?;
+
         let same = self.last.as_ref().is_some_and(|last| {
             Arc::ptr_eq(&last.display_list, &output.display_list)
                 && last.logical_size == self.logical_size
@@ -572,10 +651,20 @@ impl AppRunner {
                 background: self.background,
             });
         }
+        let encoded = Instant::now();
         let unchanged = same && !forced;
         if !unchanged {
             self.frame_count += 1;
         }
+        self.stats = FrameStats {
+            frame: self.frame_count,
+            build: built - started,
+            layout: laid_out - built,
+            paint: painted - laid_out,
+            encode: encoded - painted,
+            render: Duration::ZERO,
+            semantics: Duration::ZERO,
+        };
         let (physical_width, physical_height) = self.physical_size();
         Ok(Frame {
             scene: &self.scene,
@@ -584,6 +673,134 @@ impl AppRunner {
             base_color: molt_vello::to_peniko_color(self.background),
             unchanged,
         })
+    }
+
+    /// How long the phases of the last [`draw_frame`](Self::draw_frame)
+    /// took, plus the render time the binding reported and the last
+    /// semantics update.
+    pub fn frame_stats(&self) -> FrameStats {
+        self.stats
+    }
+
+    /// Records how long rendering and presenting the last frame took, for
+    /// [`frame_stats`](Self::frame_stats). Called by bindings.
+    pub fn record_render_time(&mut self, render: Duration) {
+        self.stats.render = render;
+    }
+
+    // -----------------------------------------------------------------------
+    // Services.
+
+    /// The window handle service: title, fullscreen and close requests,
+    /// scale factor, lifecycle state.
+    pub fn window_handle(&self) -> Option<&WindowHandle> {
+        self.owner.service::<WindowHandle>()
+    }
+
+    /// The window handle service, mutably.
+    pub fn window_handle_mut(&mut self) -> Option<&mut WindowHandle> {
+        self.owner.service_mut::<WindowHandle>()
+    }
+
+    /// Takes the requests widgets made of the window since the last call.
+    /// A [`WindowRequest::Close`] also sets
+    /// [`close_requested`](Self::close_requested). Bindings call this after
+    /// every event and frame and apply the rest.
+    pub fn take_window_requests(&mut self) -> Vec<WindowRequest> {
+        let requests = self
+            .owner
+            .service_mut::<WindowHandle>()
+            .map(WindowHandle::take_requests)
+            .unwrap_or_default();
+        if requests.contains(&WindowRequest::Close) {
+            self.close_requested = true;
+        }
+        requests
+    }
+
+    /// What the focused text widget wants from input methods. Bindings
+    /// read this after every event and frame.
+    pub fn text_input_state(&self) -> crate::TextInputState {
+        self.owner
+            .service::<TextInput>()
+            .map(TextInput::state)
+            .unwrap_or_default()
+    }
+
+    // -----------------------------------------------------------------------
+    // Semantics.
+
+    /// Turns the semantics tree on or off. While off (the default) nothing
+    /// semantic is computed. Turning it on schedules a full rebuild for the
+    /// next [`semantics_update`](Self::semantics_update); turning it off
+    /// drops the tree.
+    pub fn set_semantics_enabled(&mut self, enabled: bool) {
+        if enabled == self.semantics.is_some() {
+            return;
+        }
+        if enabled {
+            self.semantics = Some(SemanticsOwner::new());
+            let render = self.owner.render_tree_mut();
+            if let Some(root) = render.root() {
+                render.mark_needs_semantics_update(root);
+            }
+        } else {
+            self.semantics = None;
+            self.semantics_actions.clear();
+        }
+    }
+
+    /// Whether the semantics tree is on.
+    pub fn semantics_enabled(&self) -> bool {
+        self.semantics.is_some()
+    }
+
+    /// The semantics tree, while it is on.
+    pub fn semantics_owner(&self) -> Option<&SemanticsOwner> {
+        self.semantics.as_ref()
+    }
+
+    /// Brings the semantics tree up to date with the render tree and
+    /// returns what changed since the last call, or `None` when semantics
+    /// are off, nothing changed, or the tree needs layout (draw a frame
+    /// first). The first update after turning semantics on holds every
+    /// node.
+    pub fn semantics_update(&mut self) -> Option<SemanticsUpdate> {
+        let semantics = self.semantics.as_mut()?;
+        let started = Instant::now();
+        let update = self.owner.render_tree_mut().flush_semantics(semantics);
+        self.stats.semantics = started.elapsed();
+        update
+    }
+
+    /// Handles an action the platform sent to semantics node `node`, such
+    /// as a screen reader activating a button.
+    ///
+    /// Resolves which render object registered the action
+    /// ([`SemanticsOwner::perform_action`]) and queues the dispatch for
+    /// [`take_semantics_actions`](Self::take_semantics_actions). Returns
+    /// the dispatch, or `None` when semantics are off or nobody handles the
+    /// action there.
+    // TODO(molt_widgets): deliver the dispatch to the widget that owns
+    // the target render object (`RenderTree::semantics_action_target`)
+    // once `molt_widgets` has a semantics action entry point such as
+    // `BuildOwner::perform_semantics_action`. Until then the app drains
+    // the queue itself.
+    pub fn perform_semantics_action(
+        &mut self,
+        node: NodeId,
+        action: SemanticsAction,
+        args: ActionArgs,
+    ) -> Option<ActionDispatch> {
+        let dispatch = self.semantics.as_ref()?.perform_action(node, action, args)?;
+        self.semantics_actions.push(dispatch.clone());
+        Some(dispatch)
+    }
+
+    /// Takes the semantics actions resolved since the last call, oldest
+    /// first. See [`perform_semantics_action`](Self::perform_semantics_action).
+    pub fn take_semantics_actions(&mut self) -> Vec<ActionDispatch> {
+        std::mem::take(&mut self.semantics_actions)
     }
 
     /// The display list of the last drawn frame.

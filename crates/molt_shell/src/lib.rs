@@ -21,6 +21,26 @@
 //! The runner keeps a clock for gesture timers and tickers, and draws a
 //! frame only when something changed or an animation runs.
 //!
+//! Platform services are values on the owner (render tree services), so
+//! event callbacks reach them through `cx.owner_mut().service_mut::<T>()`
+//! or the helpers [`clipboard`], [`text_input`] and [`window_handle`]:
+//!
+//! - [`ClipboardService`]: plain text clipboard, in memory headless and the
+//!   system clipboard in a window (feature `clipboard`).
+//! - [`TextInput`]: input method plumbing for text widgets. The window
+//!   turns the input method on and places its candidate window from
+//!   [`TextInputState`]; [`AppEvent::Ime`] events go to the attached client.
+//! - [`WindowHandle`]: title, fullscreen and close requests, scale factor,
+//!   size and [`AppLifecycleState`].
+//!
+//! [`AppRunner::frame_stats`] times each frame phase ([`FrameStats`]).
+//! Semantics are off until [`AppRunner::set_semantics_enabled`]; with
+//! feature `accesskit` the window turns them on when a screen reader
+//! connects and mirrors them to AccessKit (see [`accessibility`]). With
+//! feature `system-fonts` the window loads the platform's UI font
+//! ([`SystemFonts`]). One window per app; multiple windows are not
+//! supported yet.
+//!
 //! ```no_run
 //! use molt_core::{Color, Size};
 //! use molt_shell::{WindowConfig, run_or_screenshot};
@@ -34,15 +54,26 @@
 //! }
 //! ```
 
+#[cfg(feature = "accesskit")]
+pub mod accessibility;
 mod app;
+mod clipboard;
 mod error;
 mod headless;
 mod launch;
 mod pointer;
+mod stats;
+#[cfg(feature = "system-fonts")]
+mod system_fonts;
+mod text_input;
 #[cfg(feature = "winit")]
 mod window;
+mod window_handle;
 
 pub use app::{AppConfig, AppEvent, AppRunner, Frame, PointerKind};
+#[cfg(feature = "clipboard")]
+pub use clipboard::SystemClipboard;
+pub use clipboard::{Clipboard, ClipboardError, ClipboardService, MemoryClipboard, clipboard};
 pub use error::ShellError;
 pub use headless::{HeadlessApp, OffscreenRenderer};
 #[cfg(feature = "screenshot")]
@@ -50,5 +81,12 @@ pub use launch::write_png;
 pub use launch::{LaunchOptions, SCREENSHOT_ENV, WindowConfig, run_or_screenshot};
 pub use molt_widgets::{KeyEvent, MouseCursor, PointerButtons};
 pub use pointer::{MOUSE_POINTER, TAP_SLOP};
+pub use stats::FrameStats;
+#[cfg(feature = "system-fonts")]
+pub use system_fonts::{LoadedSystemFonts, SystemFonts, load_system_fonts};
+pub use text_input::{
+    TextInput, TextInputClient, TextInputConnection, TextInputEvent, TextInputState, text_input,
+};
 #[cfg(feature = "winit")]
 pub use window::run_app;
+pub use window_handle::{AppLifecycleState, WindowHandle, WindowRequest, window_handle};
