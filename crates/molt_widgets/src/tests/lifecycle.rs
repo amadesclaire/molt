@@ -233,3 +233,36 @@ fn identical_child_widget_is_not_rebuilt() {
     t.pump().unwrap();
     assert_eq!(take(&log), ["a:build"]);
 }
+
+#[test]
+fn key_change_under_single_child_render_widget_deactivates_first() {
+    // A single-child render widget updates its child with `update_child`,
+    // as Flutter's SingleChildRenderObjectElement does.
+    let log = new_log();
+    let mut t = WidgetTester::new();
+    let padded = |key: i32| {
+        crate::Padding::new(molt_core::EdgeInsets::all(1.0))
+            .child(Probe::new("a", &log).with_key(Key::value(key)))
+    };
+    t.pump_widget(padded(1)).unwrap();
+    take(&log);
+    t.pump_widget(padded(2)).unwrap();
+    assert_eq!(
+        take(&log),
+        [
+            "a:deactivate",
+            "a:create_state",
+            "a:init_state",
+            "a:did_change_dependencies",
+            "a:build",
+            "a:dispose",
+        ]
+    );
+    // Dropping the optional child removes it.
+    t.pump_widget(crate::Padding::new(molt_core::EdgeInsets::all(1.0)))
+        .unwrap();
+    assert_eq!(take(&log), ["a:deactivate", "a:dispose"]);
+    assert_eq!(t.owner().elements_len(), 1);
+    assert_eq!(t.owner().render_tree().len(), 1);
+    assert_consistent(&t);
+}

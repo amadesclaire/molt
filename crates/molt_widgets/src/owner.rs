@@ -36,7 +36,7 @@ use crate::element::{ElementId, ElementKind, ElementNode, InheritedMap, Lifecycl
 use crate::error::{BuildError, FrameError};
 use crate::key::{GlobalKey, Key};
 use crate::listener::RenderPointerListener;
-use crate::widget::{Erased, InheritedWidget, IntoWidget, Widget};
+use crate::widget::{Children, Erased, InheritedWidget, IntoWidget, Widget};
 
 /// The output of one [`BuildOwner::pump`].
 #[derive(Clone, Debug, PartialEq)]
@@ -515,7 +515,7 @@ impl BuildOwner {
                     node.dirty = false;
                 }
                 if let Erased::Render(render) = new.erased() {
-                    self.update_children(element, render.children().as_slice());
+                    self.update_render_children(element, render.children());
                 }
             }
         }
@@ -728,6 +728,23 @@ impl BuildOwner {
                 self.deactivate_child(old_child);
             }
         }
+    }
+
+    /// Updates the children of a render-object element. A single child goes
+    /// through `update_child`, like Flutter's
+    /// `SingleChildRenderObjectElement`; a list goes through the keyed diff,
+    /// like `MultiChildRenderObjectElement`.
+    fn update_render_children(&mut self, element: ElementId, children: Children<'_>) {
+        if matches!(children, Children::Many(_)) || self.elements.child_count(element) > 1 {
+            self.update_children(element, children.as_slice());
+            return;
+        }
+        let child = self.elements.first_child(element);
+        let new = match children {
+            Children::One(widget) => Some(widget),
+            Children::None | Children::Many(_) => None,
+        };
+        self.update_child(Some(element), child, new, None);
     }
 
     fn can_update_element(&self, element: ElementId, widget: &Widget) -> bool {
@@ -1024,7 +1041,7 @@ impl BuildOwner {
                     node.dirty = false;
                 }
                 self.place_render(element);
-                self.update_children(element, render.children().as_slice());
+                self.update_render_children(element, render.children());
             }
             Erased::Stateless(_) | Erased::Inherited(_) | Erased::ParentData(_) => {
                 self.rebuild(element, false);

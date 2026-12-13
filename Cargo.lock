@@ -724,6 +724,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "molt_shell"
+version = "0.1.0"
+dependencies = [
+ "molt_core",
+ "molt_harness",
+ "molt_paint",
+ "molt_render",
+ "molt_vello",
+ "molt_widgets",
+ "pollster",
+ "vello",
+]
+
+[[package]]
 name = "molt_text"
 version = "0.1.0"
 dependencies = [

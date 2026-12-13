@@ -1,0 +1,23 @@
+[package]
+name = "molt_shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+molt_core.workspace = true
+molt_paint.workspace = true
+molt_render.workspace = true
+molt_widgets.workspace = true
+molt_vello.workspace = true
+vello.workspace = true
+pollster.workspace = true
+
+[dev-dependencies]
+molt_harness.workspace = true

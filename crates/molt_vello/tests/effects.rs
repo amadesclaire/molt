@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
 use common::{SIZE, pixel, render_with};
 use molt_core::{Affine, Alignment, BorderRadius, Color, Offset, RRect, Radius, Rect};
@@ -492,8 +492,8 @@ fn draw_drrect() {
 #[test]
 fn draw_arcs() {
     // Top: filled, with center (pie) and without (chord). Bottom: stroked,
-    // with and without center. Each starts at 3 o'clock (angle 0... offset
-    // by a quarter) and sweeps 240 degrees clockwise.
+    // with and without center. Each starts at 12 o'clock and sweeps 240
+    // degrees clockwise.
     let rgba = render_with(|c| {
         let sweep = 240.0_f64.to_radians();
         let start = -FRAC_PI_2;
@@ -654,7 +654,19 @@ fn image_with_blend_mode() {
         );
     });
     // White cells leave the backdrop, black cells stay black.
-    assert_close(pixel(&rgba, 40, 30), BACK_A.to_rgba8());
-    assert_eq!(pixel(&rgba, 50, 30), [0, 0, 0, 255]);
-    let _ = PI;
+    assert_close(pixel(&rgba, 65, 30), BACK_A.to_rgba8());
+    assert_eq!(pixel(&rgba, 45, 30), [0, 0, 0, 255]);
+}
+
+#[test]
+fn zz_dump_blur_row() {
+    let rgba = render_with(|c| {
+        c.draw_rect(
+            Rect::from_ltwh(70.0, 70.0, 60.0, 60.0),
+            &Paint::fill(Color::BLACK).with_mask_blur(6.0),
+        );
+    });
+    let row: Vec<u8> = (50..150).map(|x| pixel(&rgba, x, 100)[0]).collect();
+    let col: Vec<u8> = (50..150).map(|y| pixel(&rgba, 100, y)[0]).collect();
+    println!("row {row:?}\ncol {col:?}");
 }
