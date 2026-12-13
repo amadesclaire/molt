@@ -114,8 +114,8 @@ pub enum KurboRRect {
 /// half the shorter side. Otherwise the outline is built with
 /// [`Path::add_rrect`].
 pub fn to_kurbo_rrect(rrect: RRect) -> KurboRRect {
-    let rect = to_kurbo_rect(rrect.rect).abs();
-    let limit = rect.width().min(rect.height()) / 2.0;
+    let bounds = to_kurbo_rect(rrect.rect).abs();
+    let limit = bounds.width().min(bounds.height()) / 2.0;
     let corners = [
         rrect.top_left,
         rrect.top_right,
@@ -133,7 +133,7 @@ pub fn to_kurbo_rrect(rrect: RRect) -> KurboRRect {
         }
     });
     if let [Some(tl), Some(tr), Some(br), Some(bl)] = circular {
-        KurboRRect::Rounded(RoundedRect::from_rect(rect, (tl, tr, br, bl)))
+        KurboRRect::Rounded(RoundedRect::from_rect(bounds, (tl, tr, br, bl)))
     } else {
         let mut path = Path::new();
         path.add_rrect(rrect);
@@ -406,26 +406,15 @@ fn push_alpha_layer(scene: &mut Scene, transform: kurbo::Affine, bounds: Option<
     } else {
         opacity.clamp(0.0, 1.0)
     };
-    match bounds {
-        Some(bounds) => scene.push_layer(
-            Fill::NonZero,
-            BlendMode::default(),
-            alpha,
-            transform,
-            &to_kurbo_rect(bounds),
-        ),
-        None => {
-            let e = UNBOUNDED_LAYER_EXTENT;
-            let everything = kurbo::Rect::new(-e, -e, e, e);
-            scene.push_layer(
-                Fill::NonZero,
-                BlendMode::default(),
-                alpha,
-                kurbo::Affine::IDENTITY,
-                &everything,
-            );
-        }
-    }
+    // Without bounds, clip to a huge device-space rectangle. Using the
+    // identity rather than `transform` keeps a degenerate transform from
+    // collapsing the layer to nothing.
+    let e = UNBOUNDED_LAYER_EXTENT;
+    let (clip, clip_transform) = bounds
+        .map_or((kurbo::Rect::new(-e, -e, e, e), kurbo::Affine::IDENTITY), |b| {
+            (to_kurbo_rect(b), transform)
+        });
+    scene.push_layer(Fill::NonZero, BlendMode::default(), alpha, clip_transform, &clip);
 }
 
 /// Pops `count` vello layers.
