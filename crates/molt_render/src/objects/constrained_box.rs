@@ -49,7 +49,7 @@ impl RenderObject for RenderConstrainedBox {
 mod tests {
     use super::*;
     use crate::test_support::{Fixed, counter};
-    use crate::{LayoutError, RenderTree};
+    use crate::{LayoutError, RenderId, RenderTree};
 
     fn boxed(t: &mut RenderTree, extra: BoxConstraints, child_preferred: Option<Size>) -> RenderId {
         let b = t.insert(RenderConstrainedBox::new(extra));
@@ -59,8 +59,6 @@ mod tests {
         }
         b
     }
-
-    use crate::RenderId;
 
     #[test]
     fn no_child_takes_smallest_allowed_size() {
@@ -92,7 +90,10 @@ mod tests {
             Ok(Size::new(50.0, 60.0))
         );
         assert_eq!(t.size(c), Some(Size::new(50.0, 60.0)));
-        assert_eq!(t.constraints(c), Some(BoxConstraints::tight(Size::new(50.0, 60.0))));
+        assert_eq!(
+            t.constraints(c),
+            Some(BoxConstraints::tight(Size::new(50.0, 60.0)))
+        );
         assert_eq!(t.offset(c), Some(Offset::ZERO));
         // The child got tight constraints, so it is a relayout boundary.
         assert!(t.is_relayout_boundary(c));
@@ -135,11 +136,14 @@ mod tests {
 
         // Without a child the box must not panic, and returns a valid size.
         let lone = boxed(&mut t, extra, None);
-        assert_eq!(t.layout(lone, BoxConstraints::UNBOUNDED), Ok(Size::new(30.0, 0.0)));
-        let nan = boxed(&mut t, BoxConstraints::new(f64::NAN, 10.0, 0.0, f64::NAN), None);
         assert_eq!(
-            t.layout(nan, BoxConstraints::loose(Size::new(50.0, 50.0))),
-            Ok(Size::ZERO)
+            t.layout(lone, BoxConstraints::UNBOUNDED),
+            Ok(Size::new(30.0, 0.0))
         );
+        let nan = boxed(&mut t, BoxConstraints::new(f64::NAN, 10.0, 0.0, f64::NAN), None);
+        // Any size is acceptable for NaN bounds as long as it fits the incoming constraints.
+        let outer = BoxConstraints::loose(Size::new(50.0, 50.0));
+        let size = t.layout(nan, outer).unwrap();
+        assert!(size.is_finite() && outer.is_satisfied_by(size));
     }
 }

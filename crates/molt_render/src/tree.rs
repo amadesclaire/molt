@@ -43,6 +43,10 @@ slotmap::new_key_type! {
     pub struct RenderId;
 }
 
+/// A node taken out by [`RenderTree::remove_subtree`]: its now dead id and
+/// its object.
+pub type RemovedNode = (RenderId, Box<dyn RenderObject>);
+
 /// Storage for one render object and its layout state.
 #[derive(Debug)]
 pub(crate) struct RenderNode {
@@ -146,7 +150,10 @@ impl RenderTree {
     }
 
     /// The children of `id` in order. Empty for a stale id.
-    pub fn children(&self, id: RenderId) -> impl DoubleEndedIterator<Item = RenderId> + ExactSizeIterator + '_ {
+    pub fn children(
+        &self,
+        id: RenderId,
+    ) -> impl DoubleEndedIterator<Item = RenderId> + ExactSizeIterator + '_ {
         self.tree.children(id)
     }
 
@@ -337,7 +344,7 @@ impl RenderTree {
     /// # Errors
     ///
     /// [`TreeError::MissingNode`] if `id` is stale.
-    pub fn remove_subtree(&mut self, id: RenderId) -> Result<Vec<(RenderId, Box<dyn RenderObject>)>, TreeError> {
+    pub fn remove_subtree(&mut self, id: RenderId) -> Result<Vec<RemovedNode>, TreeError> {
         let parent = self.tree.parent(id);
         let removed = self.tree.remove_subtree(id)?;
         let tree = &self.tree;
@@ -482,7 +489,10 @@ mod tests {
         let mut t = RenderTree::new();
         let boxed: Box<dyn RenderObject> = Box::new(RenderPadding::new(EdgeInsets::all(3.0)));
         let a = t.insert_boxed(boxed);
-        assert_eq!(t.object::<RenderPadding>(a).map(|p| p.padding), Some(EdgeInsets::all(3.0)));
+        assert_eq!(
+            t.object::<RenderPadding>(a).map(|p| p.padding),
+            Some(EdgeInsets::all(3.0))
+        );
     }
 
     #[test]
@@ -519,7 +529,10 @@ mod tests {
         assert!(!t.needs_layout(p), "a refused update must not mark");
         assert!(t.update::<RenderPadding>(p, |obj| obj.padding = EdgeInsets::all(2.0)));
         assert!(t.needs_layout(p));
-        assert_eq!(t.object::<RenderPadding>(p).map(|o| o.padding), Some(EdgeInsets::all(2.0)));
+        assert_eq!(
+            t.object::<RenderPadding>(p).map(|o| o.padding),
+            Some(EdgeInsets::all(2.0))
+        );
     }
 
     #[test]
@@ -557,7 +570,8 @@ mod tests {
         t.append_child(root, p2).unwrap();
         t.append_child(p1, a).unwrap();
         t.append_child(p1, b).unwrap();
-        t.layout(root, BoxConstraints::loose(Size::new(100.0, 100.0))).unwrap();
+        t.layout(root, BoxConstraints::loose(Size::new(100.0, 100.0)))
+            .unwrap();
         let all = [root, p1, p2, a, b];
         assert!(all.iter().all(|&n| !t.needs_layout(n)));
 
@@ -571,8 +585,8 @@ mod tests {
         t.move_child_after(b, None).unwrap(); // b is already first: no change
         assert!(!t.needs_layout(p1));
 
-        t.append_child(p2, t.insert(Fixed::new(Size::ZERO, counter()))).unwrap();
-        let c = t.last_child(p2).unwrap();
+        let c = t.insert(Fixed::new(Size::ZERO, counter()));
+        t.append_child(p2, c).unwrap();
         t.flush_layout().unwrap();
         t.move_child_after(c, None).unwrap();
         assert!(t.needs_layout(p2) && t.needs_layout(root));
@@ -595,8 +609,10 @@ mod tests {
         let other = t.insert(Column::new(counter()));
         t.append_child(root, a).unwrap();
         t.append_child(a, b).unwrap();
-        t.layout(root, BoxConstraints::loose(Size::new(50.0, 50.0))).unwrap();
-        t.layout(other, BoxConstraints::loose(Size::new(50.0, 50.0))).unwrap();
+        t.layout(root, BoxConstraints::loose(Size::new(50.0, 50.0)))
+            .unwrap();
+        t.layout(other, BoxConstraints::loose(Size::new(50.0, 50.0)))
+            .unwrap();
         let snapshot = |t: &RenderTree| {
             [root, a, b, other].map(|n| {
                 (
@@ -611,12 +627,19 @@ mod tests {
         let before = snapshot(&t);
 
         assert_eq!(t.append_child(b, root), Err(TreeError::WouldCycle));
-        assert_eq!(t.append_child(a, a), Err(TreeError::WouldCycle));
+        assert_eq!(t.append_child(a, a), Err(TreeError::AlreadyAttached));
+        assert_eq!(t.append_child(other, other), Err(TreeError::WouldCycle));
         assert_eq!(t.reparent(root, b), Err(TreeError::WouldCycle));
         assert_eq!(t.reparent(a, a), Err(TreeError::WouldCycle));
         assert_eq!(t.append_child(other, b), Err(TreeError::AlreadyAttached));
-        assert_eq!(t.insert_child_after(other, a, None), Err(TreeError::AlreadyAttached));
-        assert_eq!(t.insert_child_after(root, other, Some(b)), Err(TreeError::NotAChild));
+        assert_eq!(
+            t.insert_child_after(other, a, None),
+            Err(TreeError::AlreadyAttached)
+        );
+        assert_eq!(
+            t.insert_child_after(root, other, Some(b)),
+            Err(TreeError::NotAChild)
+        );
         assert_eq!(t.move_child_after(b, Some(a)), Err(TreeError::NotAChild));
         assert_eq!(t.move_child_after(root, None), Err(TreeError::NotAChild));
 
@@ -638,14 +661,18 @@ mod tests {
         t.append_child(root, sub).unwrap();
         t.append_child(sub, inner).unwrap();
         t.append_child(inner, deep).unwrap();
-        t.layout(root, BoxConstraints::loose(Size::new(100.0, 100.0))).unwrap();
+        t.layout(root, BoxConstraints::loose(Size::new(100.0, 100.0)))
+            .unwrap();
         assert!(t.is_relayout_boundary(inner));
 
         // Queue `inner` on the dirty list, then remove it before flushing.
         t.mark_needs_layout(deep);
         assert_eq!(t.dirty, [inner]);
         let removed = t.remove_subtree(sub).unwrap();
-        assert_eq!(removed.iter().map(|(k, _)| *k).collect::<Vec<_>>(), [sub, inner, deep]);
+        assert_eq!(
+            removed.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+            [sub, inner, deep]
+        );
         assert_eq!(t.len(), 2);
         assert!(t.dirty.iter().all(|&d| t.contains(d)));
         assert!(!t.dirty.contains(&inner));
@@ -653,6 +680,37 @@ mod tests {
         assert!(t.needs_layout(root));
         t.flush_layout().unwrap();
         assert!(!t.needs_layout(root));
+        assert_consistent(&t);
+    }
+
+    #[test]
+    fn detached_queued_boundary_is_skipped_by_flush() {
+        let mut t = RenderTree::new();
+        let (pc, bc, lc) = (counter(), counter(), counter());
+        let parent = t.insert(Wrapper::tight(Size::new(20.0, 20.0), pc.clone()));
+        let boundary = t.insert(Wrapper::loosen(bc.clone()));
+        let deep = t.insert(Fixed::new(Size::new(5.0, 5.0), lc.clone()));
+        t.append_child(parent, boundary).unwrap();
+        t.append_child(boundary, deep).unwrap();
+        t.layout(parent, BoxConstraints::loose(Size::new(100.0, 100.0)))
+            .unwrap();
+        assert!(t.is_relayout_boundary(boundary));
+
+        t.mark_needs_layout(deep);
+        assert_eq!(t.dirty, [boundary]);
+        t.detach(boundary).unwrap();
+        assert!(!t.is_relayout_boundary(boundary));
+        assert_eq!(t.relayout_boundary(deep), None);
+        t.flush_layout().unwrap();
+        // The old parent ran again; the detached subtree waits.
+        assert_eq!((pc.get(), bc.get(), lc.get()), (2, 1, 1));
+        assert!(t.needs_layout(boundary) && t.needs_layout(deep));
+        assert!(t.dirty.is_empty());
+        assert_eq!(
+            t.layout(boundary, BoxConstraints::loose(Size::new(9.0, 9.0))),
+            Ok(Size::new(5.0, 5.0))
+        );
+        assert_eq!((bc.get(), lc.get()), (2, 2));
         assert_consistent(&t);
     }
 
@@ -687,7 +745,10 @@ mod tests {
 
         assert_eq!(t.append_child(live, dead), Err(TreeError::MissingNode));
         assert_eq!(t.append_child(dead, live), Err(TreeError::MissingNode));
-        assert_eq!(t.insert_child_after(live, dead, None), Err(TreeError::MissingNode));
+        assert_eq!(
+            t.insert_child_after(live, dead, None),
+            Err(TreeError::MissingNode)
+        );
         assert_eq!(t.detach(dead), Err(TreeError::MissingNode));
         assert_eq!(t.reparent(dead, live), Err(TreeError::MissingNode));
         assert_eq!(t.reparent(live, dead), Err(TreeError::MissingNode));

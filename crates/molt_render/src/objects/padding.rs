@@ -73,7 +73,11 @@ mod tests {
     #[test]
     fn child_is_inset_and_offset() {
         let mut t = RenderTree::new();
-        let (p, c) = padded(&mut t, EdgeInsets::ltrb(1.0, 2.0, 3.0, 4.0), Some(Size::new(10.0, 20.0)));
+        let (p, c) = padded(
+            &mut t,
+            EdgeInsets::ltrb(1.0, 2.0, 3.0, 4.0),
+            Some(Size::new(10.0, 20.0)),
+        );
         let c = c.unwrap();
         assert_eq!(
             t.layout(p, BoxConstraints::loose(Size::new(100.0, 100.0))),
@@ -87,7 +91,11 @@ mod tests {
     #[test]
     fn tight_constraints_are_deflated_and_stay_tight() {
         let mut t = RenderTree::new();
-        let (p, c) = padded(&mut t, EdgeInsets::symmetric(10.0, 5.0), Some(Size::new(1.0, 1.0)));
+        let (p, c) = padded(
+            &mut t,
+            EdgeInsets::symmetric(10.0, 5.0),
+            Some(Size::new(1.0, 1.0)),
+        );
         let c = c.unwrap();
         assert_eq!(
             t.layout(p, BoxConstraints::tight(Size::new(100.0, 50.0))),

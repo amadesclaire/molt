@@ -75,8 +75,8 @@ impl BoxConstraints {
 
     /// Fixes the given dimensions to values clamped into the current range.
     pub fn tighten(self, width: Option<f64>, height: Option<f64>) -> Self {
-        let w = width.map(|w| w.clamp(self.min_width, self.max_width));
-        let h = height.map(|h| h.clamp(self.min_height, self.max_height));
+        let w = width.map(|w| clamp(w, self.min_width, self.max_width));
+        let h = height.map(|h| clamp(h, self.min_height, self.max_height));
         Self::new(
             w.unwrap_or(self.min_width),
             w.unwrap_or(self.max_width),
@@ -88,10 +88,10 @@ impl BoxConstraints {
     /// Clamps these constraints so they also satisfy `limits`.
     pub fn enforce(self, limits: Self) -> Self {
         Self::new(
-            self.min_width.clamp(limits.min_width, limits.max_width),
-            self.max_width.clamp(limits.min_width, limits.max_width),
-            self.min_height.clamp(limits.min_height, limits.max_height),
-            self.max_height.clamp(limits.min_height, limits.max_height),
+            clamp(self.min_width, limits.min_width, limits.max_width),
+            clamp(self.max_width, limits.min_width, limits.max_width),
+            clamp(self.min_height, limits.min_height, limits.max_height),
+            clamp(self.max_height, limits.min_height, limits.max_height),
         )
     }
 
@@ -111,12 +111,12 @@ impl BoxConstraints {
 
     /// The width inside the constraints closest to `width`.
     pub fn constrain_width(self, width: f64) -> f64 {
-        width.clamp(self.min_width, self.max_width)
+        clamp(width, self.min_width, self.max_width)
     }
 
     /// The height inside the constraints closest to `height`.
     pub fn constrain_height(self, height: f64) -> f64 {
-        height.clamp(self.min_height, self.max_height)
+        clamp(height, self.min_height, self.max_height)
     }
 
     /// The size inside the constraints closest to `size`.
@@ -205,6 +205,13 @@ impl BoxConstraints {
     }
 }
 
+/// Clamps without panicking. `f64::clamp` panics when `min > max` or a bound
+/// is NaN, and constraints built from bad input must not bring layout down.
+/// When the bounds are reversed the minimum wins.
+fn clamp(value: f64, min: f64, max: f64) -> f64 {
+    value.min(max).max(min)
+}
+
 impl Default for BoxConstraints {
     fn default() -> Self {
         Self::UNBOUNDED
@@ -282,6 +289,14 @@ mod tests {
         let bad = BoxConstraints::new(50.0, 10.0, -5.0, 10.0);
         assert!(!bad.is_normalized());
         assert_eq!(bad.normalize(), BoxConstraints::new(50.0, 50.0, 0.0, 10.0));
+    }
+
+    #[test]
+    fn constrain_never_panics_on_bad_bounds() {
+        let reversed = BoxConstraints::new(50.0, 10.0, 0.0, f64::NAN);
+        let size = reversed.constrain(Size::new(20.0, 20.0));
+        assert_eq!(size.width, 50.0);
+        assert_eq!(size.height, 20.0);
     }
 
     #[test]

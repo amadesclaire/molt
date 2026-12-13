@@ -128,7 +128,10 @@ pub(crate) struct Column {
 
 impl Column {
     pub(crate) fn new(calls: Counter) -> Self {
-        Self { reverse: false, calls }
+        Self {
+            reverse: false,
+            calls,
+        }
     }
 }
 

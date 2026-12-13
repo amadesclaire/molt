@@ -21,4 +21,4 @@ pub use layout::{LayoutCtx, LayoutError};
 pub use molt_core::tree::TreeError;
 pub use object::RenderObject;
 pub use objects::{RenderConstrainedBox, RenderPadding};
-pub use tree::{RenderId, RenderTree};
+pub use tree::{RemovedNode, RenderId, RenderTree};

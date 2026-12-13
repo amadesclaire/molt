@@ -80,9 +80,16 @@ impl fmt::Display for LayoutError {
                 write!(f, "render node {child:?} is not a child of {parent:?}")
             }
             Self::ConstraintsNotNormalized { id, constraints } => {
-                write!(f, "render node {id:?} was given non-normalized constraints {constraints:?}")
+                write!(
+                    f,
+                    "render node {id:?} was given non-normalized constraints {constraints:?}"
+                )
             }
-            Self::SizeViolatesConstraints { id, size, constraints } => write!(
+            Self::SizeViolatesConstraints {
+                id,
+                size,
+                constraints,
+            } => write!(
                 f,
                 "render node {id:?} returned size {size:?}, which violates {constraints:?}"
             ),
@@ -394,7 +401,11 @@ impl RenderTree {
             return finite_or_zero(constraints.smallest());
         }
         if !constraints.is_satisfied_by(size) {
-            self.report(LayoutError::SizeViolatesConstraints { id, size, constraints });
+            self.report(LayoutError::SizeViolatesConstraints {
+                id,
+                size,
+                constraints,
+            });
             return finite_or_zero(constraints.constrain(size));
         }
         size
@@ -406,4 +417,1047 @@ impl RenderTree {
 fn finite_or_zero(size: Size) -> Size {
     let fix = |v: f64| if v.is_finite() { v } else { 0.0 };
     Size::new(fix(size.width), fix(size.height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{BadSize, Column, Counter, Fixed, Rogue, Wrapper, assert_consistent, counter};
+    use crate::{RenderConstrainedBox, RenderObject, RenderPadding};
+    use molt_core::EdgeInsets;
+
+    const LOOSE_100: BoxConstraints = BoxConstraints::loose(Size::new(100.0, 100.0));
+
+    fn fixed(t: &mut RenderTree, w: f64, h: f64) -> (RenderId, Counter) {
+        let calls = counter();
+        (t.insert(Fixed::new(Size::new(w, h), calls.clone())), calls)
+    }
+
+    fn calls(counters: &[&Counter]) -> Vec<usize> {
+        counters.iter().map(|c| c.get()).collect()
+    }
+
+    fn reset(counters: &[&Counter]) {
+        for c in counters {
+            c.set(0);
+        }
+    }
+
+    // ---- constraint propagation ----
+
+    #[test]
+    fn tight_forces_size() {
+        let mut t = RenderTree::new();
+        let (a, _) = fixed(&mut t, 30.0, 40.0);
+        let tight = BoxConstraints::tight(Size::new(100.0, 100.0));
+        assert_eq!(t.layout(a, tight), Ok(Size::new(100.0, 100.0)));
+        assert_eq!(t.constraints(a), Some(tight));
+        assert!(t.is_relayout_boundary(a));
+    }
+
+    #[test]
+    fn loose_allows_smaller_and_caps_larger() {
+        let mut t = RenderTree::new();
+        let (a, _) = fixed(&mut t, 30.0, 40.0);
+        assert_eq!(t.layout(a, LOOSE_100), Ok(Size::new(30.0, 40.0)));
+        let (b, _) = fixed(&mut t, 500.0, 500.0);
+        assert_eq!(
+            t.layout(b, BoxConstraints::loose(Size::new(100.0, 50.0))),
+            Ok(Size::new(100.0, 50.0))
+        );
+        let (c, _) = fixed(&mut t, 10.0, 10.0);
+        assert_eq!(
+            t.layout(c, BoxConstraints::new(20.0, 100.0, 20.0, 100.0)),
+            Ok(Size::new(20.0, 20.0))
+        );
+    }
+
+    #[test]
+    fn unbounded_uses_preference() {
+        let mut t = RenderTree::new();
+        let (a, _) = fixed(&mut t, 1234.0, 0.5);
+        assert_eq!(t.layout(a, BoxConstraints::UNBOUNDED), Ok(Size::new(1234.0, 0.5)));
+    }
+
+    #[test]
+    fn tight_parent_overrides_child_through_wrappers() {
+        let mut t = RenderTree::new();
+        let w = t.insert(Wrapper::pass_through(counter()));
+        let (leaf, _) = fixed(&mut t, 5.0, 5.0);
+        t.append_child(w, leaf).unwrap();
+        let tight = BoxConstraints::tight(Size::new(70.0, 30.0));
+        assert_eq!(t.layout(w, tight), Ok(Size::new(70.0, 30.0)));
+        assert_eq!(t.size(leaf), Some(Size::new(70.0, 30.0)));
+        // A loosening wrapper lets the child pick its own size inside.
+        let l = t.insert(Wrapper::loosen(counter()));
+        let (leaf2, _) = fixed(&mut t, 5.0, 5.0);
+        t.append_child(l, leaf2).unwrap();
+        assert_eq!(t.layout(l, tight), Ok(Size::new(70.0, 30.0)));
+        assert_eq!(t.size(leaf2), Some(Size::new(5.0, 5.0)));
+    }
+
+    // ---- nested padding and constrained box ----
+
+    #[test]
+    fn padding_inside_constrained_box() {
+        let mut t = RenderTree::new();
+        let cb = t.insert(RenderConstrainedBox::new(BoxConstraints::tight(Size::new(
+            100.0, 80.0,
+        ))));
+        let p = t.insert(RenderPadding::new(EdgeInsets::ltrb(5.0, 10.0, 15.0, 20.0)));
+        let (leaf, _) = fixed(&mut t, 1000.0, 1000.0);
+        t.append_child(cb, p).unwrap();
+        t.append_child(p, leaf).unwrap();
+
+        assert_eq!(
+            t.layout(cb, BoxConstraints::UNBOUNDED),
+            Ok(Size::new(100.0, 80.0))
+        );
+        assert_eq!(t.size(p), Some(Size::new(100.0, 80.0)));
+        assert_eq!(t.offset(p), Some(Offset::ZERO));
+        assert_eq!(
+            t.constraints(leaf),
+            Some(BoxConstraints::tight(Size::new(80.0, 50.0)))
+        );
+        assert_eq!(t.size(leaf), Some(Size::new(80.0, 50.0)));
+        assert_eq!(t.offset(leaf), Some(Offset::new(5.0, 10.0)));
+    }
+
+    #[test]
+    fn constrained_box_inside_padding() {
+        let mut t = RenderTree::new();
+        let p = t.insert(RenderPadding::new(EdgeInsets::all(10.0)));
+        let cb = t.insert(RenderConstrainedBox::new(BoxConstraints::new(
+            0.0, 50.0, 0.0, 30.0,
+        )));
+        let (leaf, _) = fixed(&mut t, 200.0, 200.0);
+        t.append_child(p, cb).unwrap();
+        t.append_child(cb, leaf).unwrap();
+
+        let loose = BoxConstraints::loose(Size::new(300.0, 300.0));
+        assert_eq!(t.layout(p, loose), Ok(Size::new(70.0, 50.0)));
+        assert_eq!(
+            t.constraints(cb),
+            Some(BoxConstraints::new(0.0, 280.0, 0.0, 280.0))
+        );
+        assert_eq!(t.size(cb), Some(Size::new(50.0, 30.0)));
+        assert_eq!(t.offset(cb), Some(Offset::new(10.0, 10.0)));
+        assert_eq!(t.size(leaf), Some(Size::new(50.0, 30.0)));
+        assert_eq!(t.offset(leaf), Some(Offset::ZERO));
+
+        // Tight incoming constraints beat the box's own maximums.
+        let tight = BoxConstraints::tight(Size::new(300.0, 300.0));
+        assert_eq!(t.layout(p, tight), Ok(Size::new(300.0, 300.0)));
+        assert_eq!(t.size(cb), Some(Size::new(280.0, 280.0)));
+        assert_eq!(t.size(leaf), Some(Size::new(280.0, 280.0)));
+        assert_eq!(t.offset(cb), Some(Offset::new(10.0, 10.0)));
+    }
+
+    #[test]
+    fn two_paddings() {
+        let mut t = RenderTree::new();
+        let p1 = t.insert(RenderPadding::new(EdgeInsets::ltrb(1.0, 2.0, 3.0, 4.0)));
+        let p2 = t.insert(RenderPadding::new(EdgeInsets::all(5.0)));
+        let (leaf, _) = fixed(&mut t, 10.0, 10.0);
+        t.append_child(p1, p2).unwrap();
+        t.append_child(p2, leaf).unwrap();
+
+        assert_eq!(t.layout(p1, LOOSE_100), Ok(Size::new(24.0, 26.0)));
+        assert_eq!(t.constraints(p2), Some(BoxConstraints::new(0.0, 96.0, 0.0, 94.0)));
+        assert_eq!(t.size(p2), Some(Size::new(20.0, 20.0)));
+        assert_eq!(t.offset(p2), Some(Offset::new(1.0, 2.0)));
+        assert_eq!(
+            t.constraints(leaf),
+            Some(BoxConstraints::new(0.0, 86.0, 0.0, 84.0))
+        );
+        assert_eq!(t.size(leaf), Some(Size::new(10.0, 10.0)));
+        assert_eq!(t.offset(leaf), Some(Offset::new(5.0, 5.0)));
+    }
+
+    #[test]
+    fn padding_box_padding_stack() {
+        // padding(4) > box(min 30x30, max 60x40) > padding(ltrb 2,3,4,5) > leaf 10x10
+        let mut t = RenderTree::new();
+        let outer = t.insert(RenderPadding::new(EdgeInsets::all(4.0)));
+        let cb = t.insert(RenderConstrainedBox::new(BoxConstraints::new(
+            30.0, 60.0, 30.0, 40.0,
+        )));
+        let inner = t.insert(RenderPadding::new(EdgeInsets::ltrb(2.0, 3.0, 4.0, 5.0)));
+        let (leaf, _) = fixed(&mut t, 10.0, 10.0);
+        t.append_child(outer, cb).unwrap();
+        t.append_child(cb, inner).unwrap();
+        t.append_child(inner, leaf).unwrap();
+
+        assert_eq!(t.layout(outer, LOOSE_100), Ok(Size::new(38.0, 38.0)));
+        // outer deflates to (0..92, 0..92); the box narrows it to (30..60, 30..40).
+        assert_eq!(t.constraints(cb), Some(BoxConstraints::new(0.0, 92.0, 0.0, 92.0)));
+        assert_eq!(
+            t.constraints(inner),
+            Some(BoxConstraints::new(30.0, 60.0, 30.0, 40.0))
+        );
+        // inner deflates by (6, 8) to (24..54, 22..32); the leaf is pushed up to 24x22.
+        assert_eq!(
+            t.constraints(leaf),
+            Some(BoxConstraints::new(24.0, 54.0, 22.0, 32.0))
+        );
+        assert_eq!(t.size(leaf), Some(Size::new(24.0, 22.0)));
+        assert_eq!(t.offset(leaf), Some(Offset::new(2.0, 3.0)));
+        assert_eq!(t.size(inner), Some(Size::new(30.0, 30.0)));
+        assert_eq!(t.size(cb), Some(Size::new(30.0, 30.0)));
+        assert_eq!(t.offset(inner), Some(Offset::ZERO));
+        assert_eq!(t.offset(cb), Some(Offset::new(4.0, 4.0)));
+    }
+
+    #[test]
+    fn nested_without_leaf() {
+        let mut t = RenderTree::new();
+        let p = t.insert(RenderPadding::new(EdgeInsets::symmetric(3.0, 7.0)));
+        let cb = t.insert(RenderConstrainedBox::new(BoxConstraints::new(
+            10.0, 20.0, 5.0, 6.0,
+        )));
+        t.append_child(p, cb).unwrap();
+        assert_eq!(t.layout(p, LOOSE_100), Ok(Size::new(16.0, 19.0)));
+        assert_eq!(t.size(cb), Some(Size::new(10.0, 5.0)));
+        assert_eq!(t.offset(cb), Some(Offset::new(3.0, 7.0)));
+    }
+
+    // ---- moving subtrees ----
+
+    #[test]
+    fn moved_subtree_lays_out_under_new_parent() {
+        let mut t = RenderTree::new();
+        let root = t.insert(Column::new(counter()));
+        let p1 = t.insert(RenderPadding::new(EdgeInsets::all(10.0)));
+        let p2 = t.insert(RenderPadding::new(EdgeInsets::ltrb(30.0, 0.0, 0.0, 5.0)));
+        let cb = t.insert(RenderConstrainedBox::new(BoxConstraints::new(
+            0.0, 1000.0, 0.0, 20.0,
+        )));
+        let (leaf, _) = fixed(&mut t, 1000.0, 1000.0);
+        t.append_child(root, p1).unwrap();
+        t.append_child(root, p2).unwrap();
+        t.append_child(p1, cb).unwrap();
+        t.append_child(cb, leaf).unwrap();
+        t.set_root(root).unwrap();
+
+        // root max width 100: p1 gives cb 0..80, cb caps height at 20.
+        assert_eq!(t.layout(root, LOOSE_100), Ok(Size::new(100.0, 45.0)));
+        assert_eq!(t.size(cb), Some(Size::new(80.0, 20.0)));
+        assert_eq!(t.size(p1), Some(Size::new(100.0, 40.0)));
+        assert_eq!(t.size(p2), Some(Size::new(30.0, 5.0)));
+        assert_eq!(t.offset(p2), Some(Offset::new(0.0, 40.0)));
+        assert_eq!(t.offset(cb), Some(Offset::new(10.0, 10.0)));
+
+        t.reparent(cb, p2).unwrap();
+        assert_eq!(
+            t.offset(cb),
+            Some(Offset::ZERO),
+            "offset is reset on a parent change"
+        );
+        t.flush_layout().unwrap();
+        // p2 gives cb 0..70 wide.
+        assert_eq!(t.size(cb), Some(Size::new(70.0, 20.0)));
+        assert_eq!(t.size(leaf), Some(Size::new(70.0, 20.0)));
+        assert_eq!(t.offset(cb), Some(Offset::new(30.0, 0.0)));
+        assert_eq!(t.size(p1), Some(Size::new(20.0, 20.0)));
+        assert_eq!(t.size(p2), Some(Size::new(100.0, 25.0)));
+        assert_eq!(t.offset(p2), Some(Offset::new(0.0, 20.0)));
+        assert_eq!(t.size(root), Some(Size::new(100.0, 45.0)));
+        assert_eq!(t.len(), 5);
+        assert_consistent(&t);
+
+        // Detach and re-attach elsewhere by hand.
+        assert_eq!(t.detach(cb), Ok(Some(p2)));
+        t.flush_layout().unwrap();
+        assert_eq!(t.size(p2), Some(Size::new(30.0, 5.0)));
+        assert_eq!(t.size(root), Some(Size::new(30.0, 25.0)));
+        assert_eq!(t.len(), 5, "a detached subtree is not orphaned or dropped");
+        assert_eq!(t.tree.roots().count(), 2);
+        t.insert_child_after(root, cb, None).unwrap();
+        t.flush_layout().unwrap();
+        assert_eq!(t.children(root).collect::<Vec<_>>(), [cb, p1, p2]);
+        assert_eq!(t.size(cb), Some(Size::new(100.0, 20.0)));
+        assert_eq!(t.offset(p1), Some(Offset::new(0.0, 20.0)));
+        assert_eq!(t.offset(p2), Some(Offset::new(0.0, 40.0)));
+        assert_eq!(t.size(root), Some(Size::new(100.0, 45.0)));
+        assert_consistent(&t);
+    }
+
+    #[test]
+    fn moving_relays_out_both_parents_and_reuses_the_subtree() {
+        let mut t = RenderTree::new();
+        let (rc, w1c, w2c) = (counter(), counter(), counter());
+        let root = t.insert(Column::new(rc.clone()));
+        let w1 = t.insert(Wrapper::pass_through(w1c.clone()));
+        let w2 = t.insert(Wrapper::pass_through(w2c.clone()));
+        let (leaf, lc) = fixed(&mut t, 10.0, 10.0);
+        t.append_child(root, w1).unwrap();
+        t.append_child(root, w2).unwrap();
+        t.append_child(w1, leaf).unwrap();
+        t.layout(root, LOOSE_100).unwrap();
+        assert_eq!(calls(&[&rc, &w1c, &w2c, &lc]), [1, 1, 1, 1]);
+        reset(&[&rc, &w1c, &w2c, &lc]);
+
+        t.reparent(leaf, w2).unwrap();
+        t.flush_layout().unwrap();
+        // Both parents and their common ancestor run again. The leaf gets the
+        // same constraints from w2 as it got from w1, so it is not laid out.
+        assert_eq!(calls(&[&rc, &w1c, &w2c, &lc]), [1, 1, 1, 0]);
+        assert_eq!(t.size(w1), Some(Size::ZERO));
+        assert_eq!(t.size(w2), Some(Size::new(10.0, 10.0)));
+        assert_eq!(t.offset(w2), Some(Offset::ZERO));
+        // The boundary record was restored by propagation.
+        assert_eq!(t.relayout_boundary(leaf), Some(root));
+        assert_consistent(&t);
+    }
+
+    #[test]
+    fn reattached_subtree_with_new_constraints_is_relaid_out() {
+        let mut t = RenderTree::new();
+        let a = t.insert(Wrapper::tight(Size::new(50.0, 50.0), counter()));
+        let b = t.insert(Wrapper::tight(Size::new(20.0, 20.0), counter()));
+        let mid = t.insert(Wrapper::loosen(counter()));
+        let (leaf, lc) = fixed(&mut t, 30.0, 30.0);
+        t.append_child(a, mid).unwrap();
+        t.append_child(mid, leaf).unwrap();
+        t.layout(a, LOOSE_100).unwrap();
+        t.layout(b, LOOSE_100).unwrap();
+        assert_eq!(t.size(leaf), Some(Size::new(30.0, 30.0)));
+        assert_eq!(t.relayout_boundary(leaf), Some(mid));
+
+        t.reparent(mid, b).unwrap();
+        assert_eq!(t.relayout_boundary(mid), None);
+        assert_eq!(
+            t.relayout_boundary(leaf),
+            None,
+            "inherited records are cleared on a move"
+        );
+        t.flush_layout().unwrap();
+        // `a` and `b` are detached roots and their own boundaries, so the flush got both.
+        assert_eq!(t.size(mid), Some(Size::new(20.0, 20.0)));
+        assert_eq!(t.size(leaf), Some(Size::new(20.0, 20.0)));
+        assert_eq!(lc.get(), 2);
+        assert_eq!(t.relayout_boundary(mid), Some(mid));
+        assert_eq!(t.relayout_boundary(leaf), Some(mid));
+        assert_eq!(t.size(a), Some(Size::ZERO));
+        assert_consistent(&t);
+    }
+
+    #[test]
+    fn detached_subtree_waits_for_explicit_layout() {
+        let mut t = RenderTree::new();
+        let root = t.insert(Column::new(counter()));
+        let w = t.insert(Wrapper::loosen(counter()));
+        let (leaf, lc) = fixed(&mut t, 10.0, 10.0);
+        t.append_child(root, w).unwrap();
+        t.append_child(w, leaf).unwrap();
+        t.layout(root, LOOSE_100).unwrap();
+        t.detach(w).unwrap();
+        t.flush_layout().unwrap();
+        lc.set(0);
+
+        // `w` lost its parent; marking inside it queues nothing.
+        assert!(t.update::<Fixed>(leaf, |f| f.preferred = Size::new(40.0, 40.0)));
+        assert!(t.needs_layout(w));
+        t.flush_layout().unwrap();
+        assert_eq!(lc.get(), 0);
+        assert_eq!(t.size(leaf), Some(Size::new(10.0, 10.0)));
+
+        // Laying out the detached subtree picks the change up.
+        assert_eq!(t.layout(w, LOOSE_100), Ok(Size::new(40.0, 40.0)));
+        assert_eq!(lc.get(), 1);
+        assert!(t.is_relayout_boundary(w));
+        assert_consistent(&t);
+    }
+
+    // ---- incremental layout ----
+
+    #[test]
+    fn second_layout_with_same_constraints_is_free() {
+        let mut t = RenderTree::new();
+        let (rc, pc) = (counter(), counter());
+        let root = t.insert(Column::new(rc.clone()));
+        let w = t.insert(Wrapper::loosen(pc.clone()));
+        let (leaf, lc) = fixed(&mut t, 10.0, 10.0);
+        let (leaf2, lc2) = fixed(&mut t, 20.0, 5.0);
+        t.append_child(root, w).unwrap();
+        t.append_child(w, leaf).unwrap();
+        t.append_child(root, leaf2).unwrap();
+        assert_eq!(t.layout(root, LOOSE_100), Ok(Size::new(20.0, 15.0)));
+        assert_eq!(calls(&[&rc, &pc, &lc, &lc2]), [1, 1, 1, 1]);
+        assert_eq!(t.layout(root, LOOSE_100), Ok(Size::new(20.0, 15.0)));
+        assert_eq!(calls(&[&rc, &pc, &lc, &lc2]), [1, 1, 1, 1]);
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&[&rc, &pc, &lc, &lc2]), [1, 1, 1, 1]);
+
+        // New constraints re-run the root; children whose constraints did not
+        // change are skipped.
+        assert_eq!(
+            t.layout(root, BoxConstraints::loose(Size::new(100.0, 200.0))),
+            Ok(Size::new(20.0, 15.0))
+        );
+        assert_eq!(calls(&[&rc, &pc, &lc, &lc2]), [2, 1, 1, 1]);
+        // A narrower max width reaches everyone.
+        t.layout(root, BoxConstraints::loose(Size::new(15.0, 200.0)))
+            .unwrap();
+        assert_eq!(calls(&[&rc, &pc, &lc, &lc2]), [3, 2, 2, 2]);
+        assert_eq!(t.size(leaf2), Some(Size::new(15.0, 5.0)));
+    }
+
+    /// root (Wrapper pass-through) > a (Wrapper loosen) > b (Wrapper loosen) > leaf
+    fn chain(t: &mut RenderTree) -> ([RenderId; 4], [Counter; 4]) {
+        let cs = [counter(), counter(), counter(), counter()];
+        let root = t.insert(Wrapper::pass_through(cs[0].clone()));
+        let a = t.insert(Wrapper::loosen(cs[1].clone()));
+        let b = t.insert(Wrapper::loosen(cs[2].clone()));
+        let leaf = t.insert(Fixed::new(Size::new(10.0, 10.0), cs[3].clone()));
+        t.append_child(root, a).unwrap();
+        t.append_child(a, b).unwrap();
+        t.append_child(b, leaf).unwrap();
+        ([root, a, b, leaf], cs)
+    }
+
+    #[test]
+    fn update_relays_out_up_to_tight_boundary_only() {
+        let mut t = RenderTree::new();
+        let ([root, a, b, leaf], cs) = chain(&mut t);
+        let cs: Vec<&Counter> = cs.iter().collect();
+        // Tight root constraints pass through to `a`, which makes it a boundary.
+        t.layout(root, BoxConstraints::tight(Size::new(200.0, 200.0)))
+            .unwrap();
+        assert_eq!(calls(&cs), [1, 1, 1, 1]);
+        assert!(t.is_relayout_boundary(root));
+        assert!(t.is_relayout_boundary(a));
+        assert!(!t.is_relayout_boundary(b));
+        assert_eq!(t.relayout_boundary(b), Some(a));
+        assert_eq!(t.relayout_boundary(leaf), Some(a));
+        reset(&cs);
+
+        assert!(t.update::<Fixed>(leaf, |f| f.preferred = Size::new(50.0, 60.0)));
+        assert!(t.needs_layout(leaf) && t.needs_layout(b) && t.needs_layout(a));
+        assert!(!t.needs_layout(root));
+        assert_eq!(t.dirty, [a]);
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&cs), [0, 1, 1, 1]);
+        assert_eq!(t.size(leaf), Some(Size::new(50.0, 60.0)));
+        assert_eq!(t.size(b), Some(Size::new(50.0, 60.0)));
+        assert_eq!(t.size(a), Some(Size::new(200.0, 200.0)));
+        assert!(t.dirty.is_empty());
+
+        // Flushing again does nothing.
+        reset(&cs);
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&cs), [0, 0, 0, 0]);
+
+        // Updating `b` itself stops at `a` too.
+        assert!(t.update::<Wrapper>(b, |w| w.offset = Offset::new(1.0, 1.0)));
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&cs), [0, 1, 1, 0]);
+        assert_eq!(t.offset(leaf), Some(Offset::new(1.0, 1.0)));
+        assert_consistent(&t);
+    }
+
+    #[test]
+    fn update_without_boundary_relays_out_to_root() {
+        let mut t = RenderTree::new();
+        let ([root, a, _, leaf], cs) = chain(&mut t);
+        let cs: Vec<&Counter> = cs.iter().collect();
+        t.layout(root, LOOSE_100).unwrap();
+        assert!(!t.is_relayout_boundary(a));
+        assert_eq!(t.relayout_boundary(leaf), Some(root));
+        reset(&cs);
+        t.update::<Fixed>(leaf, |f| f.preferred = Size::new(1.0, 2.0));
+        assert_eq!(t.dirty, [root]);
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&cs), [1, 1, 1, 1]);
+        assert_eq!(t.size(root), Some(Size::new(1.0, 2.0)));
+    }
+
+    #[test]
+    fn layout_flushes_dirty_boundaries_inside_its_subtree() {
+        let mut t = RenderTree::new();
+        let ([root, _, _, leaf], cs) = chain(&mut t);
+        let cs: Vec<&Counter> = cs.iter().collect();
+        let tight = BoxConstraints::tight(Size::new(200.0, 200.0));
+        t.layout(root, tight).unwrap();
+        let ([other, _, _, o_leaf], ocs) = chain(&mut t);
+        t.layout(other, tight).unwrap();
+        reset(&cs);
+        t.update::<Fixed>(leaf, |f| f.preferred = Size::new(3.0, 3.0));
+        t.update::<Fixed>(o_leaf, |f| f.preferred = Size::new(4.0, 4.0));
+        ocs[3].set(0);
+
+        // Root is clean with the same constraints, but the queued boundary
+        // inside it is still laid out.
+        assert_eq!(t.layout(root, tight), Ok(Size::new(200.0, 200.0)));
+        assert_eq!(calls(&cs), [0, 1, 1, 1]);
+        assert_eq!(t.size(leaf), Some(Size::new(3.0, 3.0)));
+        // The other tree's boundary is still queued.
+        assert_eq!(ocs[3].get(), 0);
+        assert_eq!(t.dirty.len(), 1);
+        t.flush_layout().unwrap();
+        assert_eq!(ocs[3].get(), 1);
+        assert_eq!(t.size(o_leaf), Some(Size::new(4.0, 4.0)));
+    }
+
+    #[test]
+    fn tight_child_shields_parent() {
+        // parent sizes itself to its child, but the child's constraints are tight.
+        let mut t = RenderTree::new();
+        let (pc, cc) = (counter(), counter());
+        let parent = t.insert(Wrapper::tight(Size::new(40.0, 40.0), pc.clone()));
+        let child = t.insert(Wrapper::loosen(cc.clone()));
+        let (leaf, lc) = fixed(&mut t, 10.0, 10.0);
+        t.append_child(parent, child).unwrap();
+        t.append_child(child, leaf).unwrap();
+        t.layout(parent, LOOSE_100).unwrap();
+        assert!(t.is_relayout_boundary(child));
+        reset(&[&pc, &cc, &lc]);
+
+        t.update::<Fixed>(leaf, |f| f.preferred = Size::new(20.0, 30.0));
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&[&pc, &cc, &lc]), [0, 1, 1]);
+        assert!(!t.needs_layout(parent));
+        assert_eq!(t.size(leaf), Some(Size::new(20.0, 30.0)));
+        assert_eq!(t.size(child), Some(Size::new(40.0, 40.0)));
+    }
+
+    #[test]
+    fn layout_child_ignoring_size_makes_a_boundary() {
+        let mut t = RenderTree::new();
+        let (pc, cc) = (counter(), counter());
+        let parent = t.insert(Wrapper::loosen(pc.clone()).ignoring_size(Size::new(80.0, 80.0)));
+        let child = t.insert(Wrapper::pass_through(cc.clone()));
+        let (leaf, lc) = fixed(&mut t, 10.0, 10.0);
+        t.append_child(parent, child).unwrap();
+        t.append_child(child, leaf).unwrap();
+        assert_eq!(t.layout(parent, LOOSE_100), Ok(Size::new(80.0, 80.0)));
+        // Loose constraints, but the parent ignores the size.
+        assert!(!t.constraints(child).unwrap().is_tight());
+        assert!(t.is_relayout_boundary(child));
+        assert_eq!(t.relayout_boundary(leaf), Some(child));
+        reset(&[&pc, &cc, &lc]);
+
+        t.update::<Fixed>(leaf, |f| f.preferred = Size::new(20.0, 30.0));
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&[&pc, &cc, &lc]), [0, 1, 1]);
+        assert_eq!(t.size(child), Some(Size::new(20.0, 30.0)));
+        assert_eq!(t.size(parent), Some(Size::new(80.0, 80.0)));
+    }
+
+    #[test]
+    fn boundary_change_on_skipped_child_is_propagated() {
+        let mut t = RenderTree::new();
+        let (pc, cc, gc) = (counter(), counter(), counter());
+        let parent = t.insert(Wrapper::loosen(pc.clone()).ignoring_size(Size::new(80.0, 80.0)));
+        let child = t.insert(Wrapper::loosen(cc.clone()));
+        let grand = t.insert(Wrapper::loosen(gc.clone()));
+        let (leaf, lc) = fixed(&mut t, 10.0, 10.0);
+        t.append_child(parent, child).unwrap();
+        t.append_child(child, grand).unwrap();
+        t.append_child(grand, leaf).unwrap();
+        t.layout(parent, LOOSE_100).unwrap();
+        assert_eq!(t.relayout_boundary(leaf), Some(child));
+        reset(&[&pc, &cc, &gc, &lc]);
+
+        // The parent starts using the size. The child is clean with the same
+        // constraints, so it is skipped, but it is no longer a boundary.
+        t.update::<Wrapper>(parent, |w| w.uses_size = true);
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&[&pc, &cc, &gc, &lc]), [1, 0, 0, 0]);
+        assert!(!t.is_relayout_boundary(child));
+        assert_eq!(t.relayout_boundary(child), Some(parent));
+        assert_eq!(t.relayout_boundary(grand), Some(parent));
+        assert_eq!(t.relayout_boundary(leaf), Some(parent));
+        assert_eq!(t.size(parent), Some(Size::new(10.0, 10.0)));
+        assert_consistent(&t);
+
+        // So a change deep down now reaches the parent.
+        t.update::<Fixed>(leaf, |f| f.preferred = Size::new(25.0, 25.0));
+        assert_eq!(t.dirty, [parent]);
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&[&pc, &cc, &gc, &lc]), [2, 1, 1, 1]);
+        assert_eq!(t.size(parent), Some(Size::new(25.0, 25.0)));
+
+        // And back: ignoring the size again makes the child a boundary, and
+        // its descendants follow.
+        t.update::<Wrapper>(parent, |w| w.uses_size = false);
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&[&pc, &cc, &gc, &lc]), [3, 1, 1, 1]);
+        assert_eq!(t.relayout_boundary(leaf), Some(child));
+        assert_consistent(&t);
+    }
+
+    #[test]
+    fn boundary_change_on_relaid_child_cleans_descendants() {
+        // The child's constraints change from tight to loose at the same time
+        // as it stops being a boundary.
+        let mut t = RenderTree::new();
+        let parent = t.insert(Wrapper::pass_through(counter()));
+        let child = t.insert(Wrapper::loosen(counter()));
+        let (leaf, _) = fixed(&mut t, 10.0, 10.0);
+        t.append_child(parent, child).unwrap();
+        t.append_child(child, leaf).unwrap();
+        t.layout(parent, BoxConstraints::tight(Size::new(50.0, 50.0)))
+            .unwrap();
+        assert!(t.is_relayout_boundary(child));
+        assert_eq!(t.relayout_boundary(leaf), Some(child));
+
+        t.layout(parent, LOOSE_100).unwrap();
+        assert!(!t.is_relayout_boundary(child));
+        assert_eq!(t.relayout_boundary(child), Some(parent));
+        assert_eq!(t.relayout_boundary(leaf), Some(parent));
+        assert_consistent(&t);
+    }
+
+    #[test]
+    fn deep_dirty_boundaries_are_flushed_shallowest_first() {
+        // Two queued boundaries, one inside the other: the inner one is
+        // laid out by the outer one and must not run twice.
+        let mut t = RenderTree::new();
+        let ([root, a, b, leaf], cs) = chain(&mut t);
+        let cs: Vec<&Counter> = cs.iter().collect();
+        t.update::<Wrapper>(a, |w| {
+            w.mode = crate::test_support::ChildConstraints::Tight(Size::new(30.0, 30.0));
+        });
+        t.layout(root, BoxConstraints::tight(Size::new(90.0, 90.0)))
+            .unwrap();
+        assert!(t.is_relayout_boundary(a) && t.is_relayout_boundary(b));
+        reset(&cs);
+
+        t.mark_needs_layout(leaf); // queues b
+        t.mark_needs_layout(a); // queues a
+        assert_eq!(t.dirty, [b, a]);
+        t.flush_layout().unwrap();
+        assert_eq!(calls(&cs), [0, 1, 1, 1]);
+        assert!(t.dirty.is_empty());
+    }
+
+    #[test]
+    fn marking_twice_queues_once() {
+        let mut t = RenderTree::new();
+        let ([root, _, _, leaf], cs) = chain(&mut t);
+        t.layout(root, LOOSE_100).unwrap();
+        reset(&cs.iter().collect::<Vec<_>>());
+        t.mark_needs_layout(leaf);
+        t.mark_needs_layout(leaf);
+        t.mark_needs_layout(root);
+        assert_eq!(t.dirty, [root]);
+        t.flush_layout().unwrap();
+        assert_eq!(cs[0].get(), 1);
+    }
+
+    // ---- errors ----
+
+    #[test]
+    fn layout_refuses_attached_nodes() {
+        let mut t = RenderTree::new();
+        let p = t.insert(Column::new(counter()));
+        let (c, cc) = fixed(&mut t, 1.0, 1.0);
+        t.append_child(p, c).unwrap();
+        assert_eq!(t.layout(c, LOOSE_100), Err(LayoutError::Attached(c)));
+        assert_eq!(cc.get(), 0);
+        assert!(t.needs_layout(c));
+    }
+
+    #[test]
+    fn size_violating_constraints_is_clamped_and_siblings_still_lay_out() {
+        let mut t = RenderTree::new();
+        let root = t.insert(Column::new(counter()));
+        let (a, _) = fixed(&mut t, 10.0, 10.0);
+        let bad = t.insert(BadSize {
+            size: Size::new(500.0, 7.0),
+        });
+        let (b, _) = fixed(&mut t, 20.0, 20.0);
+        for c in [a, bad, b] {
+            t.append_child(root, c).unwrap();
+        }
+        let result = t.layout(root, LOOSE_100);
+        assert_eq!(
+            result,
+            Err(LayoutError::SizeViolatesConstraints {
+                id: bad,
+                size: Size::new(500.0, 7.0),
+                constraints: BoxConstraints::new(0.0, 100.0, 0.0, f64::INFINITY),
+            })
+        );
+        assert_eq!(t.size(bad), Some(Size::new(100.0, 7.0)));
+        assert_eq!(t.size(a), Some(Size::new(10.0, 10.0)));
+        assert_eq!(t.size(b), Some(Size::new(20.0, 20.0)));
+        assert_eq!(t.offset(b), Some(Offset::new(0.0, 17.0)));
+        assert_eq!(t.size(root), Some(Size::new(100.0, 37.0)));
+        assert!(!t.needs_layout(bad));
+        // The error does not stick to later passes.
+        assert_eq!(t.layout(root, LOOSE_100), Ok(Size::new(100.0, 37.0)));
+    }
+
+    #[test]
+    fn every_error_displays() {
+        {
+            let id = RenderId::default();
+            let errors = [
+                LayoutError::MissingNode(id),
+                LayoutError::Attached(id),
+                LayoutError::NotAChild {
+                    parent: id,
+                    child: id,
+                },
+                LayoutError::ConstraintsNotNormalized {
+                    id,
+                    constraints: BoxConstraints::UNBOUNDED,
+                },
+                LayoutError::SizeViolatesConstraints {
+                    id,
+                    size: Size::ZERO,
+                    constraints: BoxConstraints::UNBOUNDED,
+                },
+                LayoutError::NonFiniteSize { id, size: Size::ZERO },
+                LayoutError::Reentrant(id),
+            ];
+            for e in errors {
+                assert!(!e.to_string().is_empty());
+                let _: &dyn std::error::Error = &e;
+            }
+        }
+    }
+
+    #[test]
+    fn non_finite_size_is_replaced() {
+        let mut t = RenderTree::new();
+        let root = t.insert(Column::new(counter()));
+        let inf = t.insert(BadSize {
+            size: Size::new(5.0, f64::INFINITY),
+        });
+        let nan = t.insert(BadSize {
+            size: Size::new(f64::NAN, 1.0),
+        });
+        let (after, _) = fixed(&mut t, 3.0, 4.0);
+        for c in [inf, nan, after] {
+            t.append_child(root, c).unwrap();
+        }
+        let result = t.layout(root, LOOSE_100);
+        assert!(matches!(
+            result,
+            Err(LayoutError::NonFiniteSize { id, size }) if id == inf && size.height.is_infinite()
+        ));
+        assert_eq!(t.size(inf), Some(Size::ZERO));
+        assert_eq!(t.size(nan), Some(Size::ZERO));
+        assert_eq!(t.size(after), Some(Size::new(3.0, 4.0)));
+        assert_eq!(t.size(root), Some(Size::new(3.0, 4.0)));
+
+        // Infinite minimums cannot be met by any finite size; still finite.
+        let expand = t.insert(BadSize {
+            size: Size::new(1.0, 1.0),
+        });
+        let result = t.layout(expand, BoxConstraints::EXPAND);
+        assert!(matches!(result, Err(LayoutError::SizeViolatesConstraints { .. })));
+        assert_eq!(t.size(expand), Some(Size::ZERO));
+        // A layout that returns infinity under unbounded constraints is reported too.
+        let unbounded = t.insert(BadSize { size: Size::INFINITE });
+        assert!(matches!(
+            t.layout(unbounded, BoxConstraints::UNBOUNDED),
+            Err(LayoutError::NonFiniteSize { .. })
+        ));
+        assert_eq!(t.size(unbounded), Some(Size::ZERO));
+    }
+
+    #[test]
+    fn non_normalized_constraints_are_normalized() {
+        let mut t = RenderTree::new();
+        let (a, _) = fixed(&mut t, 10.0, 10.0);
+        let bad = BoxConstraints::new(50.0, 20.0, -5.0, 30.0);
+        assert_eq!(
+            t.layout(a, bad),
+            Err(LayoutError::ConstraintsNotNormalized {
+                id: a,
+                constraints: bad
+            })
+        );
+        assert_eq!(t.constraints(a), Some(BoxConstraints::new(50.0, 50.0, 0.0, 30.0)));
+        assert_eq!(t.size(a), Some(Size::new(50.0, 10.0)));
+
+        // Handed down by a parent: the child is named, siblings carry on.
+        let root = t.insert(Column::new(counter()));
+        let (c, _) = fixed(&mut t, 1.0, 1.0);
+        let rogue = t.insert(Rogue {
+            target: c,
+            child_constraints: BoxConstraints::new(f64::NAN, 5.0, 0.0, 5.0),
+        });
+        let (sib, _) = fixed(&mut t, 2.0, 2.0);
+        t.append_child(root, rogue).unwrap();
+        t.append_child(rogue, c).unwrap();
+        t.append_child(root, sib).unwrap();
+        let result = t.layout(root, LOOSE_100);
+        assert!(matches!(result, Err(LayoutError::ConstraintsNotNormalized { id, .. }) if id == c));
+        assert_eq!(t.constraints(c), Some(BoxConstraints::new(0.0, 5.0, 0.0, 5.0)));
+        assert_eq!(t.size(c), Some(Size::new(1.0, 1.0)));
+        assert_eq!(t.size(sib), Some(Size::new(2.0, 2.0)));
+    }
+
+    #[test]
+    fn laying_out_a_non_child_is_refused() {
+        let mut t = RenderTree::new();
+        let root = t.insert(Column::new(counter()));
+        let (sibling, sc) = fixed(&mut t, 9.0, 9.0);
+        let (grandchild, gc) = fixed(&mut t, 9.0, 9.0);
+        let holder = t.insert(Column::new(counter()));
+        let rogue = t.insert(Rogue {
+            target: sibling,
+            child_constraints: LOOSE_100,
+        });
+        let (own, oc) = fixed(&mut t, 4.0, 4.0);
+        t.append_child(root, rogue).unwrap();
+        t.append_child(root, sibling).unwrap();
+        t.append_child(rogue, own).unwrap();
+        t.append_child(rogue, holder).unwrap();
+        t.append_child(holder, grandchild).unwrap();
+
+        let result = t.layout(root, LOOSE_100);
+        assert_eq!(
+            result,
+            Err(LayoutError::NotAChild {
+                parent: rogue,
+                child: sibling,
+            })
+        );
+        // The sibling was laid out once, by root, not by the rogue.
+        assert_eq!(sc.get(), 1);
+        assert_eq!(oc.get(), 1);
+        assert_eq!(gc.get(), 1);
+        assert_eq!(t.size(sibling), Some(Size::new(9.0, 9.0)));
+
+        // A grandchild is not a direct child either.
+        t.update::<Rogue>(rogue, |r| r.target = grandchild);
+        assert_eq!(
+            t.flush_layout(),
+            Err(LayoutError::NotAChild {
+                parent: rogue,
+                child: grandchild,
+            })
+        );
+        // Laying out yourself is refused the same way.
+        t.update::<Rogue>(rogue, |r| r.target = rogue);
+        assert_eq!(
+            t.flush_layout(),
+            Err(LayoutError::NotAChild {
+                parent: rogue,
+                child: rogue,
+            })
+        );
+        assert_consistent(&t);
+    }
+
+    #[test]
+    fn laying_out_a_stale_child_is_refused() {
+        let mut t = RenderTree::new();
+        let (gone, _) = fixed(&mut t, 1.0, 1.0);
+        t.remove_subtree(gone).unwrap();
+        let rogue = t.insert(Rogue {
+            target: gone,
+            child_constraints: LOOSE_100,
+        });
+        let (own, _) = fixed(&mut t, 4.0, 4.0);
+        t.append_child(rogue, own).unwrap();
+        assert_eq!(t.layout(rogue, LOOSE_100), Err(LayoutError::MissingNode(gone)));
+        assert_eq!(t.size(own), Some(Size::new(4.0, 4.0)));
+        assert_eq!(t.size(rogue), Some(Size::ZERO));
+    }
+
+    #[test]
+    fn ctx_rejects_foreign_ids_everywhere() {
+        #[derive(Debug)]
+        struct Prober {
+            foreign: RenderId,
+            seen: Vec<String>,
+        }
+        impl RenderObject for Prober {
+            fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
+                let f = self.foreign;
+                ctx.position_child(f, Offset::new(5.0, 5.0));
+                self.seen.push(format!(
+                    "{:?} {:?} {:?} {:?}",
+                    ctx.child_size(f),
+                    ctx.child_offset(f),
+                    ctx.next_sibling(f),
+                    ctx.prev_sibling(f)
+                ));
+                ctx.layout_child_ignoring_size(f, constraints);
+                assert_eq!(ctx.child_count(), 0);
+                assert!(ctx.children().is_empty());
+                assert_eq!(ctx.child(), None);
+                constraints.smallest()
+            }
+        }
+        let mut t = RenderTree::new();
+        let other_root = t.insert(Column::new(counter()));
+        let (foreign, fc) = fixed(&mut t, 1.0, 1.0);
+        let (foreign_sib, _) = fixed(&mut t, 1.0, 1.0);
+        t.append_child(other_root, foreign).unwrap();
+        t.append_child(other_root, foreign_sib).unwrap();
+        t.layout(other_root, LOOSE_100).unwrap();
+        let p = t.insert(Prober {
+            foreign,
+            seen: Vec::new(),
+        });
+        let result = t.layout(p, LOOSE_100);
+        assert_eq!(
+            result,
+            Err(LayoutError::NotAChild {
+                parent: p,
+                child: foreign
+            })
+        );
+        assert_eq!(t.offset(foreign), Some(Offset::ZERO));
+        assert_eq!(fc.get(), 1);
+        let seen = &t.object::<Prober>(p).unwrap().seen;
+        assert_eq!(seen, &[format!("{:?} {:?} None None", Size::ZERO, Offset::ZERO)]);
+    }
+
+    #[test]
+    fn reentrant_layout_is_reported() {
+        let mut t = RenderTree::new();
+        let root = t.insert(Column::new(counter()));
+        let (a, ac) = fixed(&mut t, 10.0, 10.0);
+        let (b, bc) = fixed(&mut t, 20.0, 20.0);
+        t.append_child(root, a).unwrap();
+        t.append_child(root, b).unwrap();
+        t.layout(root, LOOSE_100).unwrap();
+
+        // Simulate `a` being mid-layout by taking its object out, as
+        // `layout_node` does, then force the root to lay it out again.
+        let taken = t.tree.get_mut(a).unwrap().object.take();
+        t.update::<Column>(root, |_| {});
+        t.update::<Fixed>(b, |f| f.preferred = Size::new(30.0, 30.0));
+        t.tree.get_mut(a).unwrap().needs_layout = true;
+        assert_eq!(t.flush_layout(), Err(LayoutError::Reentrant(a)));
+        assert_eq!(t.size(a), Some(Size::new(10.0, 10.0)), "keeps its previous size");
+        assert_eq!(ac.get(), 1);
+        assert_eq!(bc.get(), 2);
+        assert_eq!(t.size(b), Some(Size::new(30.0, 30.0)));
+        assert_eq!(t.size(root), Some(Size::new(30.0, 40.0)));
+
+        // The same check guards the top-level entry point.
+        let lone = t.insert(Fixed::new(Size::ZERO, counter()));
+        let lone_obj = t.tree.get_mut(lone).unwrap().object.take();
+        assert_eq!(t.layout(lone, LOOSE_100), Err(LayoutError::Reentrant(lone)));
+        // Typed access sees nothing while the object is out.
+        assert!(t.object::<Fixed>(lone).is_none());
+        assert!(!t.update::<Fixed>(lone, |_| {}));
+
+        // Put the objects back and everything recovers.
+        t.tree.get_mut(a).unwrap().object = taken;
+        t.tree.get_mut(lone).unwrap().object = lone_obj;
+        t.mark_needs_layout(a);
+        assert_eq!(t.flush_layout(), Ok(()));
+        assert_eq!(ac.get(), 2);
+        assert_eq!(t.layout(lone, LOOSE_100), Ok(Size::ZERO));
+        assert_consistent(&t);
+    }
+
+    #[test]
+    fn errors_report_the_first_one() {
+        let mut t = RenderTree::new();
+        let root = t.insert(Column::new(counter()));
+        let first = t.insert(BadSize {
+            size: Size::new(f64::NAN, 0.0),
+        });
+        let second = t.insert(BadSize {
+            size: Size::new(1000.0, 0.0),
+        });
+        t.append_child(root, first).unwrap();
+        t.append_child(root, second).unwrap();
+        assert!(matches!(
+            t.layout(root, LOOSE_100),
+            Err(LayoutError::NonFiniteSize { id, .. }) if id == first
+        ));
+        assert_eq!(t.size(second), Some(Size::new(100.0, 0.0)));
+    }
+
+    #[test]
+    fn reverse_walk_uses_last_child_and_prev_sibling() {
+        let mut t = RenderTree::new();
+        let col = t.insert(Column {
+            reverse: true,
+            calls: counter(),
+        });
+        let (a, _) = fixed(&mut t, 1.0, 1.0);
+        let (b, _) = fixed(&mut t, 2.0, 2.0);
+        let (c, _) = fixed(&mut t, 3.0, 3.0);
+        for k in [a, b, c] {
+            t.append_child(col, k).unwrap();
+        }
+        assert_eq!(t.layout(col, LOOSE_100), Ok(Size::new(3.0, 6.0)));
+        assert_eq!(t.offset(c), Some(Offset::new(0.0, 0.0)));
+        assert_eq!(t.offset(b), Some(Offset::new(0.0, 3.0)));
+        assert_eq!(t.offset(a), Some(Offset::new(0.0, 5.0)));
+
+        // Reordering re-runs the parent and updates offsets.
+        t.move_child_after(c, Some(a)).unwrap();
+        t.flush_layout().unwrap();
+        assert_eq!(t.children(col).collect::<Vec<_>>(), [a, c, b]);
+        assert_eq!(t.offset(b), Some(Offset::new(0.0, 0.0)));
+        assert_eq!(t.offset(c), Some(Offset::new(0.0, 2.0)));
+        assert_eq!(t.offset(a), Some(Offset::new(0.0, 5.0)));
+    }
+
+    // ---- depth ----
+
+    #[test]
+    fn two_thousand_deep_padding_chain() {
+        // Layout is recursive by design (see ARCHITECTURE.md). Each level
+        // costs a few stack frames, which in debug builds overflows the 2 MiB
+        // default test thread stack at this depth, so run on a 256 MiB stack.
+        const DEPTH: usize = 2_000;
+        let handle = std::thread::Builder::new()
+            .stack_size(256 * 1024 * 1024)
+            .spawn(|| {
+                let mut t = RenderTree::new();
+                let root = t.insert(RenderPadding::new(EdgeInsets::all(1.0)));
+                let mut chain = vec![root];
+                for _ in 1..DEPTH {
+                    let p = t.insert(RenderPadding::new(EdgeInsets::all(1.0)));
+                    t.append_child(*chain.last().unwrap(), p).unwrap();
+                    chain.push(p);
+                }
+                let (leaf, lc) = fixed(&mut t, 10.0, 10.0);
+                t.append_child(*chain.last().unwrap(), leaf).unwrap();
+
+                let expected = 10.0 + 2.0 * 2_000.0;
+                assert_eq!(
+                    t.layout(root, BoxConstraints::loose(Size::new(10_000.0, 10_000.0))),
+                    Ok(Size::new(expected, expected))
+                );
+                assert_eq!(t.size(*chain.last().unwrap()), Some(Size::new(12.0, 12.0)));
+                assert_eq!(t.size(chain[1]), Some(Size::new(expected - 2.0, expected - 2.0)));
+                assert!(
+                    chain[1..]
+                        .iter()
+                        .all(|&p| t.offset(p) == Some(Offset::new(1.0, 1.0)))
+                );
+                assert_eq!(t.size(leaf), Some(Size::new(10.0, 10.0)));
+                assert_eq!(t.relayout_boundary(leaf), Some(root));
+
+                // A change at the bottom walks all the way up and back down.
+                t.update::<Fixed>(leaf, |f| f.preferred = Size::new(20.0, 20.0));
+                t.flush_layout().unwrap();
+                assert_eq!(lc.get(), 2);
+                assert_eq!(t.size(root), Some(Size::new(expected + 10.0, expected + 10.0)));
+
+                // Moving the deep half under a fresh root works too.
+                let other = t.insert(RenderPadding::new(EdgeInsets::ZERO));
+                t.reparent(chain[1_000], other).unwrap();
+                t.flush_layout().unwrap();
+                assert_eq!(t.size(chain[999]), Some(Size::new(2.0, 2.0)));
+                assert_eq!(
+                    t.layout(other, BoxConstraints::UNBOUNDED),
+                    Ok(Size::new(2_020.0, 2_020.0))
+                );
+
+                assert_eq!(t.remove_subtree(root).unwrap().len(), 1_000);
+                assert_eq!(t.remove_subtree(other).unwrap().len(), 1_002);
+                assert!(t.is_empty());
+                assert!(t.dirty.is_empty());
+            })
+            .unwrap();
+        handle.join().unwrap();
+    }
 }
