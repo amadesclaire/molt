@@ -200,11 +200,9 @@ impl RenderObject for RenderBlockSemantics {
 /// Marks its subtree as the child at `index` of a scrollable list, like
 /// Flutter's `RenderIndexedSemantics` (behind `IndexedSemantics`).
 ///
-/// It makes the subtree its own semantics node. Flutter also stores the
-/// index in the configuration (`indexInParent`) so the scrollable can
-/// report its first visible child (`scrollIndex`).
-/// [`SemanticsConfiguration`] has no such field yet, so here the index is
-/// only kept on the object, for the widget layer.
+/// It makes the subtree its own semantics node and stores the index in the
+/// configuration (`index_in_parent`), so the enclosing scrollable reports
+/// its first visible child as `scroll_index`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenderIndexedSemantics {
     /// The child's index in its list.
@@ -227,5 +225,6 @@ impl RenderObject for RenderIndexedSemantics {
 
     fn describe_semantics_configuration(&self, config: &mut SemanticsConfiguration) {
         config.is_semantic_boundary = true;
+        config.index_in_parent = Some(self.index);
     }
 }

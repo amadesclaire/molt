@@ -20,3 +20,9 @@ molt_text.workspace = true
 molt_animation.workspace = true
 molt_gestures.workspace = true
 molt_widgets.workspace = true
+
+[dev-dependencies]
+molt_harness.workspace = true
+molt_vello.workspace = true
+molt_shell.workspace = true
+vello.workspace = true

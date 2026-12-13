@@ -23,11 +23,12 @@ use crate::tree::RenderId;
 /// once. The widget layer gets the rest on later passes.
 pub const MAX_CHILDREN_PER_REQUEST: usize = 10_000;
 
-/// A child with valid parent data: its id and index.
+/// A child with valid parent data: its id, index and keep-alive flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Held {
     pub(crate) id: RenderId,
     pub(crate) index: usize,
+    pub(crate) keep_alive: bool,
 }
 
 /// `i` as a float. Indices stay far below 2^52 in practice.
@@ -51,15 +52,15 @@ pub(crate) fn held_children(ctx: &LayoutCtx<'_>, child_count: Option<usize>) -> 
     let mut held: Vec<Held> = Vec::new();
     let mut strays = Vec::new();
     for id in ctx.children() {
-        let index = ctx
+        let data = ctx
             .child_parent_data::<SliverMultiBoxParentData>(id)
-            .map(|d| d.index);
-        match index {
-            Some(index)
+            .map(|d| (d.index, d.keep_alive));
+        match data {
+            Some((index, keep_alive))
                 if child_count.is_none_or(|n| index < n)
                     && held.last().is_none_or(|last| index > last.index) =>
             {
-                held.push(Held { id, index });
+                held.push(Held { id, index, keep_alive });
             }
             _ => strays.push(id),
         }
@@ -83,7 +84,8 @@ pub(crate) fn read_layout_offset(ctx: &LayoutCtx<'_>, child: RenderId) -> Option
 
 /// Records what this sliver needs, or clears its request when it holds
 /// exactly the children it needs. `needed` is an inclusive index range, or
-/// `None` when no child is needed. Does nothing without the service.
+/// `None` when no child is needed. Kept-alive children outside the range
+/// are not asked to be removed. Does nothing without the service.
 pub(crate) fn record_request(
     ctx: &mut LayoutCtx<'_>,
     held: &[Held],
@@ -97,7 +99,11 @@ pub(crate) fn record_request(
     };
     let in_range = |i: usize| needed.is_some_and(|(first, last)| i >= first && i <= last);
     let mut remove: Vec<RenderId> = strays.to_vec();
-    remove.extend(held.iter().filter(|h| !in_range(h.index)).map(|h| h.id));
+    remove.extend(
+        held.iter()
+            .filter(|h| !in_range(h.index) && !h.keep_alive)
+            .map(|h| h.id),
+    );
     let held_in_range = held.iter().filter(|h| in_range(h.index)).count();
     let missing =
         needed.is_some_and(|(first, last)| last.saturating_sub(first).saturating_add(1) != held_in_range);

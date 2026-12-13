@@ -167,6 +167,8 @@ pub struct RenderTree {
     pub(crate) semantics_clean: bool,
     /// Maps the root's coordinates to the platform's for semantics.
     pub(crate) semantics_transform: molt_core::Affine,
+    /// Why the last semantics flush that walked the tree failed.
+    pub(crate) semantics_error: Option<crate::semantics::SemanticsError>,
 }
 
 impl RenderTree {
@@ -468,6 +470,33 @@ impl RenderTree {
     /// data, or a type mismatch.
     pub fn parent_data<T: Any>(&self, child: RenderId) -> Option<&T> {
         self.tree.get(child)?.parent_data.as_deref()?.downcast_ref::<T>()
+    }
+
+    /// Runs `f` on the parent data of `child` in place if it is a `T`, and
+    /// marks the parent as needing layout and paint when `f` changed it (by
+    /// `PartialEq`). Returns false, without calling `f`, for a stale id, no
+    /// data, or another type.
+    ///
+    /// Unlike [`set_parent_data`](Self::set_parent_data) this keeps the
+    /// fields `f` does not touch, such as
+    /// [`SliverMultiBoxParentData::layout_offset`](crate::SliverMultiBoxParentData::layout_offset)
+    /// when only `keep_alive` changes.
+    pub fn update_parent_data<T: Any + PartialEq + Clone>(&mut self, child: RenderId, f: impl FnOnce(&mut T)) -> bool {
+        let Some(data) = self
+            .tree
+            .get_mut(child)
+            .and_then(|n| n.parent_data.as_deref_mut())
+            .and_then(|d| d.downcast_mut::<T>())
+        else {
+            return false;
+        };
+        let before = data.clone();
+        f(data);
+        let changed = *data != before;
+        if changed && let Some(parent) = self.tree.parent(child) {
+            self.mark_needs_layout(parent);
+        }
+        true
     }
 
     /// Removes the parent data of `child`. If there was any and the child is

@@ -18,7 +18,7 @@ use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
 use crate::objects::proxy::{self, proxy_layout};
 use crate::paint::PaintCtx;
-use crate::semantics::SemanticsCtx;
+use crate::transform::TransformCtx;
 use crate::tree::RenderId;
 
 /// Paints the children with `transform` applied on top of `offset`.
@@ -46,10 +46,14 @@ pub(super) fn paint_transformed(ctx: &mut PaintCtx<'_>, offset: Offset, transfor
     ctx.canvas().restore();
 }
 
-/// Hit tests the children at `child_position` and adds this node, at
-/// `position`, if one of them is hit.
-fn hit_test_children_at(ctx: &mut HitTestCtx<'_>, position: Offset, child_position: Offset) -> bool {
-    let hit = ctx.hit_test_children(child_position);
+/// Hit tests the children painted through `transform` (content to box;
+/// `None` for no transform) and adds this node, at `position`, if one of
+/// them is hit.
+fn hit_test_children_through(ctx: &mut HitTestCtx<'_>, position: Offset, transform: Option<Affine>) -> bool {
+    let hit = match transform {
+        Some(transform) => ctx.hit_test_children_with_paint_transform(transform, position),
+        None => ctx.hit_test_children(position),
+    };
     if hit {
         ctx.add_self(position);
     }
@@ -143,20 +147,15 @@ impl RenderObject for RenderTransform {
         paint_transformed(ctx, offset, self.effective_transform(ctx.size()));
     }
 
-    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+    fn child_paint_transform(&self, ctx: &TransformCtx<'_>, child: RenderId) -> Affine {
         self.effective_transform(ctx.size()) * Affine::translate(ctx.child_offset(child))
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
-        let child_position = if self.transform_hit_tests {
-            match self.effective_transform(ctx.size()).inverse() {
-                Some(inverse) => inverse.transform_point(position),
-                None => return false,
-            }
-        } else {
-            position
-        };
-        hit_test_children_at(ctx, position, child_position)
+        let transform = self
+            .transform_hit_tests
+            .then(|| self.effective_transform(ctx.size()));
+        hit_test_children_through(ctx, position, transform)
     }
 }
 
@@ -215,17 +214,15 @@ impl RenderObject for RenderFractionalTranslation {
         ctx.paint_children(offset + shift);
     }
 
-    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+    fn child_paint_transform(&self, ctx: &TransformCtx<'_>, child: RenderId) -> Affine {
         Affine::translate(self.pixel_offset(ctx.size()) + ctx.child_offset(child))
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
-        let child_position = if self.transform_hit_tests {
-            position - self.pixel_offset(ctx.size())
-        } else {
-            position
-        };
-        hit_test_children_at(ctx, position, child_position)
+        let transform = self
+            .transform_hit_tests
+            .then(|| Affine::translate(self.pixel_offset(ctx.size())));
+        hit_test_children_through(ctx, position, transform)
     }
 }
 
@@ -334,7 +331,7 @@ impl RenderObject for RenderRotatedBox {
         }
     }
 
-    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+    fn child_paint_transform(&self, ctx: &TransformCtx<'_>, child: RenderId) -> Affine {
         self.paint_transform.unwrap_or(Affine::IDENTITY) * Affine::translate(ctx.child_offset(child))
     }
 
@@ -342,10 +339,10 @@ impl RenderObject for RenderRotatedBox {
         if !ctx.size().contains(position) {
             return false;
         }
-        let Some(inverse) = self.paint_transform.and_then(Affine::inverse) else {
+        let Some(transform) = self.paint_transform else {
             return false;
         };
-        hit_test_children_at(ctx, position, inverse.transform_point(position))
+        hit_test_children_through(ctx, position, Some(transform))
     }
 
     fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {

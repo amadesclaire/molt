@@ -330,5 +330,28 @@ pub(crate) fn compile(input: &SemanticsInput) -> Vec<CompiledNode> {
             }
         }
     }
+    fill_scroll_indices(&mut out);
     out
+}
+
+/// Flutter's `_RenderScrollSemantics.assembleSemanticsNode` rule: a
+/// scrollable that has no `scroll_index` gets the `index_in_parent` of its
+/// first child node (in paint order) that has one and is not hidden.
+fn fill_scroll_indices(nodes: &mut [CompiledNode]) {
+    for i in 0..nodes.len() {
+        let Some(node) = nodes.get(i) else { continue };
+        if node.config.scroll_index.is_some() || !node.config.is_scroll_container() {
+            continue;
+        }
+        let first_visible = node.children.iter().find_map(|&c| {
+            let child = nodes.get(c)?;
+            if child.config.flags.contains(SemanticsFlag::IsHidden) {
+                return None;
+            }
+            child.config.index_in_parent
+        });
+        if let Some(node) = nodes.get_mut(i) {
+            node.config.scroll_index = first_visible;
+        }
+    }
 }

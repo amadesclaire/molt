@@ -251,6 +251,10 @@ impl RenderSliverPadding {
 }
 
 impl RenderObject for RenderSliverPadding {
+    fn semantic_child_count(&self, ctx: &crate::semantics::SemanticsCtx<'_>) -> Option<usize> {
+        ctx.child().and_then(|c| ctx.tree().semantic_child_count(c))
+    }
+
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         sliver_box_misuse(ctx, constraints)
     }

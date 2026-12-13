@@ -10,7 +10,7 @@ use crate::object::RenderObject;
 use crate::objects::proxy;
 use crate::objects::transform::paint_transformed;
 use crate::paint::PaintCtx;
-use crate::semantics::SemanticsCtx;
+use crate::transform::TransformCtx;
 use crate::tree::RenderId;
 
 /// Scales and positions its child within itself according to `fit`, like
@@ -148,7 +148,7 @@ impl RenderObject for RenderFittedBox {
         }
     }
 
-    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+    fn child_paint_transform(&self, ctx: &TransformCtx<'_>, child: RenderId) -> Affine {
         self.paint_data.map_or(Affine::IDENTITY, |d| d.transform) * Affine::translate(ctx.child_offset(child))
     }
 
@@ -167,10 +167,7 @@ impl RenderObject for RenderFittedBox {
         if size.is_empty() || ctx.child_size(child).is_empty() || !size.contains(position) {
             return false;
         }
-        let Some(inverse) = data.transform.inverse() else {
-            return false;
-        };
-        let hit = ctx.hit_test_children(inverse.transform_point(position));
+        let hit = ctx.hit_test_children_with_paint_transform(data.transform, position);
         if hit {
             ctx.add_self(position);
         }

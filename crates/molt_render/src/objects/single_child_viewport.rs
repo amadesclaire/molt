@@ -1,7 +1,7 @@
 //! [`RenderSingleChildViewport`], the render object behind
 //! `SingleChildScrollView`, ported from Flutter's `_RenderSingleChildViewport`.
 
-use molt_core::{Axis, AxisDirection, BoxConstraints, Clip, Offset, Rect, Size};
+use molt_core::{Affine, Axis, AxisDirection, BoxConstraints, Clip, Offset, Rect, Size};
 
 use molt_semantics::SemanticsConfiguration;
 
@@ -11,6 +11,7 @@ use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
 use crate::objects::viewport::{describe_scroll_semantics, grow_along};
 use crate::paint::PaintCtx;
+use crate::transform::TransformCtx;
 use crate::tree::{Dirty, RenderId, RenderTree};
 
 /// A box that shows one box child scrolled by `offset`, like Flutter's
@@ -255,6 +256,13 @@ impl RenderObject for RenderSingleChildViewport {
             AxisDirection::Down | AxisDirection::Right => grow_along(rect, axis, pixels, remaining),
             AxisDirection::Up | AxisDirection::Left => grow_along(rect, axis, remaining, pixels),
         })
+    }
+
+    /// The child's paint offset for the current `offset`, which may be
+    /// newer than the child's stored offset: [`set_offset`](Self::set_offset)
+    /// only marks paint.
+    fn child_paint_transform(&self, ctx: &TransformCtx<'_>, child: RenderId) -> Affine {
+        Affine::translate(self.paint_offset(ctx.size(), ctx.child_size(child)))
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {

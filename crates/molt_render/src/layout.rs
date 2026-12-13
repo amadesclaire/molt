@@ -405,6 +405,16 @@ impl LayoutCtx<'_> {
         self.tree.services.get_mut()
     }
 
+    /// The whole tree, read-only.
+    pub(crate) fn tree(&self) -> &RenderTree {
+        self.tree
+    }
+
+    /// Stores a service, like [`RenderTree::insert_service`].
+    pub(crate) fn insert_service<T: Any>(&mut self, value: T) -> Option<T> {
+        self.tree.services.insert(value)
+    }
+
     fn is_child(&self, child: RenderId) -> bool {
         self.tree.tree.parent(child) == Some(self.id)
     }

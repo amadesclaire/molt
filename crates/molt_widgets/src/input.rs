@@ -132,6 +132,17 @@ pub(crate) struct InputState {
     mouse: Option<MouseState>,
     /// Gestures produced while recognizers were removed during a build.
     pending: Vec<(GestureHandler, GestureEvent)>,
+    /// Whether a receiver took the pointer signal being dispatched, the
+    /// simple form of Flutter's `PointerSignalResolver`.
+    signal_claimed: bool,
+}
+
+impl InputState {
+    /// Claims the pointer signal being dispatched. True for the first
+    /// caller per signal.
+    pub(crate) fn claim_pointer_signal(&mut self) -> bool {
+        !std::mem::replace(&mut self.signal_claimed, true)
+    }
 }
 
 /// Which element a pointer target in the render tree belongs to.
@@ -295,7 +306,9 @@ impl BuildOwner {
             }
             PointerEventKind::Scroll { .. } => {
                 let path = self.hit_path(event.position);
+                self.input.signal_claimed = false;
                 ran += self.dispatch_raw(&event, &path);
+                self.input.signal_claimed = false;
             }
             PointerEventKind::Added => {
                 if is_mouse {

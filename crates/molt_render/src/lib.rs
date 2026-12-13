@@ -36,6 +36,7 @@ mod paint;
 mod semantics;
 mod services;
 pub mod sliver;
+mod transform;
 mod tree;
 
 #[cfg(test)]
@@ -63,7 +64,12 @@ pub use objects::{
     RenderBlockSemantics, RenderExcludeSemantics, RenderIndexedSemantics, RenderMergeSemantics,
     RenderSemanticsAnnotations,
 };
+pub use objects::{LayerLink, LayerLinks, MAX_FOLLOWER_NESTING, RenderFollowerLayer, RenderLeaderLayer};
 pub use objects::{RenderIntrinsicHeight, RenderIntrinsicWidth};
+pub use objects::{
+    PersistentHeaderMode, RenderSliverIgnorePointer, RenderSliverOffstage, RenderSliverOpacity,
+    RenderSliverPersistentHeader,
+};
 pub use objects::{
     RenderShrinkWrappingViewport, RenderSingleChildViewport, RenderSliverFillRemaining,
     RenderSliverFillViewport, RenderSliverFixedExtentList, RenderSliverGrid, RenderSliverList,
@@ -73,4 +79,5 @@ pub use objects::{
 pub use paint::{PaintCtx, PaintError};
 pub use semantics::{SemanticsCtx, SemanticsError};
 pub use sliver::{LayoutProtocol, SliverConstraints, SliverGeometry, SliverMultiBoxParentData};
+pub use transform::TransformCtx;
 pub use tree::{Dirty, RemovedNode, RenderId, RenderTree};

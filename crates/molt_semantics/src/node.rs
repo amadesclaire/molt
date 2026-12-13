@@ -143,6 +143,24 @@ impl SemanticsNode {
         self.config.flags
     }
 
+    /// The index among the children of the enclosing scrollable, Flutter's
+    /// `SemanticsNode.indexInParent`.
+    pub fn index_in_parent(&self) -> Option<usize> {
+        self.config.index_in_parent
+    }
+
+    /// The index of the first visible child of this scrollable, Flutter's
+    /// `SemanticsNode.scrollIndex`.
+    pub fn scroll_index(&self) -> Option<usize> {
+        self.config.scroll_index
+    }
+
+    /// How many children this scrollable has, built or not, Flutter's
+    /// `SemanticsNode.scrollChildCount`.
+    pub fn scroll_child_count(&self) -> Option<usize> {
+        self.config.scroll_child_count
+    }
+
     /// The actions offered.
     pub fn actions(&self) -> SemanticsActions {
         self.config.effective_actions()
@@ -215,6 +233,8 @@ pub struct SemanticsData {
     pub scroll_child_count: Option<usize>,
     /// Scroll index.
     pub scroll_index: Option<usize>,
+    /// Index among the children of the enclosing scrollable.
+    pub index_in_parent: Option<usize>,
     /// Current value length.
     pub current_value_length: Option<usize>,
     /// Max value length.
@@ -254,6 +274,7 @@ impl SemanticsData {
             scroll_extent_min: config.scroll_extent_min,
             scroll_child_count: config.scroll_child_count,
             scroll_index: config.scroll_index,
+            index_in_parent: config.index_in_parent,
             current_value_length: config.current_value_length,
             max_value_length: config.max_value_length,
             heading_level: config.heading_level,

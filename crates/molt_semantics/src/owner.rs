@@ -744,6 +744,9 @@ fn describe(node: &SemanticsNode) -> Vec<String> {
     if let Some(n) = cfg.scroll_index {
         lines.push(format!("scrollIndex: {n}"));
     }
+    if let Some(n) = cfg.index_in_parent {
+        lines.push(format!("indexInParent: {n}"));
+    }
     for (name, value) in [
         ("scrollExtentMin", cfg.scroll_extent_min),
         ("scrollPosition", cfg.scroll_position),

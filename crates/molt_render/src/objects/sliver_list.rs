@@ -66,6 +66,8 @@ pub struct RenderSliverList {
     /// An index and the scroll offset guessed for it on a jump, used to
     /// place the children built for the jump.
     pending_anchor: Option<(usize, f64)>,
+    /// The index range recorded as needed by the layout in progress.
+    last_needed: Option<(usize, usize)>,
 }
 
 impl RenderSliverList {
@@ -77,7 +79,22 @@ impl RenderSliverList {
             estimated_child_extent,
             placed: Vec::new(),
             pending_anchor: None,
+            last_needed: None,
         }
+    }
+
+    /// Records the request (see [`record_request`]) and remembers the
+    /// needed range for the keep-alive pass.
+    fn request(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        held: &[Held],
+        strays: &[RenderId],
+        needed: Option<(usize, usize)>,
+        underflow: bool,
+    ) {
+        self.last_needed = needed;
+        record_request(ctx, held, strays, needed, underflow);
     }
 
     /// The children placed in the last layout, in index order.
@@ -133,7 +150,7 @@ impl RenderSliverList {
         let last =
             self.clamp_index(first.saturating_add(Self::children_for(end_target - anchor, estimate) - 1));
         self.pending_anchor = Some((first, anchor));
-        record_request(ctx, held, strays, Some((first, last)), false);
+        self.request(ctx, held, strays, Some((first, last)), false);
         let total = self
             .child_count
             .map_or(f64::INFINITY, |n| index_to_f64(n) * estimate);
@@ -196,28 +213,102 @@ impl Run {
 }
 
 impl RenderObject for RenderSliverList {
+    fn semantic_child_count(&self, _ctx: &crate::semantics::SemanticsCtx<'_>) -> Option<usize> {
+        self.child_count
+    }
+
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         sliver_box_misuse(ctx, constraints)
     }
 
-    #[allow(clippy::too_many_lines)]
+    /// Keep-alive, Flutter's keep-alive bucket: a kept-alive child that was
+    /// not placed in the last layout and has been placed before is dormant.
+    /// The layout runs without the dormant children; dormant children whose
+    /// index turns out to be needed are revived (their stale offset
+    /// dropped) and the layout runs again with them.
     fn perform_sliver_layout(
         &mut self,
         ctx: &mut LayoutCtx<'_>,
         constraints: SliverConstraints,
+    ) -> SliverGeometry {
+        let (all_held, strays) = held_children(ctx, self.child_count);
+        let previously_placed = std::mem::take(&mut self.placed);
+        let mut dormant: Vec<Held> = all_held
+            .iter()
+            .filter(|h| h.keep_alive && !previously_placed.contains(&h.id) && read_layout_offset(ctx, h.id).is_some())
+            .copied()
+            .collect();
+        loop {
+            let active: Vec<Held> = all_held
+                .iter()
+                .filter(|h| !dormant.contains(h))
+                .copied()
+                .collect();
+            self.last_needed = None;
+            let geometry = self.layout_held(ctx, constraints, active, &strays);
+            let needed = self.last_needed;
+            let in_range = |h: &Held| needed.is_some_and(|(first, last)| h.index >= first && h.index <= last);
+            let revived: Vec<Held> = dormant.iter().filter(|h| in_range(h)).copied().collect();
+            if revived.is_empty() || geometry.scroll_offset_correction.is_some() {
+                return geometry;
+            }
+            for h in &revived {
+                if let Some(data) = ctx.child_parent_data_mut::<crate::sliver::SliverMultiBoxParentData>(h.id) {
+                    data.layout_offset = None;
+                }
+            }
+            dormant.retain(|h| !in_range(h));
+        }
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
+        paint_placed(ctx, offset, &self.placed);
+    }
+
+    /// The children placed in the last layout: those in the cache area,
+    /// as Flutter's `RenderSliverMultiBoxAdaptor` keeps.
+    fn visit_children_for_semantics(
+        &self,
+        _ctx: &crate::semantics::SemanticsCtx<'_>,
+        visit: &mut dyn FnMut(RenderId),
+    ) {
+        for &child in &self.placed {
+            visit(child);
+        }
+    }
+
+    fn hit_test_sliver(
+        &self,
+        ctx: &mut HitTestCtx<'_>,
+        main_axis_position: f64,
+        cross_axis_position: f64,
+    ) -> bool {
+        hit_test_placed(ctx, main_axis_position, cross_axis_position, &self.placed)
+    }
+}
+
+impl RenderSliverList {
+    /// One layout with the `held` children (dormant kept-alive children
+    /// left out).
+    #[allow(clippy::too_many_lines)]
+    fn layout_held(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        constraints: SliverConstraints,
+        held: Vec<Held>,
+        strays: &[RenderId],
     ) -> SliverGeometry {
         let c = constraints;
         self.placed.clear();
         let estimate = self.estimate();
         let start = (c.scroll_offset + c.cache_origin).max(0.0);
         let end_target = start + c.remaining_cache_extent;
-        let (held, strays) = held_children(ctx, self.child_count);
         if self.child_count == Some(0) {
-            record_request(ctx, &held, &strays, None, true);
+            self.request(ctx, &held, strays, None, true);
             return SliverGeometry::ZERO;
         }
         if held.is_empty() {
-            return self.layout_without_children(ctx, &held, &strays, start, end_target);
+            return self.layout_without_children(ctx, &held, strays, start, end_target);
         }
 
         // Split the held children into runs of consecutive indices and pick
@@ -344,7 +435,7 @@ impl RenderObject for RenderSliverList {
                 // early return.
                 run.write_offsets(ctx);
                 let index = run.held[cur].index;
-                record_request(ctx, &held, &strays, Some((index, index)), true);
+                self.request(ctx, &held, strays, Some((index, index)), true);
                 return SliverGeometry::from_extents(end, 0.0, end);
             }
             missing_trailing = true;
@@ -388,7 +479,7 @@ impl RenderObject for RenderSliverList {
                     first.saturating_add(Self::children_for(end_target - anchor_offset, average) - 1),
                 );
                 self.pending_anchor = Some((first, anchor_offset));
-                record_request(ctx, &held, &strays, Some((first, last)), false);
+                self.request(ctx, &held, strays, Some((first, last)), false);
                 let total = extrapolate_max_scroll_offset(
                     run.held[lead].index,
                     last_needed,
@@ -418,7 +509,7 @@ impl RenderObject for RenderSliverList {
                     first.saturating_add(Self::children_for(end_target - anchor_offset, average) - 1),
                 );
                 self.pending_anchor = Some((first, anchor_offset));
-                record_request(ctx, &held, &strays, Some((first, last)), false);
+                self.request(ctx, &held, strays, Some((first, last)), false);
                 let total = extrapolate_max_scroll_offset(
                     run.held[first_useful].index,
                     run.held[last_useful].index,
@@ -456,38 +547,13 @@ impl RenderObject for RenderSliverList {
                 self.placed.push(id);
             }
         }
-        record_request(
+        self.request(
             ctx,
             &held,
-            &strays,
+            strays,
             Some((first_needed, last_needed)),
             reached_end,
         );
         geometry
-    }
-
-    fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
-        paint_placed(ctx, offset, &self.placed);
-    }
-
-    /// The children placed in the last layout: those in the cache area,
-    /// as Flutter's `RenderSliverMultiBoxAdaptor` keeps.
-    fn visit_children_for_semantics(
-        &self,
-        _ctx: &crate::semantics::SemanticsCtx<'_>,
-        visit: &mut dyn FnMut(RenderId),
-    ) {
-        for &child in &self.placed {
-            visit(child);
-        }
-    }
-
-    fn hit_test_sliver(
-        &self,
-        ctx: &mut HitTestCtx<'_>,
-        main_axis_position: f64,
-        cross_axis_position: f64,
-    ) -> bool {
-        hit_test_placed(ctx, main_axis_position, cross_axis_position, &self.placed)
     }
 }

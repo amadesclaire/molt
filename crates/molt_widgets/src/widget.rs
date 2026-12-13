@@ -318,6 +318,13 @@ impl<'a, R: RenderObject> RenderMut<'a, R> {
         }
     }
 
+    /// Applies `f` and marks only the semantics of the render object dirty,
+    /// for properties that change neither layout nor paint (labels,
+    /// semantics actions). Returns whether `f` ran.
+    pub fn semantics(&mut self, f: impl FnOnce(&mut R)) -> bool {
+        self.tree.update_semantics_only::<R>(self.id, f)
+    }
+
     /// Applies `f` with [`paint`](Self::paint) if `changed` says the current
     /// object differs from the widget. Returns whether `f` ran.
     pub fn paint_if(&mut self, changed: impl FnOnce(&R) -> bool, f: impl FnOnce(&mut R)) -> bool {
@@ -410,6 +417,15 @@ pub trait ParentDataWidget: 'static {
 
     /// The data to store.
     fn parent_data(&self) -> Self::Data;
+
+    /// Whether the stored data `current` must be replaced with
+    /// [`parent_data`](Self::parent_data). The default replaces it when it
+    /// differs. Override it when the parent render object writes fields of
+    /// the data itself (a lazy sliver writes each child's layout offset),
+    /// so only the fields this widget owns are compared.
+    fn should_apply(&self, current: Option<&Self::Data>) -> bool {
+        current != Some(&self.parent_data())
+    }
 }
 
 /// Converts a value into a [`Widget`].
@@ -619,9 +635,8 @@ impl<W: ParentDataWidget> ErasedParentData for ParentDataAdapter<W> {
     }
 
     fn apply(&self, tree: &mut RenderTree, id: RenderId) {
-        let data = self.0.parent_data();
-        if tree.parent_data::<W::Data>(id) != Some(&data) {
-            tree.set_parent_data(id, data);
+        if self.0.should_apply(tree.parent_data::<W::Data>(id)) {
+            tree.set_parent_data(id, self.0.parent_data());
         }
     }
 }

@@ -4,8 +4,19 @@
 //! Positions go down in each node's local coordinates. A node that is hit
 //! appends itself after its hit descendants, so the result runs from the
 //! deepest target up to the node the test started at.
+//!
+//! # Transforms
+//!
+//! Every entry also gets the transform from the coordinates the test
+//! started in (the root's) to the node's own, like Flutter's
+//! `HitTestEntry.transform`, read with [`HitTestResult::transform`]. It is
+//! accumulated during the walk: [`HitTestCtx::hit_test_child`] treats the
+//! step from a node to its child as the translation between the two
+//! positions (exact for offsets, scroll offsets and translations), and
+//! [`HitTestCtx::hit_test_child_with_paint_transform`] takes the full
+//! transform, which the built-in transforming objects use.
 
-use molt_core::{Offset, Size};
+use molt_core::{Affine, Offset, Size};
 
 use crate::sliver::{SliverConstraints, SliverGeometry};
 use crate::tree::{RenderId, RenderTree};
@@ -24,12 +35,41 @@ pub struct HitTestEntry {
 pub struct HitTestResult {
     /// The hit nodes, from the deepest target up to the root of the test.
     pub entries: Vec<HitTestEntry>,
+    /// The global-to-local transform of each entry, by index. Shorter than
+    /// `entries` only if entries were pushed from outside.
+    transforms: Vec<Affine>,
 }
 
 impl HitTestResult {
     /// An empty result.
     pub const fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+            transforms: Vec::new(),
+        }
+    }
+
+    /// The transform from the coordinates the test started in to the
+    /// coordinates of entry `index`, accumulated during the walk, like
+    /// Flutter's `HitTestEntry.transform`. Maps the hit position to the
+    /// entry's `local_position`. `None` for an index out of range, or an
+    /// entry pushed onto `entries` from outside the hit test.
+    pub fn transform(&self, index: usize) -> Option<Affine> {
+        self.transforms.get(index).copied()
+    }
+
+    /// The global-to-local transform recorded for the first entry of `id`.
+    pub fn transform_of(&self, id: RenderId) -> Option<Affine> {
+        let index = self.entries.iter().position(|e| e.id == id)?;
+        self.transform(index)
+    }
+
+    /// The entries with their global-to-local transforms, deepest first.
+    /// Entries pushed from outside get the identity.
+    pub fn entries_with_transforms(&self) -> impl Iterator<Item = (HitTestEntry, Affine)> + '_ {
+        self.entries.iter().enumerate().map(|(i, e)| {
+            (*e, self.transform(i).unwrap_or(Affine::IDENTITY))
+        })
     }
 
     /// The ids of the hit nodes, deepest first.
@@ -71,6 +111,10 @@ pub struct HitTestCtx<'a> {
     tree: &'a RenderTree,
     session: &'a mut HitTestSession,
     id: RenderId,
+    /// The position this node was tested at, physical for a sliver.
+    position: Offset,
+    /// Maps the test's starting coordinates to this node's.
+    transform: Affine,
 }
 
 impl<'a> HitTestCtx<'a> {
@@ -82,6 +126,17 @@ impl<'a> HitTestCtx<'a> {
     /// The size of this node from its last layout.
     pub fn size(&self) -> Size {
         self.tree.tree.get(self.id).map_or(Size::ZERO, |n| n.size)
+    }
+
+    /// The whole tree.
+    pub fn tree(&self) -> &'a RenderTree {
+        self.tree
+    }
+
+    /// The transform from the coordinates the test started in to this
+    /// node's, as accumulated so far.
+    pub fn transform(&self) -> Affine {
+        self.transform
     }
 
     /// The children in order. Borrows the tree, not the context.
@@ -143,11 +198,56 @@ impl<'a> HitTestCtx<'a> {
     /// For a sliver child `position` is physical, relative to the top-left
     /// corner of the region it paints, and the tree converts it to main and
     /// cross axis positions for [`RenderObject::hit_test_sliver`](crate::RenderObject::hit_test_sliver).
+    ///
+    /// The child's entry transform is this node's followed by the
+    /// translation from this node's position to `position`. For a child
+    /// painted through a scale, rotation or skew use
+    /// [`hit_test_child_with_paint_transform`](Self::hit_test_child_with_paint_transform).
     pub fn hit_test_child(&mut self, child: RenderId, position: Offset) -> bool {
         if !self.is_child(child) {
             return false;
         }
-        hit_test_node(self.tree, self.session, child, position)
+        let transform = Affine::translate(position - self.position) * self.transform;
+        hit_test_node(self.tree, self.session, child, position, transform)
+    }
+
+    /// Hit tests `child` painted with `paint_transform` (from the child's
+    /// coordinates to this node's, child offset included), at `position` in
+    /// this node's coordinates, like Flutter's
+    /// `BoxHitTestResult.addWithPaintTransform`. The position is mapped
+    /// through the inverse, and so is the entry transform. False, testing
+    /// nothing, when the transform cannot be inverted or `child` is not a
+    /// live direct child.
+    pub fn hit_test_child_with_paint_transform(
+        &mut self,
+        child: RenderId,
+        paint_transform: Affine,
+        position: Offset,
+    ) -> bool {
+        if !self.is_child(child) {
+            return false;
+        }
+        let Some(inverse) = invertible(paint_transform) else {
+            return false;
+        };
+        let local = inverse.transform_point(position);
+        let transform = inverse * Affine::translate(position - self.position) * self.transform;
+        hit_test_node(self.tree, self.session, child, local, transform)
+    }
+
+    /// Hit tests the children front to back, each painted with `transform`
+    /// (from this node's content coordinates to its own) times the
+    /// translation by its offset. Stops at the first hit. See
+    /// [`hit_test_child_with_paint_transform`](Self::hit_test_child_with_paint_transform).
+    pub fn hit_test_children_with_paint_transform(&mut self, transform: Affine, position: Offset) -> bool {
+        for child in self.children().rev() {
+            let child_offset = self.child_offset(child);
+            if self.hit_test_child_with_paint_transform(child, transform * Affine::translate(child_offset), position)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Hit tests the children front to back: the last child first, each at
@@ -165,11 +265,17 @@ impl<'a> HitTestCtx<'a> {
 
     /// Appends this node to the result, with `local_position` in its own
     /// coordinates.
+    ///
+    /// The entry's transform is this node's accumulated one, adjusted by
+    /// the translation from the position the node was tested at to
+    /// `local_position` (zero in the usual case where they are equal).
     pub fn add_self(&mut self, local_position: Offset) {
+        let transform = Affine::translate(local_position - self.position) * self.transform;
         self.session.result.entries.push(HitTestEntry {
             id: self.id,
             local_position,
         });
+        self.session.result.transforms.push(transform);
     }
 
     /// The service of type `T` stored on the tree, if any. See
@@ -183,8 +289,23 @@ impl<'a> HitTestCtx<'a> {
     }
 }
 
+/// `transform`'s inverse, if it has a finite, non-zero determinant.
+fn invertible(transform: Affine) -> Option<Affine> {
+    let det = transform.determinant();
+    if det == 0.0 || !det.is_finite() {
+        return None;
+    }
+    transform.inverse()
+}
+
 /// Runs `id`'s `hit_test`, or flags the pass as stale if it needs layout.
-fn hit_test_node(tree: &RenderTree, session: &mut HitTestSession, id: RenderId, position: Offset) -> bool {
+fn hit_test_node(
+    tree: &RenderTree,
+    session: &mut HitTestSession,
+    id: RenderId,
+    position: Offset,
+    transform: Affine,
+) -> bool {
     let Some(node) = tree.tree.get(id) else {
         return false;
     };
@@ -195,7 +316,13 @@ fn hit_test_node(tree: &RenderTree, session: &mut HitTestSession, id: RenderId, 
     let Some(object) = node.object.as_deref() else {
         return false;
     };
-    let mut ctx = HitTestCtx { tree, session, id };
+    let mut ctx = HitTestCtx {
+        tree,
+        session,
+        id,
+        position,
+        transform,
+    };
     match node.sliver_constraints {
         Some(constraints) => {
             let (main, cross) = constraints.sliver_position(node.sliver_geometry.paint_extent, position);
@@ -214,7 +341,7 @@ impl RenderTree {
     /// cannot be trusted.
     pub fn hit_test(&self, root: RenderId, position: Offset) -> HitTestResult {
         let mut session = HitTestSession::default();
-        hit_test_node(self, &mut session, root, position);
+        hit_test_node(self, &mut session, root, position, Affine::IDENTITY);
         if session.stale {
             HitTestResult::new()
         } else {

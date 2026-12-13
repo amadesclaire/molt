@@ -82,8 +82,17 @@ pub struct SemanticsConfiguration {
     pub scroll_extent_min: Option<f64>,
     /// Number of children a scrollable has, including ones not built.
     pub scroll_child_count: Option<usize>,
-    /// Index of the first visible child of a scrollable.
+    /// Index of the first visible child of a scrollable. When a scrollable
+    /// node (one with a `scroll_position`, or the
+    /// [`HasImplicitScrolling`](SemanticsFlag::HasImplicitScrolling) flag)
+    /// leaves it unset, the compiler fills it in from the
+    /// `index_in_parent` of its first child node that is not hidden, as
+    /// Flutter's `_RenderScrollSemantics` does.
     pub scroll_index: Option<usize>,
+    /// This node's index among the children of its scrollable, Flutter's
+    /// `indexInParent` (set by `IndexedSemantics`). Merged like the other
+    /// optional fields: the parent's value wins when set.
+    pub index_in_parent: Option<usize>,
     /// Length of a text field's current value.
     pub current_value_length: Option<usize>,
     /// Maximum length of a text field's value.
@@ -128,6 +137,7 @@ impl SemanticsConfiguration {
             || self.scroll_extent_min.is_some()
             || self.scroll_child_count.is_some()
             || self.scroll_index.is_some()
+            || self.index_in_parent.is_some()
             || self.current_value_length.is_some()
             || self.max_value_length.is_some()
             || self.heading_level != 0
@@ -208,6 +218,7 @@ impl SemanticsConfiguration {
         self.scroll_extent_min = self.scroll_extent_min.or(child.scroll_extent_min);
         self.scroll_index = self.scroll_index.or(child.scroll_index);
         self.scroll_child_count = self.scroll_child_count.or(child.scroll_child_count);
+        self.index_in_parent = self.index_in_parent.or(child.index_in_parent);
         self.max_value_length = self.max_value_length.or(child.max_value_length);
         self.current_value_length = self.current_value_length.or(child.current_value_length);
         if self.heading_level == 0 {
@@ -308,6 +319,32 @@ impl SemanticsConfiguration {
     /// Sets or clears the live region flag.
     pub fn set_live_region(&mut self, on: bool) {
         self.flags.set(SemanticsFlag::IsLiveRegion, on);
+    }
+
+    /// Sets or clears [`SemanticsFlag::HasImplicitScrolling`]: the
+    /// scrollable scrolls on its own when accessibility focus moves to a
+    /// child that is not visible (Flutter's `allowImplicitScrolling`, as in
+    /// a `PageView`).
+    pub fn set_has_implicit_scrolling(&mut self, on: bool) {
+        self.flags.set(SemanticsFlag::HasImplicitScrolling, on);
+    }
+
+    /// Whether [`SemanticsFlag::HasImplicitScrolling`] is set.
+    pub fn has_implicit_scrolling(&self) -> bool {
+        self.flags.contains(SemanticsFlag::HasImplicitScrolling)
+    }
+
+    /// Sets the index among the children of a scrollable.
+    pub fn with_index_in_parent(mut self, index: usize) -> Self {
+        self.index_in_parent = Some(index);
+        self
+    }
+
+    /// Whether the compiler fills in `scroll_index` for this node when it
+    /// is unset: it scrolls (`scroll_position` is set) or has
+    /// [`SemanticsFlag::HasImplicitScrolling`].
+    pub fn is_scroll_container(&self) -> bool {
+        self.scroll_position.is_some() || self.has_implicit_scrolling()
     }
 }
 

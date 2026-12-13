@@ -153,6 +153,10 @@ impl RenderSliverFixedExtentList {
 }
 
 impl RenderObject for RenderSliverFixedExtentList {
+    fn semantic_child_count(&self, _ctx: &crate::semantics::SemanticsCtx<'_>) -> Option<usize> {
+        self.child_count
+    }
+
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         sliver_box_misuse(ctx, constraints)
     }
@@ -230,6 +234,10 @@ impl RenderSliverFillViewport {
 }
 
 impl RenderObject for RenderSliverFillViewport {
+    fn semantic_child_count(&self, _ctx: &crate::semantics::SemanticsCtx<'_>) -> Option<usize> {
+        self.child_count
+    }
+
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         sliver_box_misuse(ctx, constraints)
     }

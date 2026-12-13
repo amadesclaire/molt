@@ -48,6 +48,7 @@ use slotmap::{Key, KeyData};
 
 use crate::object::RenderObject;
 use crate::sliver::{SliverConstraints, SliverGeometry};
+use crate::transform::TransformCtx;
 use crate::tree::{RenderId, RenderTree};
 
 /// Why [`RenderTree::build_semantics`] failed.
@@ -88,6 +89,10 @@ pub struct SemanticsCtx<'a> {
 }
 
 impl<'a> SemanticsCtx<'a> {
+    pub(crate) const fn new(tree: &'a RenderTree, id: RenderId) -> Self {
+        Self { tree, id }
+    }
+
     /// The id of the node being described.
     pub fn id(&self) -> RenderId {
         self.id
@@ -153,6 +158,17 @@ impl<'a> SemanticsCtx<'a> {
         } else {
             None
         }
+    }
+
+    /// The whole tree.
+    pub fn tree(&self) -> &'a RenderTree {
+        self.tree
+    }
+
+    /// The same view as a [`TransformCtx`], to call
+    /// [`RenderObject::child_paint_transform`].
+    pub fn transform_ctx(&self) -> TransformCtx<'a> {
+        TransformCtx::new(self.tree, self.id)
     }
 
     fn is_child(&self, child: RenderId) -> bool {
@@ -255,17 +271,44 @@ impl RenderTree {
     ///
     /// Also returns `None`, leaving the tree marked, when there is no root
     /// or [`build_semantics`](Self::build_semantics) fails (a node needs
-    /// layout): lay out and flush again.
+    /// layout): lay out and flush again. The failure is kept in
+    /// [`last_semantics_error`](Self::last_semantics_error) until the next
+    /// flush that walks the tree.
     pub fn flush_semantics(&mut self, owner: &mut SemanticsOwner) -> Option<SemanticsUpdate> {
         if self.semantics_clean {
             return None;
         }
-        let root = self.root()?;
-        let input = self.build_semantics(root, self.semantics_transform).ok()?;
+        let Some(root) = self.root() else {
+            self.semantics_error = None;
+            return None;
+        };
+        let input = match self.build_semantics(root, self.semantics_transform) {
+            Ok(input) => input,
+            Err(error) => {
+                self.semantics_error = Some(error);
+                return None;
+            }
+        };
+        self.semantics_error = None;
         owner.update(&input);
         self.semantics_clean = true;
         let update = owner.flush();
         (!update.is_empty()).then_some(update)
+    }
+
+    /// Why the last [`flush_semantics`](Self::flush_semantics) that walked
+    /// the tree could not build, or `None` if it built (or there was no
+    /// root). A flush that finds nothing marked does not change it.
+    pub fn last_semantics_error(&self) -> Option<SemanticsError> {
+        self.semantics_error
+    }
+
+    /// How many children the sliver `id` contributes to its scrollable,
+    /// when known: its [`RenderObject::semantic_child_count`]. `None` for a
+    /// stale id or an object that does not know.
+    pub fn semantic_child_count(&self, id: RenderId) -> Option<usize> {
+        let object: &dyn RenderObject = self.tree.get(id)?.object.as_deref()?;
+        object.semantic_child_count(&SemanticsCtx::new(self, id))
     }
 
     /// Whether the next [`flush_semantics`](Self::flush_semantics) will

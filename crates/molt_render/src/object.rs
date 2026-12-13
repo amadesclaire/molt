@@ -13,6 +13,7 @@ use crate::layout::LayoutCtx;
 use crate::paint::PaintCtx;
 use crate::semantics::SemanticsCtx;
 use crate::sliver::{LayoutProtocol, SliverConstraints, SliverGeometry};
+use crate::transform::TransformCtx;
 use crate::tree::RenderId;
 
 /// A node of the render tree: something that can be laid out, painted and
@@ -261,12 +262,44 @@ pub trait RenderObject: Any + Debug {
     /// The transform from `child`'s coordinates to this object's, as used
     /// when painting it, like Flutter's `applyPaintTransform`.
     ///
+    /// This is the one transform hook: semantics (through the default
+    /// [`semantics_child_transform`](Self::semantics_child_transform)),
+    /// [`RenderTree::transform_to_ancestor`](crate::RenderTree::transform_to_ancestor),
+    /// [`RenderTree::global_rect`](crate::RenderTree::global_rect) and the
+    /// debug dump all read it.
+    ///
     /// The default is a translation by the child's offset, which matches
     /// the default `paint` (`ctx.paint_child(child, offset +
-    /// ctx.child_offset(child))`). Objects that paint a child through a
-    /// canvas transform return that transform here.
-    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+    /// ctx.child_offset(child))`), and also viewports and slivers, whose
+    /// children's offsets are physical paint offsets. Objects that paint a
+    /// child through a canvas transform return that transform times the
+    /// translation by the child's offset.
+    fn child_paint_transform(&self, ctx: &TransformCtx<'_>, child: RenderId) -> Affine {
         Affine::translate(ctx.child_offset(child))
+    }
+
+    /// The transform from `child`'s coordinates to this object's for the
+    /// semantics tree.
+    ///
+    /// The default is [`child_paint_transform`](Self::child_paint_transform),
+    /// which is what objects should override. This method is kept so that
+    /// objects written before that hook existed keep working.
+    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+        self.child_paint_transform(&ctx.transform_ctx(), child)
+    }
+
+    /// How many children this sliver contributes to its scrollable, built
+    /// or not, when it knows: Flutter's `semanticChildCount`, which
+    /// viewports report as the `scroll_child_count` of their semantics
+    /// node (the sum over their slivers).
+    ///
+    /// The lazy lists and grids return their `child_count`; single-child
+    /// sliver proxies (padding, opacity, ignore pointer, offstage) forward
+    /// their child's answer through
+    /// [`RenderTree::semantic_child_count`](crate::RenderTree::semantic_child_count).
+    /// The default is `None`.
+    fn semantic_child_count(&self, _ctx: &SemanticsCtx<'_>) -> Option<usize> {
+        None
     }
 
     /// The name shown for this object by

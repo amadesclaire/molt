@@ -236,6 +236,12 @@ impl<'a> PaintCtx<'a> {
         self.tree.services.get()
     }
 
+    /// The whole tree, read-only, for objects whose paint depends on other
+    /// nodes, such as a [`RenderFollowerLayer`](crate::RenderFollowerLayer).
+    pub fn tree(&self) -> &'a RenderTree {
+        self.tree
+    }
+
     fn is_child(&self, child: RenderId) -> bool {
         self.tree.parent(child) == Some(self.id)
     }
@@ -382,7 +388,13 @@ impl RenderTree {
     ///
     /// Same as [`paint`](Self::paint). On error nothing is cached or marked
     /// clean.
+    ///
+    /// First marks every [`RenderFollowerLayer`](crate::RenderFollowerLayer)
+    /// whose link transform changed since it was last painted as needing
+    /// paint, so a follower inside a clean repaint boundary still moves
+    /// with its leader.
     pub fn flush_paint(&mut self, root: RenderId) -> Result<Arc<DisplayList>, PaintError> {
+        self.sync_layer_link_followers();
         let node = self.tree.get(root).ok_or(PaintError::MissingNode(root))?;
         if !node.needs_paint
             && let Some(cached) = &node.paint_cache

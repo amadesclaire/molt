@@ -9,6 +9,13 @@ use crate::sliver::{SliverConstraints, SliverGeometry};
 use crate::tree::{RenderId, RenderTree};
 
 /// `name` without its module path. Generic arguments keep theirs.
+/// `v` rounded to nine decimals, without a negative zero, so rotations
+/// print `0` rather than `6.123233995736766e-17`.
+fn tidy(v: f64) -> f64 {
+    let rounded = (v * 1e9).round() / 1e9;
+    if rounded == 0.0 { 0.0 } else { rounded }
+}
+
 fn short_name(name: &str) -> &str {
     let generics = name.find('<').unwrap_or(name.len());
     match name[..generics].rfind("::") {
@@ -82,7 +89,11 @@ impl RenderTree {
     /// `geometry=(scroll=.., paint=.., layout=.., max_paint=.., cache=..)`
     /// instead of box constraints, plus `visible` and `overflow` when set.
     /// The flags are: `needs-layout`, `needs-paint`, `relayout-boundary`,
-    /// `repaint-boundary`. For example:
+    /// `repaint-boundary`. A node whose parent paints it through more than
+    /// a translation by its offset (see
+    /// [`child_paint_transform`](crate::RenderObject::child_paint_transform))
+    /// also shows `transform=[a, b, c, d, e, f]`, its full transform to the
+    /// parent (rounded to nine decimals), before the flags. For example:
     ///
     /// ```text
     /// RenderPadding size=14x26 offset=(0, 0) constraints=(0<=w<=100, 0<=h<=100) [relayout-boundary]
@@ -144,6 +155,14 @@ impl RenderTree {
                 node.offset.dy,
                 indent = depth * 2
             );
+            // A parent that paints this node through more than its offset
+            // (a scale, rotation, fractional translation or the like).
+            if let Some(transform) = self.child_paint_transform(id)
+                && transform.is_translation() != Some(node.offset)
+            {
+                let [a, b, c, d, e, f] = transform.coeffs().map(tidy);
+                let _ = write!(out, " transform=[{a}, {b}, {c}, {d}, {e}, {f}]");
+            }
             if !flags.is_empty() {
                 let _ = write!(out, " [{}]", flags.join(", "));
             }

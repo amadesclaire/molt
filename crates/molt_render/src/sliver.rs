@@ -468,6 +468,18 @@ impl Default for SliverGeometry {
 /// children must be in increasing index order among their siblings. The
 /// sliver writes `layout_offset` during layout. Replacing the data resets
 /// the offset, so only set it when a child is inserted or its index changes.
+///
+/// # Keep-alive
+///
+/// A child with `keep_alive` set is Flutter's kept-alive child
+/// (`AutomaticKeepAlive`): when it leaves the needed range the sliver does
+/// not list it in [`ChildRequest::remove`](crate::ChildRequest::remove).
+/// It stays attached, but is not laid out, painted, hit tested or visited
+/// for semantics until its index is needed again, the molt counterpart of
+/// Flutter's keep-alive bucket. Set it with
+/// [`RenderTree::set_parent_data`](crate::RenderTree::set_parent_data)
+/// (which resets the layout offset) or change it in place through
+/// [`RenderTree::update_parent_data`](crate::RenderTree::update_parent_data).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SliverMultiBoxParentData {
     /// The child's position in the logical list.
@@ -475,15 +487,26 @@ pub struct SliverMultiBoxParentData {
     /// The scroll offset of the child's leading edge within the sliver,
     /// written by the sliver. `None` until the sliver has placed it.
     pub layout_offset: Option<f64>,
+    /// Whether the child is kept alive outside the needed range. Defaults
+    /// to false.
+    pub keep_alive: bool,
 }
 
 impl SliverMultiBoxParentData {
-    /// Parent data for the child at `index`, not placed yet.
+    /// Parent data for the child at `index`, not placed yet, not kept
+    /// alive.
     pub const fn new(index: usize) -> Self {
         Self {
             index,
             layout_offset: None,
+            keep_alive: false,
         }
+    }
+
+    /// This data with `keep_alive` set.
+    pub const fn with_keep_alive(mut self, keep_alive: bool) -> Self {
+        self.keep_alive = keep_alive;
+        self
     }
 }
 
