@@ -36,7 +36,11 @@ impl SliverGridGeometry {
 
     /// Tight box constraints for the tile.
     pub fn box_constraints(&self, constraints: &SliverConstraints) -> BoxConstraints {
-        constraints.as_box_constraints(self.main_axis_extent, self.main_axis_extent, Some(self.cross_axis_extent))
+        constraints.as_box_constraints(
+            self.main_axis_extent,
+            self.main_axis_extent,
+            Some(self.cross_axis_extent),
+        )
     }
 }
 
@@ -132,7 +136,9 @@ fn regular_layout(
     let child_cross = usable / index_to_f64(count);
     let child_main = match main_axis_extent {
         Some(extent) => non_negative(extent),
-        None if child_aspect_ratio.is_finite() && child_aspect_ratio > 0.0 => child_cross / child_aspect_ratio,
+        None if child_aspect_ratio.is_finite() && child_aspect_ratio > 0.0 => {
+            child_cross / child_aspect_ratio
+        }
         None => child_cross,
     };
     SliverGridLayout {
@@ -348,7 +354,11 @@ impl RenderObject for RenderSliverGrid {
         sliver_box_misuse(ctx, constraints)
     }
 
-    fn perform_sliver_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: SliverConstraints) -> SliverGeometry {
+    fn perform_sliver_layout(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        constraints: SliverConstraints,
+    ) -> SliverGeometry {
         let c = constraints;
         self.placed.clear();
         let start = c.scroll_offset + c.cache_origin;
@@ -403,7 +413,12 @@ impl RenderObject for RenderSliverGrid {
         paint_placed(ctx, offset, &self.placed);
     }
 
-    fn hit_test_sliver(&self, ctx: &mut HitTestCtx<'_>, main_axis_position: f64, cross_axis_position: f64) -> bool {
+    fn hit_test_sliver(
+        &self,
+        ctx: &mut HitTestCtx<'_>,
+        main_axis_position: f64,
+        cross_axis_position: f64,
+    ) -> bool {
         hit_test_placed(ctx, main_axis_position, cross_axis_position, &self.placed)
     }
 }

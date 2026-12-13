@@ -138,7 +138,10 @@ impl fmt::Display for LayoutError {
                 "render node {id:?} was given non-normalized sliver constraints {constraints:?}"
             ),
             Self::InvalidSliverGeometry { id, geometry } => {
-                write!(f, "render node {id:?} returned invalid sliver geometry {geometry:?}")
+                write!(
+                    f,
+                    "render node {id:?} returned invalid sliver geometry {geometry:?}"
+                )
             }
             Self::UnboundedViewport(id) => write!(
                 f,
@@ -279,7 +282,10 @@ impl LayoutCtx<'_> {
     /// `expected` but was laid out with the other protocol. Sliver objects
     /// call this from `perform_layout`.
     pub fn report_wrong_protocol(&mut self, expected: LayoutProtocol) {
-        self.tree.report(LayoutError::WrongProtocol { id: self.id, expected });
+        self.tree.report(LayoutError::WrongProtocol {
+            id: self.id,
+            expected,
+        });
     }
 
     /// Records `error` for this pass unless an earlier error is already
@@ -593,7 +599,11 @@ impl RenderTree {
     ///
     /// A sliver's parent always uses its geometry, so a sliver is never a
     /// relayout boundary: it records its parent's boundary.
-    pub(crate) fn layout_sliver_node(&mut self, id: RenderId, constraints: SliverConstraints) -> SliverGeometry {
+    pub(crate) fn layout_sliver_node(
+        &mut self,
+        id: RenderId,
+        constraints: SliverConstraints,
+    ) -> SliverGeometry {
         let constraints = if constraints.is_normalized() {
             constraints
         } else {
@@ -641,14 +651,21 @@ impl RenderTree {
         let geometry = if returned.is_valid_for(&constraints) {
             returned
         } else {
-            self.report(LayoutError::InvalidSliverGeometry { id, geometry: returned });
+            self.report(LayoutError::InvalidSliverGeometry {
+                id,
+                geometry: returned,
+            });
             returned.sanitized(&constraints)
         };
 
         if let Some(node) = self.tree.get_mut(id) {
             node.object = Some(object);
             node.sliver_geometry = geometry;
-            node.size = Size::from_axes(constraints.axis(), geometry.paint_extent, constraints.cross_axis_extent);
+            node.size = Size::from_axes(
+                constraints.axis(),
+                geometry.paint_extent,
+                constraints.cross_axis_extent,
+            );
             node.needs_layout = false;
         }
         geometry

@@ -284,7 +284,10 @@ mod tests {
 
     #[test]
     fn errors() {
-        assert_eq!(SemanticsTreeBuilder::new().finish(), Err(SemanticsBuildError::Empty));
+        assert_eq!(
+            SemanticsTreeBuilder::new().finish(),
+            Err(SemanticsBuildError::Empty)
+        );
         let mut b = SemanticsTreeBuilder::new();
         b.pop();
         b.push(el(1));
@@ -297,6 +300,9 @@ mod tests {
         b.push(el(1));
         b.push(el(2));
         assert_eq!(b.finish(), Err(SemanticsBuildError::Unclosed(2)));
-        assert_eq!(SemanticsBuildError::Unclosed(2).to_string(), "2 elements still open at finish");
+        assert_eq!(
+            SemanticsBuildError::Unclosed(2).to_string(),
+            "2 elements still open at finish"
+        );
     }
 }

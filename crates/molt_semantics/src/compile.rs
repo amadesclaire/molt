@@ -100,7 +100,9 @@ pub(crate) fn compile(input: &SemanticsInput) -> Vec<CompiledNode> {
     let mut block_in = vec![false; n];
     for i in 1..n {
         let Some(p) = input.parent(i) else { continue };
-        let (Some(pe), true) = (elements.get(p), p < i) else { continue };
+        let (Some(pe), true) = (elements.get(p), p < i) else {
+            continue;
+        };
         excluded[i] = excluded[p] || pe.exclude_descendants;
         merge_in[i] = merge_in[p] || pe.config.is_merging_semantics_of_descendants;
         block_in[i] = block_in[p] || pe.config.is_blocking_user_actions;
@@ -138,7 +140,9 @@ pub(crate) fn compile(input: &SemanticsInput) -> Vec<CompiledNode> {
                 }
                 for f in interesting {
                     fragments.push(f);
-                    let Some(frag) = frags.get_mut(f).and_then(Option::as_mut) else { continue };
+                    let Some(frag) = frags.get_mut(f).and_then(Option::as_mut) else {
+                        continue;
+                    };
                     frag.tags.extend(cfg.tags_for_children.iter().cloned());
                     if explicit_children {
                         frag.explicit = true;
@@ -150,9 +154,13 @@ pub(crate) fn compile(input: &SemanticsInput) -> Vec<CompiledNode> {
                     if !cfg.is_compatible_with(&frag.config) {
                         to_explicit.push(f);
                     }
-                    let Some(frag) = frags.get(f).and_then(Option::as_ref) else { continue };
+                    let Some(frag) = frags.get(f).and_then(Option::as_ref) else {
+                        continue;
+                    };
                     for &s in &fragments[..fragments.len() - 1] {
-                        let Some(sibling) = frags.get(s).and_then(Option::as_ref) else { continue };
+                        let Some(sibling) = frags.get(s).and_then(Option::as_ref) else {
+                            continue;
+                        };
                         if !sibling.explicit && !frag.config.is_compatible_with(&sibling.config) {
                             to_explicit.push(f);
                             to_explicit.push(s);
@@ -206,7 +214,9 @@ pub(crate) fn compile(input: &SemanticsInput) -> Vec<CompiledNode> {
             .map(|f| f.children.iter().rev().copied().collect())
             .unwrap_or_default();
         while let Some(f) = stack.pop() {
-            let Some(frag) = frags.get(f).and_then(Option::as_ref) else { continue };
+            let Some(frag) = frags.get(f).and_then(Option::as_ref) else {
+                continue;
+            };
             if frag.explicit {
                 kids.push(f);
             } else {

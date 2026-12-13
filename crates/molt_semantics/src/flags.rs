@@ -371,7 +371,10 @@ mod tests {
         assert_eq!(all, SemanticsFlags::ALL);
         assert_eq!(all.iter().collect::<Vec<_>>(), SemanticsFlag::ALL);
         assert_eq!(SemanticsFlags::from_bits(1 << 31), None);
-        assert_eq!(SemanticsFlags::from_bits_truncate((1 << 31) | 8), SemanticsFlag::IsButton.into());
+        assert_eq!(
+            SemanticsFlags::from_bits_truncate((1 << 31) | 8),
+            SemanticsFlag::IsButton.into()
+        );
     }
 
     #[test]

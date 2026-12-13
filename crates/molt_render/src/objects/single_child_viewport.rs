@@ -76,7 +76,8 @@ impl RenderSingleChildViewport {
             Dirty::Paint
         });
         if updated
-            && let (Some(child), Some(size), Some(viewport)) = (tree.first_child(id), tree.size(id), tree.object::<Self>(id))
+            && let (Some(child), Some(size), Some(viewport)) =
+                (tree.first_child(id), tree.size(id), tree.object::<Self>(id))
             && let Some(child_size) = tree.size(child)
         {
             child_offset = Some((child, viewport.paint_offset(size, child_size)));
@@ -114,8 +115,12 @@ impl RenderSingleChildViewport {
     /// ones across it.
     fn inner_constraints(&self, constraints: BoxConstraints) -> BoxConstraints {
         match self.axis_direction.axis() {
-            Axis::Horizontal => BoxConstraints::new(0.0, f64::INFINITY, constraints.min_height, constraints.max_height),
-            Axis::Vertical => BoxConstraints::new(constraints.min_width, constraints.max_width, 0.0, f64::INFINITY),
+            Axis::Horizontal => {
+                BoxConstraints::new(0.0, f64::INFINITY, constraints.min_height, constraints.max_height)
+            }
+            Axis::Vertical => {
+                BoxConstraints::new(constraints.min_width, constraints.max_width, 0.0, f64::INFINITY)
+            }
         }
     }
 
@@ -145,7 +150,8 @@ impl RenderObject for RenderSingleChildViewport {
         let fix = |v: f64| if v.is_finite() { v } else { 0.0 };
         let size = Size::new(fix(size.width), fix(size.height));
         self.viewport_dimension = size.along(axis);
-        self.max_scroll_extent = child_size.map_or(0.0, |(_, s)| (s.along(axis) - self.viewport_dimension).max(0.0));
+        self.max_scroll_extent =
+            child_size.map_or(0.0, |(_, s)| (s.along(axis) - self.viewport_dimension).max(0.0));
         self.applied_correction = 0.0;
         if !self.offset.is_finite() {
             self.applied_correction = -self.offset;
@@ -166,24 +172,30 @@ impl RenderObject for RenderSingleChildViewport {
     }
 
     fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
-        ctx.child().map_or(0.0, |c| ctx.child_min_intrinsic_width(c, height))
+        ctx.child()
+            .map_or(0.0, |c| ctx.child_min_intrinsic_width(c, height))
     }
 
     fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
-        ctx.child().map_or(0.0, |c| ctx.child_max_intrinsic_width(c, height))
+        ctx.child()
+            .map_or(0.0, |c| ctx.child_max_intrinsic_width(c, height))
     }
 
     fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
-        ctx.child().map_or(0.0, |c| ctx.child_min_intrinsic_height(c, width))
+        ctx.child()
+            .map_or(0.0, |c| ctx.child_min_intrinsic_height(c, width))
     }
 
     fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
-        ctx.child().map_or(0.0, |c| ctx.child_max_intrinsic_height(c, width))
+        ctx.child()
+            .map_or(0.0, |c| ctx.child_max_intrinsic_height(c, width))
     }
 
     fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
         match ctx.child() {
-            Some(child) => constraints.constrain(ctx.child_dry_layout(child, self.inner_constraints(constraints))),
+            Some(child) => {
+                constraints.constrain(ctx.child_dry_layout(child, self.inner_constraints(constraints)))
+            }
             None => constraints.smallest(),
         }
     }

@@ -9,7 +9,8 @@ use std::time::Duration;
 use molt_core::{Offset, Rect, TextDirection};
 
 use crate::editing::{
-    TextEditingDelta, TextEditingValue, TextRange, TextSelection, clamp_offset, next_grapheme_boundary,
+    TextEditingDelta, TextEditingValue, TextRange, TextSelection, clamp_offset, is_grapheme_boundary,
+    next_grapheme_boundary,
     next_word_end, previous_grapheme_boundary, previous_word_start, word_segment_at,
 };
 use crate::formatter::{TextInputFormatter, format_edit_update};
@@ -247,13 +248,38 @@ impl TextEditor {
     /// Backspace: deletes the selection, or the grapheme cluster before the
     /// caret (Flutter's `DeleteCharacterIntent(forward: false)`).
     pub fn delete_backward(&mut self) {
-        self.delete_to(|e, caret| previous_grapheme_boundary(&e.value.text, caret));
+        self.delete_grapheme(false);
     }
 
     /// Delete: deletes the selection, or the grapheme cluster after the
     /// caret.
     pub fn delete_forward(&mut self) {
-        self.delete_to(|e, caret| next_grapheme_boundary(&e.value.text, caret));
+        self.delete_grapheme(true);
+    }
+
+    /// Deletes the selection, or one grapheme cluster next to the caret. A
+    /// caret inside a cluster (set from outside) deletes that whole
+    /// cluster, so no broken sequence is left behind.
+    fn delete_grapheme(&mut self, forward: bool) {
+        self.begin();
+        let selection = self.value.selection;
+        if !selection.is_collapsed() {
+            self.delete_range(selection.range());
+            return;
+        }
+        let text = &self.value.text;
+        let caret = selection.extent;
+        let range = if !is_grapheme_boundary(text, caret) {
+            TextRange::new(
+                previous_grapheme_boundary(text, caret),
+                next_grapheme_boundary(text, caret),
+            )
+        } else if forward {
+            TextRange::new(caret, next_grapheme_boundary(text, caret))
+        } else {
+            TextRange::new(previous_grapheme_boundary(text, caret), caret)
+        };
+        self.delete_range(range);
     }
 
     /// Deletes the selection, or back to the start of the word before the

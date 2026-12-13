@@ -66,11 +66,13 @@ pub use event::{Assertiveness, SemanticsEvent};
 pub use flags::{SemanticsAction, SemanticsActions, SemanticsFlag, SemanticsFlags};
 pub use molt_core::TextDirection;
 pub use node::{
-    ActionDispatch, CustomActionUpdate, NodeId, SemanticsData, SemanticsId, SemanticsNode, SemanticsNodeUpdate,
-    SemanticsUpdate,
+    ActionDispatch, CustomActionUpdate, NodeId, SemanticsData, SemanticsId, SemanticsNode,
+    SemanticsNodeUpdate, SemanticsUpdate,
 };
 pub use owner::SemanticsOwner;
-pub use types::{ActionArgs, CustomSemanticsAction, OrdinalSortKey, SemanticsRole, SemanticsTag, TextSelection};
+pub use types::{
+    ActionArgs, CustomSemanticsAction, OrdinalSortKey, SemanticsRole, SemanticsTag, TextSelection,
+};
 
 #[cfg(test)]
 mod tests;

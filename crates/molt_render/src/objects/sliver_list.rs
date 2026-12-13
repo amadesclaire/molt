@@ -8,8 +8,9 @@ use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
 use crate::objects::sliver_adapter::sliver_box_misuse;
 use crate::objects::sliver_multi_box::{
-    Held, MAX_CHILDREN_PER_REQUEST, extrapolate_max_scroll_offset, f64_to_index, held_children, hit_test_placed,
-    index_to_f64, paint_placed, place_box_child, read_layout_offset, record_request, write_layout_offset,
+    Held, MAX_CHILDREN_PER_REQUEST, extrapolate_max_scroll_offset, f64_to_index, held_children,
+    hit_test_placed, index_to_f64, paint_placed, place_box_child, read_layout_offset, record_request,
+    write_layout_offset,
 };
 use crate::paint::PaintCtx;
 use crate::sliver::{PRECISION_ERROR_TOLERANCE, SliverConstraints, SliverGeometry};
@@ -129,10 +130,13 @@ impl RenderSliverList {
             f64_to_index((start / estimate).floor())
         });
         let anchor = index_to_f64(first) * estimate;
-        let last = self.clamp_index(first.saturating_add(Self::children_for(end_target - anchor, estimate) - 1));
+        let last =
+            self.clamp_index(first.saturating_add(Self::children_for(end_target - anchor, estimate) - 1));
         self.pending_anchor = Some((first, anchor));
         record_request(ctx, held, strays, Some((first, last)), false);
-        let total = self.child_count.map_or(f64::INFINITY, |n| index_to_f64(n) * estimate);
+        let total = self
+            .child_count
+            .map_or(f64::INFINITY, |n| index_to_f64(n) * estimate);
         SliverGeometry::from_extents(total, 0.0, total)
     }
 }
@@ -197,7 +201,11 @@ impl RenderObject for RenderSliverList {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn perform_sliver_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: SliverConstraints) -> SliverGeometry {
+    fn perform_sliver_layout(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        constraints: SliverConstraints,
+    ) -> SliverGeometry {
         let c = constraints;
         self.placed.clear();
         let estimate = self.estimate();
@@ -241,12 +249,22 @@ impl RenderObject for RenderSliverList {
         let anchor = if let Some(k) = run.offsets.iter().position(Option::is_some) {
             k
         } else {
-            let pending = self
-                .pending_anchor
-                .and_then(|(index, offset)| run.held.iter().position(|h| h.index == index).map(|j| (j, offset)));
+            let pending = self.pending_anchor.and_then(|(index, offset)| {
+                run.held
+                    .iter()
+                    .position(|h| h.index == index)
+                    .map(|j| (j, offset))
+            });
             let (j, offset) = pending.unwrap_or_else(|| {
                 let first = run.held[0].index;
-                (0, if first == 0 { 0.0 } else { index_to_f64(first) * estimate })
+                (
+                    0,
+                    if first == 0 {
+                        0.0
+                    } else {
+                        index_to_f64(first) * estimate
+                    },
+                )
             });
             run.offsets[j] = Some(offset);
             j
@@ -366,7 +384,9 @@ impl RenderObject for RenderSliverList {
             if skip > window.saturating_mul(2) {
                 let first = self.clamp_index(last_needed.saturating_add(1).saturating_add(skip));
                 let anchor_offset = end + index_to_f64(first - last_needed - 1) * average;
-                let last = self.clamp_index(first.saturating_add(Self::children_for(end_target - anchor_offset, average) - 1));
+                let last = self.clamp_index(
+                    first.saturating_add(Self::children_for(end_target - anchor_offset, average) - 1),
+                );
                 self.pending_anchor = Some((first, anchor_offset));
                 record_request(ctx, &held, &strays, Some((first, last)), false);
                 let total = extrapolate_max_scroll_offset(
@@ -382,7 +402,8 @@ impl RenderObject for RenderSliverList {
                 // Keep the last child as the anchor for the ones after it.
                 first_needed = last_needed;
             }
-            last_needed = self.clamp_index(last_needed.saturating_add(Self::children_for(end_target - end, average)));
+            last_needed =
+                self.clamp_index(last_needed.saturating_add(Self::children_for(end_target - end, average)));
         }
         if missing_leading {
             let needed = Self::children_for(leading_offset - start, average);
@@ -393,7 +414,9 @@ impl RenderObject for RenderSliverList {
                 } else {
                     leading_offset - index_to_f64(run.held[first_useful].index - first) * average
                 };
-                let last = self.clamp_index(first.saturating_add(Self::children_for(end_target - anchor_offset, average) - 1));
+                let last = self.clamp_index(
+                    first.saturating_add(Self::children_for(end_target - anchor_offset, average) - 1),
+                );
                 self.pending_anchor = Some((first, anchor_offset));
                 record_request(ctx, &held, &strays, Some((first, last)), false);
                 let total = extrapolate_max_scroll_offset(
@@ -433,7 +456,13 @@ impl RenderObject for RenderSliverList {
                 self.placed.push(id);
             }
         }
-        record_request(ctx, &held, &strays, Some((first_needed, last_needed)), reached_end);
+        record_request(
+            ctx,
+            &held,
+            &strays,
+            Some((first_needed, last_needed)),
+            reached_end,
+        );
         geometry
     }
 
@@ -441,7 +470,12 @@ impl RenderObject for RenderSliverList {
         paint_placed(ctx, offset, &self.placed);
     }
 
-    fn hit_test_sliver(&self, ctx: &mut HitTestCtx<'_>, main_axis_position: f64, cross_axis_position: f64) -> bool {
+    fn hit_test_sliver(
+        &self,
+        ctx: &mut HitTestCtx<'_>,
+        main_axis_position: f64,
+        cross_axis_position: f64,
+    ) -> bool {
         hit_test_placed(ctx, main_axis_position, cross_axis_position, &self.placed)
     }
 }

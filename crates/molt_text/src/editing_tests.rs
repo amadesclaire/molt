@@ -344,7 +344,8 @@ fn deltas_with_stale_offsets_are_clamped() {
     assert_eq!(v.text, "aZ\u{e9}");
     assert!(v.is_valid());
     assert_eq!(v.selection, TextSelection::collapsed(4));
-    assert_eq!(v.composing, Some(TextRange::new(3, 4)));
+    // 3 is inside the e acute (2..4): clamped back to 2.
+    assert_eq!(v.composing, Some(TextRange::new(2, 4)));
     let delta = TextEditingDelta::Deletion {
         old_text: String::new(),
         deleted_range: TextRange::new(90, 1),

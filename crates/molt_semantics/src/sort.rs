@@ -79,11 +79,7 @@ struct BoxEdge {
 
 /// Splits `nodes` into groups whose extents along one axis overlap.
 /// Returns `(start offset, members)` pairs sorted by start.
-fn groups(
-    items: &[SortItem<'_>],
-    nodes: &[usize],
-    axis: impl Fn(Offset) -> f64,
-) -> Vec<(f64, Vec<usize>)> {
+fn groups(items: &[SortItem<'_>], nodes: &[usize], axis: impl Fn(Offset) -> f64) -> Vec<(f64, Vec<usize>)> {
     let mut edges = Vec::with_capacity(nodes.len() * 2);
     for &i in nodes {
         let Some(item) = items.get(i) else { continue };
@@ -154,7 +150,11 @@ fn within_knot(items: &[SortItem<'_>], nodes: Vec<usize>, dir: TextDirection) ->
         return nodes;
     }
     let center = |i: usize| items.get(i).map_or(Offset::ZERO, |it| it.point(it.rect.center()));
-    let top_left = |i: usize| items.get(i).map_or(Offset::ZERO, |it| it.point(it.rect.top_left()));
+    let top_left = |i: usize| {
+        items
+            .get(i)
+            .map_or(Offset::ZERO, |it| it.point(it.rect.top_left()))
+    };
     let mut edges: HashMap<usize, usize> = HashMap::new();
     for &a in &nodes {
         let ca = center(a);
@@ -165,8 +165,9 @@ fn within_knot(items: &[SortItem<'_>], nodes: Vec<usize>, dir: TextDirection) ->
             let delta = center(b) - ca;
             let direction = delta.dy.atan2(delta.dx);
             let forward = match dir {
-                TextDirection::Ltr => -PI / 4.0 < direction && direction < 3.0 * PI / 4.0,
-                TextDirection::Rtl => direction < -3.0 * PI / 4.0 || direction > 3.0 * PI / 4.0,
+                TextDirection::Ltr => (-PI / 4.0 < direction) && (direction < 3.0 * PI / 4.0),
+                // Same as `direction < -3pi/4 || direction > 3pi/4`, false for NaN.
+                TextDirection::Rtl => direction.abs() > 3.0 * PI / 4.0,
             };
             if forward {
                 edges.insert(a, b);

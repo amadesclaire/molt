@@ -133,12 +133,15 @@ mod tests {
         };
         assert_eq!(req.needed(), Some(3..=5));
         r.insert(b, req.clone());
-        r.insert(a, ChildRequest {
-            first_needed: 1,
-            last_needed: 0,
-            remove: Vec::new(),
-            underflow: true,
-        });
+        r.insert(
+            a,
+            ChildRequest {
+                first_needed: 1,
+                last_needed: 0,
+                remove: Vec::new(),
+                underflow: true,
+            },
+        );
         assert_eq!(r.len(), 2);
         assert_eq!(r.get(b), Some(&req));
         assert_eq!(r.get(a).and_then(ChildRequest::needed), None);

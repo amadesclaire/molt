@@ -5,6 +5,7 @@
 use std::f64::consts::FRAC_PI_4;
 use std::fmt::Debug;
 
+use molt_core::AxisDirection;
 use molt_core::{
     Affine, Alignment, BorderRadius, BoxConstraints, BoxFit, Clip, Color, EdgeInsets, Offset, Size,
 };
@@ -13,7 +14,9 @@ use molt_paint::{Border, BorderSide, BoxDecoration, BoxShadow, BoxShape, Path};
 use molt_render::{
     RenderClipOval, RenderClipPath, RenderClipRRect, RenderClipRect, RenderColoredBox, RenderConstrainedBox,
     RenderConstrainedOverflowBox, RenderDecoratedBox, RenderFittedBox, RenderId, RenderObject, RenderOpacity,
-    RenderPadding, RenderPositionedBox, RenderStack, RenderTransform, RenderTree, StackParentData,
+    RenderPadding, RenderPositionedBox, RenderSliverFixedExtentList, RenderSliverGrid, RenderSliverList,
+    RenderSliverPadding, RenderStack, RenderTransform, RenderTree, RenderViewport, SliverGridDelegate,
+    SliverMultiBoxParentData, StackParentData,
 };
 
 /// Width and height of every image.
@@ -366,4 +369,113 @@ fn composition() {
     let align = b.node(RenderPositionedBox::new(Alignment::new(0.6, 0.6)), &[card]);
     let root = b.node(RenderColoredBox::new(PALE), &[align]);
     assert_golden!("objects/composition", b.render(root), SIZE, SIZE);
+}
+
+// ---- scrolling ----
+
+/// Colors cycled through list items.
+const CYCLE: [Color; 5] = [TEAL, ORANGE, GREEN, Color::BLUE, YELLOW];
+
+impl Builder {
+    /// A list item `extent` long on `axis_direction`'s axis in color `i`,
+    /// followed by a 4 pixel gap. The cross extent comes from the sliver.
+    fn list_item(&mut self, axis_direction: AxisDirection, i: usize, extent: f64) -> RenderId {
+        let swatch = self.swatch(extent, extent, CYCLE[i % CYCLE.len()]);
+        let gap = match axis_direction {
+            AxisDirection::Down => EdgeInsets::ltrb(0.0, 0.0, 0.0, 4.0),
+            AxisDirection::Up => EdgeInsets::ltrb(0.0, 4.0, 0.0, 0.0),
+            AxisDirection::Right => EdgeInsets::ltrb(0.0, 0.0, 4.0, 0.0),
+            AxisDirection::Left => EdgeInsets::ltrb(4.0, 0.0, 0.0, 0.0),
+        };
+        self.node(RenderPadding::new(gap), &[swatch])
+    }
+
+    /// Children for a multi-box sliver, tagged with their indices.
+    fn indexed(&mut self, items: Vec<RenderId>) -> Vec<RenderId> {
+        for (i, &id) in items.iter().enumerate() {
+            self.tree.set_parent_data(id, SliverMultiBoxParentData::new(i));
+        }
+        items
+    }
+
+    /// A 160 x 160 viewport toward `axis_direction` at `offset` holding
+    /// `sliver`, centered on the pale background.
+    fn scroll_scene(&mut self, axis_direction: AxisDirection, offset: f64, sliver: RenderId) -> RenderId {
+        let viewport = self.node(RenderViewport::new(axis_direction).with_offset(offset), &[sliver]);
+        let sized = self.sized(160.0, 160.0, viewport);
+        self.scene(sized)
+    }
+}
+
+#[test]
+fn scroll_vertical_list_mid_item() {
+    // Items 40, 56, 72, 40, ... tall (plus a 4 pixel gap), scrolled 70:
+    // the second item is cut 26 pixels into it at the top.
+    let mut b = Builder::new();
+    let items: Vec<RenderId> = (0..8)
+        .map(|i| b.list_item(AxisDirection::Down, i, 40.0 + 16.0 * (i % 3) as f64))
+        .collect();
+    let items = b.indexed(items);
+    let list = b.node(RenderSliverList::new(Some(8), 50.0), &items);
+    let root = b.scroll_scene(AxisDirection::Down, 70.0, list);
+    assert_golden!("scroll/vertical_list_mid_item", b.render(root), SIZE, SIZE);
+}
+
+#[test]
+fn scroll_horizontal_list() {
+    // Items 60 wide with a 4 pixel gap inside, scrolled 30.
+    let mut b = Builder::new();
+    let items: Vec<RenderId> = (0..6)
+        .map(|i| b.list_item(AxisDirection::Right, i, 56.0))
+        .collect();
+    let items = b.indexed(items);
+    let list = b.node(RenderSliverFixedExtentList::new(60.0, Some(6)), &items);
+    let root = b.scroll_scene(AxisDirection::Right, 30.0, list);
+    assert_golden!("scroll/horizontal_list", b.render(root), SIZE, SIZE);
+}
+
+#[test]
+fn scroll_grid() {
+    // Three columns with 8 pixel gaps, square tiles, scrolled 40.
+    let mut b = Builder::new();
+    let tiles: Vec<RenderId> = (0..15)
+        .map(|i| {
+            let fill = b.node(RenderColoredBox::new(CYCLE[i % CYCLE.len()]), &[]);
+            b.node(RenderPadding::new(EdgeInsets::all(0.0)), &[fill])
+        })
+        .collect();
+    let tiles = b.indexed(tiles);
+    let delegate = SliverGridDelegate::fixed_cross_axis_count(3).with_spacing(8.0, 8.0);
+    let grid = b.node(RenderSliverGrid::new(delegate, Some(15)), &tiles);
+    let root = b.scroll_scene(AxisDirection::Down, 40.0, grid);
+    assert_golden!("scroll/grid", b.render(root), SIZE, SIZE);
+}
+
+#[test]
+fn scroll_padded_sliver() {
+    // A list inside 16 pixels of sliver padding (24 at the top), unscrolled.
+    let mut b = Builder::new();
+    let items: Vec<RenderId> = (0..5)
+        .map(|i| b.list_item(AxisDirection::Down, i, 36.0))
+        .collect();
+    let items = b.indexed(items);
+    let list = b.node(RenderSliverList::new(Some(5), 40.0), &items);
+    let padded = b.node(
+        RenderSliverPadding::new(EdgeInsets::ltrb(16.0, 24.0, 16.0, 16.0)),
+        &[list],
+    );
+    let root = b.scroll_scene(AxisDirection::Down, 0.0, padded);
+    assert_golden!("scroll/padded_sliver", b.render(root), SIZE, SIZE);
+}
+
+#[test]
+fn scroll_reversed_list() {
+    // Upward: item 0 (teal) at the bottom, scrolled 25 so it is cut at the
+    // bottom edge.
+    let mut b = Builder::new();
+    let items: Vec<RenderId> = (0..6).map(|i| b.list_item(AxisDirection::Up, i, 44.0)).collect();
+    let items = b.indexed(items);
+    let list = b.node(RenderSliverList::new(Some(6), 48.0), &items);
+    let root = b.scroll_scene(AxisDirection::Up, 25.0, list);
+    assert_golden!("scroll/reversed_list", b.render(root), SIZE, SIZE);
 }

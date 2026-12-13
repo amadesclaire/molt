@@ -13,7 +13,9 @@
 //! first one, which plays the role of Flutter's `center`. `anchor` is
 //! supported for that arrangement.
 
-use molt_core::{Axis, AxisDirection, BoxConstraints, Clip, GrowthDirection, Offset, Rect, ScrollDirection, Size};
+use molt_core::{
+    Axis, AxisDirection, BoxConstraints, Clip, GrowthDirection, Offset, Rect, ScrollDirection, Size,
+};
 
 use crate::hit_test::HitTestCtx;
 use crate::intrinsics::IntrinsicCtx;
@@ -82,7 +84,12 @@ struct Outcome {
 /// Lays out `children` in order, like Flutter's
 /// `RenderViewportBase.layoutChildSequence` for forward growth. Returns the
 /// first scroll offset correction a child asked for, or zero.
-fn layout_child_sequence(ctx: &mut LayoutCtx<'_>, children: &[RenderId], s: Sequence, out: &mut Outcome) -> f64 {
+fn layout_child_sequence(
+    ctx: &mut LayoutCtx<'_>,
+    children: &[RenderId],
+    s: Sequence,
+    out: &mut Outcome,
+) -> f64 {
     let initial_layout_offset = s.layout_offset;
     let mut scroll_offset = s.scroll_offset;
     let mut layout_offset = s.layout_offset;
@@ -92,7 +99,7 @@ fn layout_child_sequence(ctx: &mut LayoutCtx<'_>, children: &[RenderId], s: Sequ
     let mut preceding_scroll_extent = 0.0;
     for &child in children {
         let sliver_scroll_offset = scroll_offset.max(0.0);
-        let corrected_cache_origin = cache_origin.max(-sliver_scroll_offset);
+        let corrected_cache_origin = cache_origin.max(0.0 - sliver_scroll_offset);
         let cache_extent_correction = cache_origin - corrected_cache_origin;
         let constraints = SliverConstraints {
             axis_direction: s.axis_direction,
@@ -101,7 +108,8 @@ fn layout_child_sequence(ctx: &mut LayoutCtx<'_>, children: &[RenderId], s: Sequ
             scroll_offset: sliver_scroll_offset,
             preceding_scroll_extent,
             overlap: max_paint_offset - layout_offset,
-            remaining_paint_extent: (s.remaining_paint_extent - layout_offset + initial_layout_offset).max(0.0),
+            remaining_paint_extent: (s.remaining_paint_extent - layout_offset + initial_layout_offset)
+                .max(0.0),
             cross_axis_extent: s.cross_axis_extent,
             cross_axis_direction: s.cross_axis_direction,
             viewport_main_axis_extent: s.main_axis_extent,
@@ -140,7 +148,12 @@ fn layout_child_sequence(ctx: &mut LayoutCtx<'_>, children: &[RenderId], s: Sequ
 
 /// The paint offset of a child laid out at `layout_offset`, Flutter's
 /// `_computeAbsolutePaintOffset` for forward growth.
-fn absolute_paint_offset(axis_direction: AxisDirection, size: Size, layout_offset: f64, paint_extent: f64) -> Offset {
+fn absolute_paint_offset(
+    axis_direction: AxisDirection,
+    size: Size,
+    layout_offset: f64,
+    paint_extent: f64,
+) -> Offset {
     match axis_direction {
         AxisDirection::Up => Offset::new(0.0, size.height - (layout_offset + paint_extent)),
         AxisDirection::Right => Offset::new(layout_offset, 0.0),
@@ -364,13 +377,18 @@ impl RenderViewport {
         let cache_extent = finite_or(self.cache_extent, 0.0).max(0.0);
         let center_offset = main_axis_extent * anchor - corrected_offset;
         let reverse_remaining_paint_extent = clamp_f64(center_offset, 0.0, main_axis_extent);
-        let forward_remaining_paint_extent = clamp_f64(main_axis_extent - center_offset, 0.0, main_axis_extent);
+        let forward_remaining_paint_extent =
+            clamp_f64(main_axis_extent - center_offset, 0.0, main_axis_extent);
         let full_cache_extent = main_axis_extent + 2.0 * cache_extent;
         let center_cache_offset = center_offset + cache_extent;
-        let forward_remaining_cache_extent = clamp_f64(full_cache_extent - center_cache_offset, 0.0, full_cache_extent);
+        let forward_remaining_cache_extent =
+            clamp_f64(full_cache_extent - center_cache_offset, 0.0, full_cache_extent);
         let sequence = Sequence {
             axis_direction: self.axis_direction,
-            cross_axis_direction: effective_cross_axis_direction(self.axis_direction, self.cross_axis_direction),
+            cross_axis_direction: effective_cross_axis_direction(
+                self.axis_direction,
+                self.cross_axis_direction,
+            ),
             user_scroll_direction: self.user_scroll_direction,
             scroll_offset: (-center_offset).max(0.0),
             overlap: (-center_offset).min(0.0),
@@ -454,7 +472,11 @@ impl RenderObject for RenderViewport {
     }
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
-        paint_viewport(ctx, offset, self.has_visual_overflow && self.clip_behavior.clips());
+        paint_viewport(
+            ctx,
+            offset,
+            self.has_visual_overflow && self.clip_behavior.clips(),
+        );
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
@@ -572,7 +594,10 @@ impl RenderShrinkWrappingViewport {
         let cache_extent = finite_or(self.cache_extent, 0.0).max(0.0);
         let sequence = Sequence {
             axis_direction: self.axis_direction,
-            cross_axis_direction: effective_cross_axis_direction(self.axis_direction, self.cross_axis_direction),
+            cross_axis_direction: effective_cross_axis_direction(
+                self.axis_direction,
+                self.cross_axis_direction,
+            ),
             user_scroll_direction: self.user_scroll_direction,
             scroll_offset: corrected_offset.max(0.0),
             overlap: corrected_offset.min(0.0),
@@ -654,7 +679,11 @@ impl RenderObject for RenderShrinkWrappingViewport {
     }
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
-        paint_viewport(ctx, offset, self.has_visual_overflow && self.clip_behavior.clips());
+        paint_viewport(
+            ctx,
+            offset,
+            self.has_visual_overflow && self.clip_behavior.clips(),
+        );
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {

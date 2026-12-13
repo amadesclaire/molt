@@ -8,13 +8,13 @@ use molt_core::{Affine, Offset, Rect, TextDirection};
 
 use crate::builder::{SemanticsInput, SourceKey};
 use crate::compile::{CompiledNode, compile};
-use crate::flags::SemanticsAction;
+use crate::flags::{SemanticsAction, SemanticsFlag};
 use crate::node::{
-    ActionDispatch, CustomActionUpdate, NodeId, SemanticsData, SemanticsId, SemanticsNode, SemanticsNodeUpdate,
-    SemanticsUpdate,
+    ActionDispatch, CustomActionUpdate, NodeId, SemanticsData, SemanticsId, SemanticsNode,
+    SemanticsNodeUpdate, SemanticsUpdate,
 };
 use crate::sort::{SortItem, traversal_order};
-use crate::types::{ActionArgs, CustomSemanticsAction};
+use crate::types::{ActionArgs, CustomSemanticsAction, SemanticsTag};
 
 /// Owns the semantics tree.
 ///
@@ -134,8 +134,12 @@ impl SemanticsOwner {
         }
 
         // Remove nodes that were not produced this time.
-        let stale: Vec<SemanticsId> =
-            self.tree.iter().map(|(k, _)| k).filter(|k| !visited.contains(k)).collect();
+        let stale: Vec<SemanticsId> = self
+            .tree
+            .iter()
+            .map(|(k, _)| k)
+            .filter(|k| !visited.contains(k))
+            .collect();
         for &k in &stale {
             let _ = self.tree.detach(k);
         }
@@ -181,7 +185,9 @@ impl SemanticsOwner {
     }
 
     fn apply(&mut self, sid: SemanticsId, c: CompiledNode) {
-        let Some(node) = self.tree.get_mut(sid) else { return };
+        let Some(node) = self.tree.get_mut(sid) else {
+            return;
+        };
         let became_merged = !node.merged_into_parent && c.merged_into_parent;
         let changed = node.source != c.key
             || node.rect != c.rect
@@ -241,7 +247,9 @@ impl SemanticsOwner {
         let mut seen = HashSet::new();
         let mut send = Vec::new();
         for sid in dirty {
-            let Some(node) = self.tree.get_mut(sid) else { continue };
+            let Some(node) = self.tree.get_mut(sid) else {
+                continue;
+            };
             node.dirty = false;
             let target = if node.merged_into_parent {
                 self.tree
@@ -314,8 +322,15 @@ impl SemanticsOwner {
                 (Vec::new(), Vec::new())
             } else {
                 (
-                    self.traversal_order_of(sid).into_iter().filter_map(|k| self.id_of(k)).collect(),
-                    self.tree.children(sid).rev().filter_map(|k| self.id_of(k)).collect(),
+                    self.traversal_order_of(sid)
+                        .into_iter()
+                        .filter_map(|k| self.id_of(k))
+                        .collect(),
+                    self.tree
+                        .children(sid)
+                        .rev()
+                        .filter_map(|k| self.id_of(k))
+                        .collect(),
                 )
             };
         Some(SemanticsNodeUpdate {
@@ -346,8 +361,11 @@ impl SemanticsOwner {
         tags.dedup();
         let mut data = SemanticsData::from_config(&config);
         data.tags = tags;
-        let mut ids: Vec<u32> =
-            config.custom_actions.iter().filter_map(|a| self.custom_action_id(a)).collect();
+        let mut ids: Vec<u32> = config
+            .custom_actions
+            .iter()
+            .filter_map(|a| self.custom_action_id(a))
+            .collect();
         ids.sort_unstable();
         ids.dedup();
         data.custom_action_ids = ids;
@@ -363,8 +381,11 @@ impl SemanticsOwner {
     }
 
     fn traversal_order_of(&self, sid: SemanticsId) -> Vec<SemanticsId> {
-        let kids: Vec<(SemanticsId, &SemanticsNode)> =
-            self.tree.children(sid).filter_map(|k| Some((k, self.tree.get(k)?))).collect();
+        let kids: Vec<(SemanticsId, &SemanticsNode)> = self
+            .tree
+            .children(sid)
+            .filter_map(|k| Some((k, self.tree.get(k)?)))
+            .collect();
         let items: Vec<SortItem<'_>> = kids
             .iter()
             .map(|(_, n)| SortItem {
@@ -391,11 +412,18 @@ impl SemanticsOwner {
     /// [`SemanticsUpdate::custom_actions`]. An unhandled
     /// [`SemanticsAction::ShowOnScreen`] goes to the node's own source, as
     /// Flutter's default `showOnScreen` does.
-    pub fn perform_action(&self, id: NodeId, action: SemanticsAction, args: ActionArgs) -> Option<ActionDispatch> {
+    pub fn perform_action(
+        &self,
+        id: NodeId,
+        action: SemanticsAction,
+        args: ActionArgs,
+    ) -> Option<ActionDispatch> {
         let sid = *self.by_id.get(&id)?;
         let node = self.tree.get(sid)?;
         let custom = if action == SemanticsAction::CustomAction {
-            let ActionArgs::CustomAction(cid) = &args else { return None };
+            let ActionArgs::CustomAction(cid) = &args else {
+                return None;
+            };
             Some(self.custom_actions.get(usize::try_from(*cid).ok()?)?)
         } else {
             None
@@ -458,7 +486,10 @@ impl SemanticsOwner {
 
     /// The node produced by source object `key`.
     pub fn node_by_source(&self, key: SourceKey) -> Option<&SemanticsNode> {
-        let root = self.root.and_then(|r| self.tree.get(r)).filter(|r| r.source == key);
+        let root = self
+            .root
+            .and_then(|r| self.tree.get(r))
+            .filter(|r| r.source == key);
         root.or_else(|| self.tree.get(*self.by_source.get(&key)?))
     }
 
@@ -477,7 +508,12 @@ impl SemanticsOwner {
     /// The children of node `id`, in traversal order (merged children too).
     pub fn traversal_children(&self, id: NodeId) -> Vec<NodeId> {
         self.semantics_id(id)
-            .map(|sid| self.traversal_order_of(sid).into_iter().filter_map(|k| self.id_of(k)).collect())
+            .map(|sid| {
+                self.traversal_order_of(sid)
+                    .into_iter()
+                    .filter_map(|k| self.id_of(k))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -562,14 +598,24 @@ impl SemanticsOwner {
     /// `debugDumpSemanticsTree`. Shows every node, including ones merged
     /// into an ancestor, with the node's own properties.
     pub fn debug_dump(&self) -> String {
+        enum Item {
+            Node(SemanticsId, String, String),
+            Line(String),
+        }
         let mut out = String::new();
         let Some(root) = self.root else {
             out.push_str("<no semantics tree>\n");
             return out;
         };
-        // (node, header prefix, child prefix)
-        let mut stack: Vec<(SemanticsId, String, String)> = vec![(root, String::new(), " ".to_owned())];
-        while let Some((sid, header, prefix)) = stack.pop() {
+        let mut stack = vec![Item::Node(root, String::new(), " ".to_owned())];
+        while let Some(item) = stack.pop() {
+            let (sid, header, prefix) = match item {
+                Item::Line(line) => {
+                    let _ = writeln!(out, "{line}");
+                    continue;
+                }
+                Item::Node(sid, header, prefix) => (sid, header, prefix),
+            };
             let Some(node) = self.tree.get(sid) else { continue };
             let kids = self.traversal_order_of(sid);
             let _ = writeln!(out, "{header}SemanticsNode#{}", node.id);
@@ -583,7 +629,11 @@ impl SemanticsOwner {
             let count = kids.len();
             for (i, k) in kids.into_iter().enumerate().rev() {
                 let last = i + 1 == count;
-                stack.push((
+                if !last {
+                    // A connector line between sibling subtrees.
+                    stack.push(Item::Line(format!("{prefix}│")));
+                }
+                stack.push(Item::Node(
                     k,
                     format!("{prefix}{}", if last { "└─" } else { "├─" }),
                     format!("{prefix}{}", if last { "  " } else { "│ " }),
@@ -595,10 +645,14 @@ impl SemanticsOwner {
 }
 
 fn fmt_rect(r: Rect) -> String {
-    format!("Rect.fromLTRB({:.1}, {:.1}, {:.1}, {:.1})", r.left, r.top, r.right, r.bottom)
+    format!(
+        "Rect.fromLTRB({:.1}, {:.1}, {:.1}, {:.1})",
+        r.left, r.top, r.right, r.bottom
+    )
 }
 
 /// The property lines of one node, after Flutter's `debugFillProperties`.
+#[allow(clippy::too_many_lines)]
 fn describe(node: &SemanticsNode) -> Vec<String> {
     let mut lines = Vec::new();
     let t = node.transform;
@@ -621,7 +675,7 @@ fn describe(node: &SemanticsNode) -> Vec<String> {
     }
     let cfg = &node.config;
     if !node.tags.is_empty() {
-        let tags: Vec<&str> = node.tags.iter().map(|t| t.name()).collect();
+        let tags: Vec<&str> = node.tags.iter().map(SemanticsTag::name).collect();
         lines.push(format!("tags: {}", tags.join(", ")));
     }
     let mut actions: Vec<&str> = node.actions().iter().map(SemanticsAction::name).collect();
@@ -632,12 +686,18 @@ fn describe(node: &SemanticsNode) -> Vec<String> {
     let custom: Vec<&str> = cfg
         .custom_actions
         .iter()
-        .map(|a| if a.label.is_empty() { a.hint.as_str() } else { a.label.as_str() })
+        .map(|a| {
+            if a.label.is_empty() {
+                a.hint.as_str()
+            } else {
+                a.label.as_str()
+            }
+        })
         .collect();
     if !custom.is_empty() {
         lines.push(format!("customActions: {}", custom.join(", ")));
     }
-    let flags: Vec<&str> = cfg.flags.iter().map(|f| f.name()).collect();
+    let flags: Vec<&str> = cfg.flags.iter().map(SemanticsFlag::name).collect();
     if !flags.is_empty() {
         lines.push(format!("flags: {}", flags.join(", ")));
     }
@@ -668,7 +728,10 @@ fn describe(node: &SemanticsNode) -> Vec<String> {
     }
     if let Some(key) = &cfg.sort_key {
         match &key.name {
-            Some(name) => lines.push(format!("sortKey: OrdinalSortKey(name: {name:?}, order: {:.1})", key.order)),
+            Some(name) => lines.push(format!(
+                "sortKey: OrdinalSortKey(name: {name:?}, order: {:.1})",
+                key.order
+            )),
             None => lines.push(format!("sortKey: OrdinalSortKey(order: {:.1})", key.order)),
         }
     }

@@ -51,10 +51,13 @@ pub(crate) fn held_children(ctx: &LayoutCtx<'_>, child_count: Option<usize>) -> 
     let mut held: Vec<Held> = Vec::new();
     let mut strays = Vec::new();
     for id in ctx.children() {
-        let index = ctx.child_parent_data::<SliverMultiBoxParentData>(id).map(|d| d.index);
+        let index = ctx
+            .child_parent_data::<SliverMultiBoxParentData>(id)
+            .map(|d| d.index);
         match index {
             Some(index)
-                if child_count.is_none_or(|n| index < n) && held.last().is_none_or(|last| index > last.index) =>
+                if child_count.is_none_or(|n| index < n)
+                    && held.last().is_none_or(|last| index > last.index) =>
             {
                 held.push(Held { id, index });
             }
@@ -96,7 +99,8 @@ pub(crate) fn record_request(
     let mut remove: Vec<RenderId> = strays.to_vec();
     remove.extend(held.iter().filter(|h| !in_range(h.index)).map(|h| h.id));
     let held_in_range = held.iter().filter(|h| in_range(h.index)).count();
-    let missing = needed.is_some_and(|(first, last)| last.saturating_sub(first).saturating_add(1) != held_in_range);
+    let missing =
+        needed.is_some_and(|(first, last)| last.saturating_sub(first).saturating_add(1) != held_in_range);
     if !missing && remove.is_empty() {
         requests.remove(id);
         return;
@@ -189,7 +193,8 @@ pub(crate) fn hit_test_placed(ctx: &mut HitTestCtx<'_>, main: f64, cross: f64, p
     let (Some(constraints), Some(geometry)) = (ctx.sliver_constraints(), ctx.sliver_geometry()) else {
         return false;
     };
-    if main < 0.0 || main >= geometry.hit_test_extent || cross < 0.0 || cross >= constraints.cross_axis_extent {
+    if main < 0.0 || main >= geometry.hit_test_extent || cross < 0.0 || cross >= constraints.cross_axis_extent
+    {
         return false;
     }
     let position = constraints.physical_position(geometry.paint_extent, main, cross);

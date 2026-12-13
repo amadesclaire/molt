@@ -63,7 +63,11 @@ pub trait RenderObject: Any + Debug {
     /// The default is for box objects, which are not slivers: it records
     /// [`LayoutError::WrongProtocol`](crate::LayoutError::WrongProtocol) and
     /// returns [`SliverGeometry::ZERO`].
-    fn perform_sliver_layout(&mut self, ctx: &mut LayoutCtx<'_>, _constraints: SliverConstraints) -> SliverGeometry {
+    fn perform_sliver_layout(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        _constraints: SliverConstraints,
+    ) -> SliverGeometry {
         ctx.report_wrong_protocol(LayoutProtocol::Box);
         SliverGeometry::ZERO
     }
@@ -123,7 +127,12 @@ pub trait RenderObject: Any + Debug {
     /// sliver are positioned physically), then
     /// [`hit_test_self`](Self::hit_test_self). A hit adds this node with the
     /// physical position.
-    fn hit_test_sliver(&self, ctx: &mut HitTestCtx<'_>, main_axis_position: f64, cross_axis_position: f64) -> bool {
+    fn hit_test_sliver(
+        &self,
+        ctx: &mut HitTestCtx<'_>,
+        main_axis_position: f64,
+        cross_axis_position: f64,
+    ) -> bool {
         let (Some(constraints), Some(geometry)) = (ctx.sliver_constraints(), ctx.sliver_geometry()) else {
             return false;
         };
@@ -134,7 +143,8 @@ pub trait RenderObject: Any + Debug {
         {
             return false;
         }
-        let position = constraints.physical_position(geometry.paint_extent, main_axis_position, cross_axis_position);
+        let position =
+            constraints.physical_position(geometry.paint_extent, main_axis_position, cross_axis_position);
         let hit = ctx.hit_test_children(position) || self.hit_test_self(position);
         if hit {
             ctx.add_self(position);

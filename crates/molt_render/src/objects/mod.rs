@@ -16,6 +16,8 @@ mod padding;
 mod protocol_tests;
 pub mod proxy;
 mod repaint_boundary;
+#[cfg(test)]
+mod scroll_tests;
 mod single_child_viewport;
 mod sizing;
 mod sliver_adapter;
@@ -40,14 +42,11 @@ pub use intrinsic::{RenderIntrinsicHeight, RenderIntrinsicWidth};
 pub use opacity::RenderOpacity;
 pub use padding::RenderPadding;
 pub use repaint_boundary::RenderRepaintBoundary;
+pub use single_child_viewport::RenderSingleChildViewport;
 pub use sizing::{
     RenderAspectRatio, RenderConstrainedOverflowBox, RenderFractionallySizedBox, RenderLimitedBox,
     RenderOffstage, RenderSizedOverflowBox,
 };
-pub use stack::{RenderIndexedStack, RenderStack, StackParentData};
-pub use transform::{RenderFractionalTranslation, RenderRotatedBox, RenderTransform};
-pub use wrap::{RenderWrap, WrapAlignment, WrapCrossAlignment};
-pub use single_child_viewport::RenderSingleChildViewport;
 pub use sliver_adapter::{RenderSliverFillRemaining, RenderSliverPadding, RenderSliverToBoxAdapter};
 pub use sliver_fixed_extent::{
     RenderSliverFillViewport, RenderSliverFixedExtentList, max_child_index_for_scroll_offset,
@@ -55,4 +54,7 @@ pub use sliver_fixed_extent::{
 };
 pub use sliver_grid::{RenderSliverGrid, SliverGridDelegate, SliverGridGeometry, SliverGridLayout};
 pub use sliver_list::{DEFAULT_ESTIMATED_CHILD_EXTENT, RenderSliverList};
+pub use stack::{RenderIndexedStack, RenderStack, StackParentData};
+pub use transform::{RenderFractionalTranslation, RenderRotatedBox, RenderTransform};
 pub use viewport::{RenderShrinkWrappingViewport, RenderViewport};
+pub use wrap::{RenderWrap, WrapAlignment, WrapCrossAlignment};

@@ -26,7 +26,12 @@ fn main_extent(constraints: &SliverConstraints, size: Size) -> f64 {
 
 /// Positions a box child of a single-box sliver, Flutter's
 /// `RenderSliverSingleBoxAdapter.setChildParentData`.
-fn position_single_box(ctx: &mut LayoutCtx<'_>, child: crate::RenderId, constraints: &SliverConstraints, geometry: &SliverGeometry) {
+fn position_single_box(
+    ctx: &mut LayoutCtx<'_>,
+    child: crate::RenderId,
+    constraints: &SliverConstraints,
+    geometry: &SliverGeometry,
+) {
     let offset = match constraints.effective_axis_direction() {
         AxisDirection::Up => Offset::new(
             0.0,
@@ -73,7 +78,11 @@ impl RenderObject for RenderSliverToBoxAdapter {
         sliver_box_misuse(ctx, constraints)
     }
 
-    fn perform_sliver_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: SliverConstraints) -> SliverGeometry {
+    fn perform_sliver_layout(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        constraints: SliverConstraints,
+    ) -> SliverGeometry {
         let Some(child) = ctx.child() else {
             return SliverGeometry::ZERO;
         };
@@ -82,7 +91,8 @@ impl RenderObject for RenderSliverToBoxAdapter {
         let painted = constraints.calculate_paint_offset(0.0, child_extent);
         let geometry = SliverGeometry {
             cache_extent: constraints.calculate_cache_offset(0.0, child_extent),
-            has_visual_overflow: child_extent > constraints.remaining_paint_extent || constraints.scroll_offset > 0.0,
+            has_visual_overflow: child_extent > constraints.remaining_paint_extent
+                || constraints.scroll_offset > 0.0,
             ..SliverGeometry::from_extents(child_extent, painted, child_extent)
         };
         position_single_box(ctx, child, &constraints, &geometry);
@@ -127,7 +137,11 @@ impl RenderObject for RenderSliverFillRemaining {
         sliver_box_misuse(ctx, constraints)
     }
 
-    fn perform_sliver_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: SliverConstraints) -> SliverGeometry {
+    fn perform_sliver_layout(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        constraints: SliverConstraints,
+    ) -> SliverGeometry {
         let child = ctx.child();
         if self.has_scroll_body {
             let extent = constraints.remaining_paint_extent - constraints.overlap.min(0.0);
@@ -143,7 +157,8 @@ impl RenderObject for RenderSliverFillRemaining {
             };
             let geometry = SliverGeometry {
                 cache_extent: constraints.calculate_cache_offset(0.0, scroll_extent),
-                has_visual_overflow: extent > constraints.remaining_paint_extent || constraints.scroll_offset > 0.0,
+                has_visual_overflow: extent > constraints.remaining_paint_extent
+                    || constraints.scroll_offset > 0.0,
                 ..SliverGeometry::from_extents(scroll_extent, painted, painted)
             };
             if let Some(child) = child {
@@ -168,7 +183,8 @@ impl RenderObject for RenderSliverFillRemaining {
         let painted = constraints.calculate_paint_offset(0.0, extent);
         let geometry = SliverGeometry {
             cache_extent: constraints.calculate_cache_offset(0.0, extent),
-            has_visual_overflow: extent > constraints.remaining_paint_extent || constraints.scroll_offset > 0.0,
+            has_visual_overflow: extent > constraints.remaining_paint_extent
+                || constraints.scroll_offset > 0.0,
             ..SliverGeometry::from_extents(extent, painted, painted)
         };
         if let Some(child) = child {
@@ -239,7 +255,11 @@ impl RenderObject for RenderSliverPadding {
         sliver_box_misuse(ctx, constraints)
     }
 
-    fn perform_sliver_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: SliverConstraints) -> SliverGeometry {
+    fn perform_sliver_layout(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        constraints: SliverConstraints,
+    ) -> SliverGeometry {
         let c = constraints;
         let padding = self.sanitized();
         let before = self.before(&c);
@@ -307,12 +327,18 @@ impl RenderObject for RenderSliverPadding {
         let offset = match c.effective_axis_direction() {
             AxisDirection::Up => Offset::new(
                 padding.left,
-                c.calculate_paint_offset(padding.bottom + child_scroll, padding.bottom + child_scroll + padding.top),
+                c.calculate_paint_offset(
+                    padding.bottom + child_scroll,
+                    padding.bottom + child_scroll + padding.top,
+                ),
             ),
             AxisDirection::Right => Offset::new(c.calculate_paint_offset(0.0, padding.left), padding.top),
             AxisDirection::Down => Offset::new(padding.left, c.calculate_paint_offset(0.0, padding.top)),
             AxisDirection::Left => Offset::new(
-                c.calculate_paint_offset(padding.right + child_scroll, padding.right + child_scroll + padding.left),
+                c.calculate_paint_offset(
+                    padding.right + child_scroll,
+                    padding.right + child_scroll + padding.left,
+                ),
                 padding.top,
             ),
         };

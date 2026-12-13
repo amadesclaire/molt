@@ -24,6 +24,7 @@ pub const PDF: char = '\u{202C}';
 /// The first group of fields controls how the tree is shaped and is never
 /// merged. The rest is content, merged by [`absorb`](Self::absorb).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct SemanticsConfiguration {
     /// This object gets its own node instead of merging into an ancestor's.
     /// Flutter's `Semantics(container: true)`.
@@ -222,7 +223,12 @@ impl SemanticsConfiguration {
         if self.identifier.is_empty() {
             self.identifier.clone_from(&child.identifier);
         }
-        self.label = concat_strings(&self.label, self.text_direction, &child.label, child.text_direction);
+        self.label = concat_strings(
+            &self.label,
+            self.text_direction,
+            &child.label,
+            child.text_direction,
+        );
         if self.value.is_empty() {
             self.value.clone_from(&child.value);
         }

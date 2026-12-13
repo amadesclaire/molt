@@ -202,7 +202,11 @@ impl SliverConstraints {
             cross_axis_direction,
             viewport_main_axis_extent: non_negative(self.viewport_main_axis_extent),
             remaining_cache_extent: non_negative(self.remaining_cache_extent),
-            cache_origin: if cache_origin.is_finite() { cache_origin } else { 0.0 },
+            cache_origin: if cache_origin.is_finite() {
+                cache_origin
+            } else {
+                0.0
+            },
             ..self
         }
     }
@@ -211,7 +215,12 @@ impl SliverConstraints {
     /// `asBoxConstraints`: tight to `cross_axis_extent` (or this sliver's
     /// cross axis extent) across, between `min_extent` and `max_extent`
     /// along the main axis. The result is normalized.
-    pub fn as_box_constraints(&self, min_extent: f64, max_extent: f64, cross_axis_extent: Option<f64>) -> BoxConstraints {
+    pub fn as_box_constraints(
+        &self,
+        min_extent: f64,
+        max_extent: f64,
+        cross_axis_extent: Option<f64>,
+    ) -> BoxConstraints {
         let cross = cross_axis_extent.unwrap_or(self.cross_axis_extent);
         let cross = if cross.is_finite() { cross.max(0.0) } else { 0.0 };
         let min = not_nan(min_extent, 0.0).max(0.0);
@@ -228,7 +237,11 @@ impl SliverConstraints {
     pub fn calculate_paint_offset(&self, from: f64, to: f64) -> f64 {
         let a = self.scroll_offset;
         let b = self.scroll_offset + self.remaining_paint_extent;
-        clamp_f64(clamp_f64(to, a, b) - clamp_f64(from, a, b), 0.0, self.remaining_paint_extent)
+        clamp_f64(
+            clamp_f64(to, a, b) - clamp_f64(from, a, b),
+            0.0,
+            self.remaining_paint_extent,
+        )
     }
 
     /// The part of `[from, to)` that falls in the cache area, like Flutter's
@@ -236,7 +249,11 @@ impl SliverConstraints {
     pub fn calculate_cache_offset(&self, from: f64, to: f64) -> f64 {
         let a = self.scroll_offset + self.cache_origin;
         let b = self.scroll_offset + self.remaining_cache_extent;
-        clamp_f64(clamp_f64(to, a, b) - clamp_f64(from, a, b), 0.0, self.remaining_cache_extent)
+        clamp_f64(
+            clamp_f64(to, a, b) - clamp_f64(from, a, b),
+            0.0,
+            self.remaining_cache_extent,
+        )
     }
 
     /// Converts a physical position in a sliver's local coordinates (origin
@@ -254,7 +271,12 @@ impl SliverConstraints {
     }
 
     /// The inverse of [`sliver_position`](Self::sliver_position).
-    pub fn physical_position(&self, paint_extent: f64, main_axis_position: f64, cross_axis_position: f64) -> Offset {
+    pub fn physical_position(
+        &self,
+        paint_extent: f64,
+        main_axis_position: f64,
+        cross_axis_position: f64,
+    ) -> Offset {
         match self.effective_axis_direction() {
             AxisDirection::Down => Offset::new(cross_axis_position, main_axis_position),
             AxisDirection::Up => Offset::new(cross_axis_position, paint_extent - main_axis_position),
@@ -279,8 +301,14 @@ impl SliverConstraints {
         match self.effective_axis_direction() {
             AxisDirection::Down => Offset::new(cross_axis_delta, main_axis_delta),
             AxisDirection::Right => Offset::new(main_axis_delta, cross_axis_delta),
-            AxisDirection::Up => Offset::new(cross_axis_delta, paint_extent - main_axis_delta - child_size.height),
-            AxisDirection::Left => Offset::new(paint_extent - main_axis_delta - child_size.width, cross_axis_delta),
+            AxisDirection::Up => Offset::new(
+                cross_axis_delta,
+                paint_extent - main_axis_delta - child_size.height,
+            ),
+            AxisDirection::Left => Offset::new(
+                paint_extent - main_axis_delta - child_size.width,
+                cross_axis_delta,
+            ),
         }
     }
 }
@@ -505,7 +533,10 @@ mod tests {
             BoxConstraints::new(10.0, 10.0, 40.0, 40.0)
         );
         // Bad input still gives normalized constraints.
-        assert!(c.as_box_constraints(f64::NAN, -5.0, Some(f64::INFINITY)).is_normalized());
+        assert!(
+            c.as_box_constraints(f64::NAN, -5.0, Some(f64::INFINITY))
+                .is_normalized()
+        );
         assert!(c.as_box_constraints(20.0, 10.0, None).is_normalized());
     }
 
@@ -534,7 +565,10 @@ mod tests {
             viewport_main_axis_extent: f64::INFINITY,
             ..SliverConstraints::default()
         };
-        assert!(infinite.is_normalized(), "shrink-wrapping viewports pass infinite extents");
+        assert!(
+            infinite.is_normalized(),
+            "shrink-wrapping viewports pass infinite extents"
+        );
     }
 
     #[test]
@@ -600,7 +634,12 @@ mod tests {
         assert_eq!(fixed.layout_extent, 80.0);
         assert_eq!(fixed.max_paint_extent, 100.0);
         assert_eq!(fixed.scroll_extent, 0.0);
-        assert_eq!(SliverGeometry::correction(f64::NAN).sanitized(&c).scroll_offset_correction, None);
+        assert_eq!(
+            SliverGeometry::correction(f64::NAN)
+                .sanitized(&c)
+                .scroll_offset_correction,
+            None
+        );
     }
 
     #[test]

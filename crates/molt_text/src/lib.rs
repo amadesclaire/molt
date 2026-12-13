@@ -65,3 +65,7 @@ mod render_tests;
 mod tests;
 #[cfg(test)]
 mod explore_tmp;
+#[cfg(test)]
+mod editing_tests;
+#[cfg(all(test, feature = "test-fonts"))]
+mod editor_tests;

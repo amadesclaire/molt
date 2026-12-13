@@ -97,13 +97,13 @@ mod tests {
         let t = SemanticsEvent::Tap { node_id: NodeId(3) };
         assert_eq!(t.type_name(), "tap");
         assert_eq!(t.node_id(), Some(NodeId(3)));
-        assert_eq!(SemanticsEvent::LongPress { node_id: NodeId(1) }.type_name(), "longPress");
+        assert_eq!(
+            SemanticsEvent::LongPress { node_id: NodeId(1) }.type_name(),
+            "longPress"
+        );
         assert_eq!(SemanticsEvent::Focus { node_id: NodeId(1) }.type_name(), "focus");
         assert_eq!(
-            SemanticsEvent::Tooltip {
-                message: "x".into()
-            }
-            .type_name(),
+            SemanticsEvent::Tooltip { message: "x".into() }.type_name(),
             "tooltip"
         );
     }

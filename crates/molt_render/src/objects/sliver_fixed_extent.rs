@@ -60,7 +60,11 @@ fn layout_fixed_extent(
     placed: &mut Vec<RenderId>,
 ) -> SliverGeometry {
     placed.clear();
-    let item_extent = if item_extent.is_finite() { item_extent.max(0.0) } else { 0.0 };
+    let item_extent = if item_extent.is_finite() {
+        item_extent.max(0.0)
+    } else {
+        0.0
+    };
     let start = c.scroll_offset + c.cache_origin;
     let end_target = start + c.remaining_cache_extent;
     let first = min_child_index_for_scroll_offset(start, item_extent);
@@ -153,15 +157,30 @@ impl RenderObject for RenderSliverFixedExtentList {
         sliver_box_misuse(ctx, constraints)
     }
 
-    fn perform_sliver_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: SliverConstraints) -> SliverGeometry {
-        layout_fixed_extent(ctx, constraints, self.item_extent, self.child_count, &mut self.placed)
+    fn perform_sliver_layout(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        constraints: SliverConstraints,
+    ) -> SliverGeometry {
+        layout_fixed_extent(
+            ctx,
+            constraints,
+            self.item_extent,
+            self.child_count,
+            &mut self.placed,
+        )
     }
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         paint_placed(ctx, offset, &self.placed);
     }
 
-    fn hit_test_sliver(&self, ctx: &mut HitTestCtx<'_>, main_axis_position: f64, cross_axis_position: f64) -> bool {
+    fn hit_test_sliver(
+        &self,
+        ctx: &mut HitTestCtx<'_>,
+        main_axis_position: f64,
+        cross_axis_position: f64,
+    ) -> bool {
         hit_test_placed(ctx, main_axis_position, cross_axis_position, &self.placed)
     }
 }
@@ -203,7 +222,11 @@ impl RenderObject for RenderSliverFillViewport {
         sliver_box_misuse(ctx, constraints)
     }
 
-    fn perform_sliver_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: SliverConstraints) -> SliverGeometry {
+    fn perform_sliver_layout(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        constraints: SliverConstraints,
+    ) -> SliverGeometry {
         let extent = constraints.viewport_main_axis_extent * self.viewport_fraction;
         layout_fixed_extent(ctx, constraints, extent, self.child_count, &mut self.placed)
     }
@@ -212,7 +235,12 @@ impl RenderObject for RenderSliverFillViewport {
         paint_placed(ctx, offset, &self.placed);
     }
 
-    fn hit_test_sliver(&self, ctx: &mut HitTestCtx<'_>, main_axis_position: f64, cross_axis_position: f64) -> bool {
+    fn hit_test_sliver(
+        &self,
+        ctx: &mut HitTestCtx<'_>,
+        main_axis_position: f64,
+        cross_axis_position: f64,
+    ) -> bool {
         hit_test_placed(ctx, main_axis_position, cross_axis_position, &self.placed)
     }
 }

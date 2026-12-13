@@ -64,7 +64,13 @@ pub fn next_grapheme_boundary(text: &str, offset: usize) -> usize {
 /// The last extended grapheme cluster boundary before `offset`, or zero.
 /// Flutter's `CharacterBoundary` going backward.
 pub fn previous_grapheme_boundary(text: &str, offset: usize) -> usize {
-    let offset = clamp_offset(text, offset);
+    let raw = offset.min(text.len());
+    let offset = clamp_offset(text, raw);
+    if offset != raw {
+        // `raw` was inside a code point: the boundary at or before the
+        // start of that code point is already before `raw`.
+        return floor_grapheme_boundary(text, offset);
+    }
     if offset == 0 {
         return 0;
     }
