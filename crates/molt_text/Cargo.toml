@@ -10,7 +10,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["test-fonts"]
+# Bundles Noto Sans Regular and Bold (SIL OFL 1.1, see assets/fonts/OFL.txt)
+# as `molt_text::test_fonts`, for deterministic tests and goldens.
+test-fonts = []
+
 [dependencies]
 molt_core.workspace = true
 molt_paint.workspace = true
-parley.workspace = true
+# Not inherited from the workspace so that parley's default `system` feature
+# stays off: no platform font discovery is compiled in, and layout only ever
+# sees fonts registered through `FontCollection`.
+parley = { version = "0.14", default-features = false, features = ["std"] }
