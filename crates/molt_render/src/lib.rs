@@ -15,6 +15,10 @@
 //!   hit node up to the root of the test.
 //! - Parent data lets a parent store typed per-child data, such as a flex
 //!   factor, in the child's slot.
+//! - Slivers speak Flutter's second layout protocol through the same
+//!   [`RenderObject`] trait ([`sliver`]), inside viewports such as
+//!   [`RenderViewport`]. Lazy slivers ask the widget layer for children
+//!   through [`SliverChildRequests`].
 
 mod baseline;
 mod child_requests;
@@ -49,6 +53,11 @@ pub use objects::{
 };
 pub use objects::{FlexParentData, RenderFlex, RenderWrap, WrapAlignment, WrapCrossAlignment};
 pub use objects::{RenderIntrinsicHeight, RenderIntrinsicWidth};
+pub use objects::{
+    RenderShrinkWrappingViewport, RenderSingleChildViewport, RenderSliverFillRemaining, RenderSliverFillViewport,
+    RenderSliverFixedExtentList, RenderSliverGrid, RenderSliverList, RenderSliverPadding, RenderSliverToBoxAdapter,
+    RenderViewport, SliverGridDelegate, SliverGridGeometry, SliverGridLayout,
+};
 pub use paint::{PaintCtx, PaintError};
 pub use sliver::{LayoutProtocol, SliverConstraints, SliverGeometry, SliverMultiBoxParentData};
 pub use tree::{Dirty, RemovedNode, RenderId, RenderTree};

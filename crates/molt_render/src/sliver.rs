@@ -399,10 +399,11 @@ impl SliverGeometry {
     /// `max_paint_extent` at least `paint_extent`. A zero or non-finite
     /// correction is dropped.
     pub fn sanitized(self, constraints: &SliverConstraints) -> Self {
-        if let Some(c) = self.scroll_offset_correction {
-            if c.is_finite() && c != 0.0 {
-                return Self::correction(c);
-            }
+        if let Some(c) = self.scroll_offset_correction
+            && c.is_finite()
+            && c != 0.0
+        {
+            return Self::correction(c);
         }
         let non_negative = |v: f64| not_nan(v, 0.0).max(0.0);
         let finite = |v: f64| if v.is_finite() { v } else { 0.0 };

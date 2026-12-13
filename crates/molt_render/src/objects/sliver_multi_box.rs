@@ -202,3 +202,24 @@ pub(crate) fn hit_test_placed(ctx: &mut HitTestCtx<'_>, main: f64, cross: f64, p
     }
     hit
 }
+
+/// Lays out every held child whose index is in `first..=last`, with the box
+/// constraints, layout offset and cross axis offset `child_layout` gives
+/// for its index, and records the layout offsets. Returns the laid out
+/// children with their offsets, in index order.
+pub(crate) fn layout_indexed(
+    ctx: &mut LayoutCtx<'_>,
+    held: &[Held],
+    first: usize,
+    last: usize,
+    mut child_layout: impl FnMut(usize) -> (molt_core::BoxConstraints, f64, f64),
+) -> Vec<(RenderId, f64, f64)> {
+    let mut laid = Vec::new();
+    for h in held.iter().filter(|h| h.index >= first && h.index <= last) {
+        let (constraints, layout_offset, cross_axis_offset) = child_layout(h.index);
+        ctx.layout_child(h.id, constraints);
+        write_layout_offset(ctx, h.id, layout_offset);
+        laid.push((h.id, layout_offset, cross_axis_offset));
+    }
+    laid
+}

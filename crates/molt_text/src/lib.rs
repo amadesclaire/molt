@@ -10,6 +10,10 @@
 //! - [`RenderParagraph`]: a leaf [`molt_render::RenderObject`] showing a
 //!   [`TextSpan`], Flutter's `RenderParagraph`. It reads its fonts from the
 //!   render tree's [`FontCollection`] service.
+//! - Editing: [`TextEditingValue`], [`TextSelection`], [`TextRange`],
+//!   [`TextEditingDelta`], input formatters ([`TextInputFormatter`]),
+//!   [`UndoHistory`], the operations of [`TextEditor`], and
+//!   [`RenderEditable`], Flutter's editable text render object.
 //!
 //! With the default `test-fonts` feature, [`test_fonts`] bundles Noto Sans
 //! Regular and Bold and [`FontCollection::with_test_fonts`] registers them.
@@ -17,24 +21,47 @@
 //! Text offsets are UTF-8 byte offsets into the paragraph's plain text.
 
 mod convert;
+mod editing;
+mod editor;
 mod fonts;
+mod formatter;
 mod paragraph;
+mod render_editable;
 mod render_paragraph;
 mod span;
 mod style;
+mod undo;
 #[cfg(feature = "test-fonts")]
 pub mod test_fonts;
 
+pub use editing::{
+    TextEditingDelta, TextEditingValue, TextRange, TextSelection, clamp_offset, floor_grapheme_boundary,
+    grapheme_count, hard_line_end, hard_line_start, is_grapheme_boundary, next_grapheme_boundary,
+    next_word_end, nth_grapheme_offset, previous_grapheme_boundary, previous_word_start,
+    utf8_to_utf16_offset, utf16_to_utf8_offset, word_segment_at,
+};
+pub use editor::{EditingLayout, TextEditor};
 pub use fonts::FontCollection;
+pub use formatter::{
+    FilteringTextInputFormatter, LengthLimitingTextInputFormatter, MaxLengthEnforcement, TextInputFormatter,
+    format_edit_update,
+};
 pub use molt_core::TextDirection;
-pub use paragraph::{LineMetrics, Paragraph, PositionedGlyphRun, TextAffinity, TextPosition};
+pub use paragraph::{LineMetrics, Paragraph, PositionedGlyphRun, TextAffinity, TextBox, TextPosition};
+pub use render_editable::{
+    CARET_GAP, DEFAULT_OBSCURING_CHARACTER, DEFAULT_SELECTION_COLOR, EditableConfig, RenderEditable,
+    RenderEditableChange,
+};
 pub use render_paragraph::{ELLIPSIS, ParagraphConfig, RenderParagraph, RenderParagraphChange, TextOverflow};
 pub use span::TextSpan;
 pub use style::{
     FontStyle, FontWeight, ParagraphStyle, TextAlign, TextDecoration, TextDecorationStyle, TextStyle,
 };
+pub use undo::{UNDO_THROTTLE, UndoHistory};
 
 #[cfg(all(test, feature = "test-fonts"))]
 mod render_tests;
 #[cfg(all(test, feature = "test-fonts"))]
 mod tests;
+#[cfg(test)]
+mod explore_tmp;

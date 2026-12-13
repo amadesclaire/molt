@@ -451,7 +451,7 @@ impl TextEditor {
         self.move_vertically(layout, extend_selection, true);
     }
 
-    fn move_vertically(&mut self, layout: &impl EditingLayout, extend: bool, down: bool) {
+    fn move_vertically(&mut self, layout: &impl EditingLayout, extend_selection: bool, down: bool) {
         let x = self.vertical_x;
         self.begin();
         let extent = self.extent();
@@ -463,7 +463,7 @@ impl TextEditor {
         } else {
             layout.position_above(extent, x).unwrap_or(TextPosition::new(0))
         };
-        self.move_extent(target, extend);
+        self.move_extent(target, extend_selection);
         self.vertical_x = Some(x);
     }
 

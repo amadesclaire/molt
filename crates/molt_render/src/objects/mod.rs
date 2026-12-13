@@ -16,9 +16,16 @@ mod padding;
 mod protocol_tests;
 pub mod proxy;
 mod repaint_boundary;
+mod single_child_viewport;
 mod sizing;
+mod sliver_adapter;
+mod sliver_fixed_extent;
+mod sliver_grid;
+mod sliver_list;
+pub mod sliver_multi_box;
 mod stack;
 mod transform;
+pub mod viewport;
 mod wrap;
 
 pub use align::RenderPositionedBox;
@@ -40,3 +47,12 @@ pub use sizing::{
 pub use stack::{RenderIndexedStack, RenderStack, StackParentData};
 pub use transform::{RenderFractionalTranslation, RenderRotatedBox, RenderTransform};
 pub use wrap::{RenderWrap, WrapAlignment, WrapCrossAlignment};
+pub use single_child_viewport::RenderSingleChildViewport;
+pub use sliver_adapter::{RenderSliverFillRemaining, RenderSliverPadding, RenderSliverToBoxAdapter};
+pub use sliver_fixed_extent::{
+    RenderSliverFillViewport, RenderSliverFixedExtentList, max_child_index_for_scroll_offset,
+    min_child_index_for_scroll_offset,
+};
+pub use sliver_grid::{RenderSliverGrid, SliverGridDelegate, SliverGridGeometry, SliverGridLayout};
+pub use sliver_list::{DEFAULT_ESTIMATED_CHILD_EXTENT, RenderSliverList};
+pub use viewport::{RenderShrinkWrappingViewport, RenderViewport};

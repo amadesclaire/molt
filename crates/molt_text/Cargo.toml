@@ -24,6 +24,9 @@ molt_render.workspace = true
 # platform font discovery is compiled in and layout only ever sees fonts
 # registered through `FontCollection`.
 parley.workspace = true
+# Grapheme clusters and word segments for editing without a layout. Already
+# in the lock file through the vello stack, so no new crate is downloaded.
+unicode-segmentation = "1.14"
 
 [dev-dependencies]
 molt_vello.workspace = true
