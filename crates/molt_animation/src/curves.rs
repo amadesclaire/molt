@@ -206,9 +206,7 @@ mod tests {
             if overshooting.contains(&name) {
                 continue;
             }
-            let values: Vec<f64> = (0..=1000)
-                .map(|i| c.transform(f64::from(i) / 1000.0))
-                .collect();
+            let values: Vec<f64> = (0..=1000).map(|i| c.transform(f64::from(i) / 1000.0)).collect();
             for w in values.windows(2) {
                 assert!(w[1] >= w[0] - 2e-2, "{name} went back: {w:?}");
             }
@@ -257,10 +255,6 @@ mod tests {
 
     #[test]
     fn fast_ease_in_to_slow_ease_out_hits_its_midpoint() {
-        assert!(close(
-            FAST_EASE_IN_TO_SLOW_EASE_OUT.transform(0.198),
-            0.541,
-            1e-9
-        ));
+        assert!(close(FAST_EASE_IN_TO_SLOW_EASE_OUT.transform(0.198), 0.541, 1e-9));
     }
 }

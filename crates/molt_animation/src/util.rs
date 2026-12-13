@@ -85,14 +85,8 @@ mod tests {
             scale_duration(Duration::from_millis(300), 0.5),
             Duration::from_millis(150)
         );
-        assert_eq!(
-            scale_duration(Duration::from_millis(300), 0.0),
-            Duration::ZERO
-        );
-        assert_eq!(
-            scale_duration(Duration::from_millis(1), f64::NAN),
-            Duration::ZERO
-        );
+        assert_eq!(scale_duration(Duration::from_millis(300), 0.0), Duration::ZERO);
+        assert_eq!(scale_duration(Duration::from_millis(1), f64::NAN), Duration::ZERO);
         assert_eq!(lerp_double(2.0, 4.0, 0.25), 2.5);
     }
 }

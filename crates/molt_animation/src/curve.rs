@@ -633,11 +633,7 @@ mod tests {
             bounce(0.5) * 0.5 + 0.5,
             1e-12
         ));
-        for c in [
-            &BounceInCurve as &dyn Curve,
-            &BounceOutCurve,
-            &BounceInOutCurve,
-        ] {
+        for c in [&BounceInCurve as &dyn Curve, &BounceOutCurve, &BounceInOutCurve] {
             assert_eq!(c.transform(0.0), 0.0);
             assert_eq!(c.transform(1.0), 1.0);
             assert!(sample(c, 400).iter().all(|v| (0.0..=1.0).contains(v)));
@@ -664,11 +660,7 @@ mod tests {
         assert!(close(inn.transform(0.8), 1.0 - out.transform(0.2), 1e-12));
         // sin(-pi/2) * 0.5 + 1 at the midpoint.
         assert!(close(io.transform(0.5), 0.5, 1e-12));
-        assert!(close(
-            io.transform(0.25),
-            0.5 * inn.transform(0.5),
-            1e-12
-        ));
+        assert!(close(io.transform(0.25), 0.5 * inn.transform(0.5), 1e-12));
     }
 
     #[test]

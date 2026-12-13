@@ -709,8 +709,11 @@ name = "molt_render"
 version = "0.1.0"
 dependencies = [
  "molt_core",
+ "molt_harness",
  "molt_paint",
+ "molt_vello",
  "slotmap",
+ "vello",
 ]
 
 [[package]]
@@ -731,6 +734,15 @@ dependencies = [
  "molt_paint",
  "molt_text",
  "vello",
+]
+
+[[package]]
+name = "molt_widgets"
+version = "0.1.0"
+dependencies = [
+ "molt_core",
+ "molt_paint",
+ "molt_render",
 ]
 
 [[package]]

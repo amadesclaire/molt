@@ -115,7 +115,11 @@ mod tests {
             Rect::from_ltrb(5.0, 5.0, 20.0, 20.0)
         );
         assert_eq!(
-            <EdgeInsets as Lerp>::lerp(&EdgeInsets::all(0.0), &EdgeInsets::ltrb(4.0, 8.0, 12.0, 16.0), 0.25),
+            <EdgeInsets as Lerp>::lerp(
+                &EdgeInsets::all(0.0),
+                &EdgeInsets::ltrb(4.0, 8.0, 12.0, 16.0),
+                0.25
+            ),
             EdgeInsets::ltrb(1.0, 2.0, 3.0, 4.0)
         );
     }

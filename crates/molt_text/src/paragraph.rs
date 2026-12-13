@@ -354,19 +354,15 @@ impl Paragraph {
                 }
 
                 let synthesis = run.synthesis();
-                let bounds = Rect::from_ltrb(
-                    to_f64(min_x),
-                    -to_f64(metrics.ascent),
-                    to_f64(max_x),
-                    to_f64(metrics.descent),
-                );
+                let synthetic_skew = synthesis.skew().map(f32::to_radians);
+                let bounds = run_bounds(min_x, max_x, metrics, synthetic_skew);
                 runs.push(PositionedGlyphRun {
                     run: GlyphRun {
                         font: fonts.font_blob(run.font()),
                         font_size: run.font_size(),
                         glyphs,
                         normalized_coords: run.normalized_coords().iter().map(|c| c.to_bits()).collect(),
-                        synthetic_skew: synthesis.skew().map(f32::to_radians),
+                        synthetic_skew,
                         hint: false,
                         bounds,
                     },
@@ -598,6 +594,27 @@ fn properties<'a>(
         StyleProperty::LineHeight(line_height),
         StyleProperty::Brush(brush),
     ]
+}
+
+/// The bounds of a run whose pen positions span `min_x..max_x`, relative to
+/// the run origin: the font's ascent above the baseline and descent below.
+///
+/// A synthetic skew of `skew` radians slants each glyph about its origin,
+/// moving a point `h` above the baseline `h * tan(skew)` to the right. So the
+/// top of the run moves right by `ascent * tan(skew)` and the bottom left by
+/// `descent * tan(skew)`, and the bounds widen to keep covering the ink.
+fn run_bounds(min_x: f32, max_x: f32, metrics: &parley::FontMetrics, skew: Option<f32>) -> Rect {
+    let ascent = to_f64(metrics.ascent);
+    let descent = to_f64(metrics.descent);
+    let slant = skew.map_or(0.0, |angle| f64::from(angle).tan());
+    let top_shift = ascent * slant;
+    let bottom_shift = -descent * slant;
+    Rect::from_ltrb(
+        to_f64(min_x) + top_shift.min(bottom_shift).min(0.0),
+        -ascent,
+        to_f64(max_x) + top_shift.max(bottom_shift).max(0.0),
+        descent,
+    )
 }
 
 /// The rectangle of a decoration line under, over or through a run that

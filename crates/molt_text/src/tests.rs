@@ -277,6 +277,42 @@ fn italic_is_synthesized_by_skewing() {
 }
 
 #[test]
+fn skewed_run_bounds_cover_the_slant() {
+    // Synthetic italic slants glyph tops to the right and descenders to the
+    // left, so the run's bounds must widen on both sides.
+    let mut fonts = fonts();
+    let italic = TextStyle::new()
+        .with_font_size(20.0)
+        .with_font_style(FontStyle::Italic);
+    let upright = TextStyle::new().with_font_size(20.0);
+    let slanted = laid_out(
+        &mut fonts,
+        &TextSpan::text("Hill").styled(italic),
+        &ParagraphStyle::new(),
+        f64::INFINITY,
+    );
+    let straight = laid_out(
+        &mut fonts,
+        &TextSpan::text("Hill").styled(upright),
+        &ParagraphStyle::new(),
+        f64::INFINITY,
+    );
+    let run = &slanted.glyph_runs()[0];
+    let skew = f64::from(run.run.synthetic_skew.expect("italic is synthesized"));
+    let s = run.run.bounds;
+    let u = straight.glyph_runs()[0].run.bounds;
+    assert_eq!((s.top, s.bottom), (u.top, u.bottom));
+    assert!(
+        close(s.right - u.right, -s.top * skew.tan(), 1e-4),
+        "{s:?} vs {u:?}"
+    );
+    assert!(
+        close(u.left - s.left, s.bottom * skew.tan(), 1e-4),
+        "{s:?} vs {u:?}"
+    );
+}
+
+#[test]
 fn span_colors_reach_runs_in_order() {
     let mut fonts = fonts();
     let span = TextSpan::text("red ")

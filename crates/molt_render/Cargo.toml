@@ -14,3 +14,8 @@ workspace = true
 molt_core.workspace = true
 molt_paint.workspace = true
 slotmap.workspace = true
+
+[dev-dependencies]
+molt_vello.workspace = true
+molt_harness.workspace = true
+vello.workspace = true

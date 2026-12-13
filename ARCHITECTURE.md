@@ -156,7 +156,8 @@ Incremental layout, as in Flutter:
 
 `RenderNode.parent_data: Option<Box<dyn Any>>` holds what a parent needs to
 know about one child, such as a flex factor or stack positioning. It belongs
-to the child slot, so `detach` clears it.
+to the child slot: it is cleared when the child leaves its parent and kept
+when the child is only reordered.
 
 - `tree.set_parent_data(child, data)` stores it and marks the parent dirty.
 - `tree.parent_data::<T>(child)` and `ctx.child_parent_data::<T>(child)` read it.
@@ -182,13 +183,24 @@ whose layout is dirty is an error (`PaintError::NeedsLayout`).
 Effects use the canvas: clips are `save` + `clip_*` + `restore`, opacity is
 `save_layer`, transforms are `save` + `transform` + `restore`.
 
+`RenderTree::paint(&self, id)` always records from scratch and touches no
+cache. It is the reference that retained painting is tested against.
+
 Retained painting: molt does not port Flutter's layer tree class by class.
 A repaint boundary caches its own `Arc<DisplayList>`, and its parent's list
-embeds it with `DrawOp::DrawDisplayList`. `mark_needs_paint(id)` walks up to
-the nearest repaint boundary and marks only that one. `flush_paint()`
-re-records dirty boundaries. This gives the same repaint isolation with far
-less machinery. Composited scrolling and platform views would need real
-layers and are out of scope until the shell exists.
+embeds it with `DrawOp::DrawDisplayList`. `mark_needs_paint(id)` marks the
+node and every ancestor, because each ancestor boundary embeds the old `Arc`
+and must re-record. Re-recording is cheap: clean sibling boundaries are
+embedded again by `Arc` without calling their `paint`. `flush_paint(root)`
+returns the current list and re-records only dirty boundaries. Layout marks
+paint dirty before every `perform_layout`, as Flutter does. Composited
+scrolling and platform views would need real layers and are out of scope
+until the shell exists.
+
+Services: things render objects need during layout that do not belong to one
+node, such as the font collection, live in a typed map on the tree
+(`tree.insert_service::<T>(value)`, `ctx.service_mut::<T>()`). This replaces
+the global singletons and shared handles Flutter uses.
 
 ### Hit testing
 
