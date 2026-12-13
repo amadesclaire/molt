@@ -400,7 +400,11 @@ impl BoxShadow {
     pub fn to_paint(&self) -> Paint {
         let paint = Paint::fill(self.color);
         let sigma = self.blur_sigma();
-        if sigma > 0.0 { paint.with_mask_blur(sigma) } else { paint }
+        if sigma > 0.0 {
+            paint.with_mask_blur(sigma)
+        } else {
+            paint
+        }
     }
 
     /// The rectangle the shadow of a box covering `rect` occupies before
@@ -1232,7 +1236,10 @@ mod tests {
         assert_eq!(
             record(&rounded, RECT),
             vec![DrawOp::DrawRRect {
-                rrect: RRect::from_rect_and_radius(Rect::from_ltrb(1.0, 2.0, 105.0, 56.0), Radius::circular(8.0)),
+                rrect: RRect::from_rect_and_radius(
+                    Rect::from_ltrb(1.0, 2.0, 105.0, 56.0),
+                    Radius::circular(8.0)
+                ),
                 paint: blurred.clone(),
             }]
         );
@@ -1252,7 +1259,10 @@ mod tests {
     fn box_shadow_paint() {
         assert_eq!(BoxShadow::default().to_paint(), Paint::fill(Color::BLACK));
         let soft = BoxShadow::new(Color::RED, Offset::ZERO, 2.0, 0.0);
-        assert_eq!(soft.to_paint(), Paint::fill(Color::RED).with_mask_blur(2.0 * 0.57735 + 0.5));
+        assert_eq!(
+            soft.to_paint(),
+            Paint::fill(Color::RED).with_mask_blur(2.0 * 0.57735 + 0.5)
+        );
     }
 
     #[test]

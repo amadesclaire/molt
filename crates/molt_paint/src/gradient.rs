@@ -229,7 +229,9 @@ impl Gradient {
     /// Returns a copy with a different tile mode.
     pub fn with_tile_mode(mut self, mode: TileMode) -> Self {
         match &mut self {
-            Self::Linear { tile_mode, .. } | Self::Radial { tile_mode, .. } | Self::Sweep { tile_mode, .. } => {
+            Self::Linear { tile_mode, .. }
+            | Self::Radial { tile_mode, .. }
+            | Self::Sweep { tile_mode, .. } => {
                 *tile_mode = mode;
             }
         }
@@ -246,26 +248,26 @@ impl Gradient {
     /// What the gradient paints beyond its ends.
     pub fn tile_mode(&self) -> TileMode {
         match self {
-            Self::Linear { tile_mode, .. } | Self::Radial { tile_mode, .. } | Self::Sweep { tile_mode, .. } => {
-                *tile_mode
-            }
+            Self::Linear { tile_mode, .. }
+            | Self::Radial { tile_mode, .. }
+            | Self::Sweep { tile_mode, .. } => *tile_mode,
         }
     }
 
     /// The extra transform of the gradient geometry, if any.
     pub fn transform(&self) -> Option<Affine> {
         match self {
-            Self::Linear { transform, .. } | Self::Radial { transform, .. } | Self::Sweep { transform, .. } => {
-                *transform
-            }
+            Self::Linear { transform, .. }
+            | Self::Radial { transform, .. }
+            | Self::Sweep { transform, .. } => *transform,
         }
     }
 
     fn transform_mut(&mut self) -> &mut Option<Affine> {
         match self {
-            Self::Linear { transform, .. } | Self::Radial { transform, .. } | Self::Sweep { transform, .. } => {
-                transform
-            }
+            Self::Linear { transform, .. }
+            | Self::Radial { transform, .. }
+            | Self::Sweep { transform, .. } => transform,
         }
     }
 }
@@ -383,7 +385,9 @@ impl GradientSpec {
     /// Returns a copy with a different tile mode.
     pub fn with_tile_mode(mut self, mode: TileMode) -> Self {
         match &mut self {
-            Self::Linear { tile_mode, .. } | Self::Radial { tile_mode, .. } | Self::Sweep { tile_mode, .. } => {
+            Self::Linear { tile_mode, .. }
+            | Self::Radial { tile_mode, .. }
+            | Self::Sweep { tile_mode, .. } => {
                 *tile_mode = mode;
             }
         }
@@ -393,7 +397,9 @@ impl GradientSpec {
     /// Returns a copy with an extra transform of the resolved gradient.
     pub fn with_transform(mut self, new_transform: Affine) -> Self {
         match &mut self {
-            Self::Linear { transform, .. } | Self::Radial { transform, .. } | Self::Sweep { transform, .. } => {
+            Self::Linear { transform, .. }
+            | Self::Radial { transform, .. }
+            | Self::Sweep { transform, .. } => {
                 *transform = Some(new_transform);
             }
         }
@@ -533,7 +539,12 @@ mod tests {
     #[test]
     fn constructors_and_accessors() {
         let stops = ColorStop::evenly_spaced(&[Color::RED, Color::BLUE]);
-        let linear = Gradient::linear(Offset::ZERO, Offset::new(10.0, 0.0), Arc::clone(&stops), TileMode::Mirror);
+        let linear = Gradient::linear(
+            Offset::ZERO,
+            Offset::new(10.0, 0.0),
+            Arc::clone(&stops),
+            TileMode::Mirror,
+        );
         assert_eq!(linear.stops(), &stops);
         assert_eq!(linear.tile_mode(), TileMode::Mirror);
         assert_eq!(linear.transform(), None);
@@ -572,7 +583,11 @@ mod tests {
 
     #[test]
     fn linear_spec_resolves_alignments_in_rect() {
-        let spec = GradientSpec::linear(Alignment::TOP_LEFT, Alignment::BOTTOM_RIGHT, &[Color::RED, Color::BLUE]);
+        let spec = GradientSpec::linear(
+            Alignment::TOP_LEFT,
+            Alignment::BOTTOM_RIGHT,
+            &[Color::RED, Color::BLUE],
+        );
         let Gradient::Linear {
             from,
             to,
@@ -627,7 +642,8 @@ mod tests {
     #[test]
     fn sweep_spec_keeps_angles_and_explicit_stops() {
         let stops = ColorStop::from_colors(&[Color::RED, Color::BLUE], Some(&[0.25, 0.75])).unwrap();
-        let spec = GradientSpec::sweep(Alignment::BOTTOM_RIGHT, 0.5, 1.5, &[Color::GREEN]).with_stops(Arc::clone(&stops));
+        let spec = GradientSpec::sweep(Alignment::BOTTOM_RIGHT, 0.5, 1.5, &[Color::GREEN])
+            .with_stops(Arc::clone(&stops));
         assert_eq!(
             spec.resolve(RECT),
             Gradient::sweep(Offset::new(110.0, 70.0), 0.5, 1.5, stops, TileMode::Clamp)

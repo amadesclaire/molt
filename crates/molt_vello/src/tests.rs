@@ -446,7 +446,10 @@ fn stroke_style_follows_paint() {
     assert_eq!((s.start_cap, s.end_cap), (Cap::Square, Cap::Square));
     // Flutter's defaults.
     let d = stroke_style(&Paint::stroke(Color::BLACK, 1.0), kurbo::Affine::IDENTITY);
-    assert_eq!((d.join, d.miter_limit, d.start_cap, d.end_cap), (Join::Miter, 4.0, Cap::Butt, Cap::Butt));
+    assert_eq!(
+        (d.join, d.miter_limit, d.start_cap, d.end_cap),
+        (Join::Miter, 4.0, Cap::Butt, Cap::Butt)
+    );
     let round = Paint::stroke(Color::BLACK, 1.0)
         .with_stroke_cap(StrokeCap::Round)
         .with_stroke_join(StrokeJoin::Round);
@@ -491,14 +494,31 @@ fn gradient_conversion() {
     let g = to_peniko_gradient(&gradient(TileMode::Clamp), 1.0).unwrap();
     assert_eq!(g.extend, Extend::Pad);
     assert_eq!(stop_offsets(&g), vec![0.0, 1.0]);
-    assert_eq!(g.interpolation_alpha_space, InterpolationAlphaSpace::Unpremultiplied);
+    assert_eq!(
+        g.interpolation_alpha_space,
+        InterpolationAlphaSpace::Unpremultiplied
+    );
     assert!(matches!(g.kind, peniko::GradientKind::Linear(p) if p.end == Point::new(10.0, 0.0)));
-    assert_eq!(to_peniko_gradient(&gradient(TileMode::Repeated), 1.0).unwrap().extend, Extend::Repeat);
-    assert_eq!(to_peniko_gradient(&gradient(TileMode::Mirror), 1.0).unwrap().extend, Extend::Reflect);
+    assert_eq!(
+        to_peniko_gradient(&gradient(TileMode::Repeated), 1.0)
+            .unwrap()
+            .extend,
+        Extend::Repeat
+    );
+    assert_eq!(
+        to_peniko_gradient(&gradient(TileMode::Mirror), 1.0)
+            .unwrap()
+            .extend,
+        Extend::Reflect
+    );
 
     // Alpha scales every stop.
     let half = to_peniko_gradient(&gradient(TileMode::Clamp), 0.5).unwrap();
-    assert!(half.stops.iter().all(|s| (s.color.components[3] - 0.5).abs() < 1e-6));
+    assert!(
+        half.stops
+            .iter()
+            .all(|s| (s.color.components[3] - 0.5).abs() < 1e-6)
+    );
 
     // Decal without a clip area: transparent hard stops at both ends, and
     // the end colors continue to 0 and 1.
@@ -521,11 +541,22 @@ fn gradient_conversion() {
         ColorStop::from_colors(&[Color::RED, Color::GREEN, Color::BLUE], Some(&[-1.0, 0.8, 0.4])).unwrap(),
         TileMode::Clamp,
     );
-    assert_eq!(stop_offsets(&to_peniko_gradient(&messy, 1.0).unwrap()), vec![0.0, 0.8, 0.8]);
+    assert_eq!(
+        stop_offsets(&to_peniko_gradient(&messy, 1.0).unwrap()),
+        vec![0.0, 0.8, 0.8]
+    );
 
     // One stop is a flat color, none is nothing.
-    let one = Gradient::radial(Offset::ZERO, 1.0, ColorStop::evenly_spaced(&[Color::RED]), TileMode::Clamp);
-    assert_eq!(stop_offsets(&to_peniko_gradient(&one, 1.0).unwrap()), vec![0.0, 1.0]);
+    let one = Gradient::radial(
+        Offset::ZERO,
+        1.0,
+        ColorStop::evenly_spaced(&[Color::RED]),
+        TileMode::Clamp,
+    );
+    assert_eq!(
+        stop_offsets(&to_peniko_gradient(&one, 1.0).unwrap()),
+        vec![0.0, 1.0]
+    );
     let none = Gradient::radial(Offset::ZERO, 1.0, ColorStop::evenly_spaced(&[]), TileMode::Clamp);
     assert!(to_peniko_gradient(&none, 1.0).is_none());
 }
@@ -547,7 +578,10 @@ fn radial_and_sweep_geometry() {
     let peniko::GradientKind::Sweep(p) = g.kind else {
         panic!("expected sweep");
     };
-    assert_eq!((p.center, p.start_angle, p.end_angle), (Point::new(1.0, 2.0), 0.5, 2.5));
+    assert_eq!(
+        (p.center, p.start_angle, p.end_angle),
+        (Point::new(1.0, 2.0), 0.5, 2.5)
+    );
 }
 
 #[test]
@@ -565,9 +599,15 @@ fn brush_transform_composes_base_and_gradient_transform() {
     assert_eq!(source.transform, Some(kurbo::Affine::scale_non_uniform(2.0, 1.0)));
     let base = kurbo::Affine::translate((5.0, 0.0));
     let source = paint_source(&shaded, Some(base)).unwrap();
-    assert_eq!(source.transform, Some(base * kurbo::Affine::scale_non_uniform(2.0, 1.0)));
+    assert_eq!(
+        source.transform,
+        Some(base * kurbo::Affine::scale_non_uniform(2.0, 1.0))
+    );
     let unshifted = Paint::fill(Color::BLACK).with_shader(gradient(TileMode::Clamp));
-    assert_eq!(paint_source(&unshifted, Some(base)).unwrap().transform, Some(base));
+    assert_eq!(
+        paint_source(&unshifted, Some(base)).unwrap().transform,
+        Some(base)
+    );
 
     let empty = Paint::fill(Color::BLACK).with_shader(Gradient::linear(
         Offset::ZERO,
@@ -585,14 +625,20 @@ fn decal_clips() {
 
     // Linear: the band between x = 0 and x = 10, very tall.
     let band = decal_clip(&gradient(TileMode::Decal)).unwrap().bounding_box();
-    assert!((band.x0, band.x1) == (0.0, 10.0) && band.y0 < -1e4 && band.y1 > 1e4, "{band:?}");
+    assert!(
+        (band.x0, band.x1) == (0.0, 10.0) && band.y0 < -1e4 && band.y1 > 1e4,
+        "{band:?}"
+    );
     let flat = Gradient::linear(Offset::ZERO, Offset::ZERO, Arc::clone(&stops), TileMode::Decal);
     assert!(decal_clip(&flat).is_none());
 
     // Radial: the end circle, unless the focal circle pokes out of it.
     let radial = Gradient::radial(Offset::new(5.0, 5.0), 4.0, Arc::clone(&stops), TileMode::Decal);
     let circle = decal_clip(&radial).unwrap().bounding_box();
-    assert!((circle.x0 - 1.0).abs() < 1e-6 && (circle.x1 - 9.0).abs() < 1e-6, "{circle:?}");
+    assert!(
+        (circle.x0 - 1.0).abs() < 1e-6 && (circle.x1 - 9.0).abs() < 1e-6,
+        "{circle:?}"
+    );
     assert!(decal_clip(&radial.clone().with_focal(Offset::new(6.0, 5.0), 1.0)).is_some());
     let poking = radial.with_focal(Offset::new(8.0, 5.0), 2.0);
     assert!(decal_clip(&poking).is_none());
@@ -602,9 +648,18 @@ fn decal_clips() {
     assert_eq!((padded.extend, padded.stops.len()), (Extend::Pad, 2));
 
     // Sweep: a quarter-turn wedge from the center down and right.
-    let sweep = Gradient::sweep(Offset::ZERO, 0.0, std::f64::consts::FRAC_PI_2, stops, TileMode::Decal);
+    let sweep = Gradient::sweep(
+        Offset::ZERO,
+        0.0,
+        std::f64::consts::FRAC_PI_2,
+        stops,
+        TileMode::Decal,
+    );
     let wedge = decal_clip(&sweep).unwrap().bounding_box();
-    assert!(wedge.x0.abs() < 1e-6 && wedge.y0.abs() < 1e-6 && wedge.x1 > 1e4 && wedge.y1 > 1e4, "{wedge:?}");
+    assert!(
+        wedge.x0.abs() < 1e-6 && wedge.y0.abs() < 1e-6 && wedge.x1 > 1e4 && wedge.y1 > 1e4,
+        "{wedge:?}"
+    );
 }
 
 #[test]
@@ -626,7 +681,10 @@ fn blur_stand_ins() {
     // A gradient blur uses the average stop color times the paint alpha.
     let shaded = Paint::fill(Color::BLACK.with_alpha(0.5)).with_shader(gradient(TileMode::Clamp));
     assert_eq!(blur_color(&shaded).components, [0.5, 0.0, 0.5, 0.5]);
-    assert_eq!(blur_color(&Paint::fill(Color::RED)).components, [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(
+        blur_color(&Paint::fill(Color::RED)).components,
+        [1.0, 0.0, 0.0, 1.0]
+    );
 }
 
 #[test]
@@ -673,7 +731,11 @@ fn non_src_over_blend_wraps_the_draw_in_a_layer() {
     c.draw_rect(unit_rect(), &red());
     c.draw_rect(unit_rect(), &red().with_blend_mode(BlendMode::Multiply));
     c.draw_oval(unit_rect(), &red().with_blend_mode(BlendMode::Clear));
-    c.draw_line(Offset::ZERO, Offset::new(5.0, 5.0), &red().with_blend_mode(BlendMode::Screen));
+    c.draw_line(
+        Offset::ZERO,
+        Offset::new(5.0, 5.0),
+        &red().with_blend_mode(BlendMode::Screen),
+    );
     c.draw_path(
         &{
             let mut p = Path::new();
@@ -719,7 +781,12 @@ fn every_new_op_encodes_balanced() {
         &Paint::new().with_filter_quality(FilterQuality::High),
     );
     // A zero-sized source draws nothing.
-    c.draw_image_rect(&image, Rect::from_ltwh(0.0, 0.0, 0.0, 1.0), unit_rect(), &Paint::new());
+    c.draw_image_rect(
+        &image,
+        Rect::from_ltwh(0.0, 0.0, 0.0, 1.0),
+        unit_rect(),
+        &Paint::new(),
+    );
     c.draw_rect(unit_rect(), &shaded.clone().with_mask_blur(3.0));
     c.draw_oval(unit_rect(), &red().with_mask_blur(3.0));
     c.draw_rrect(outer, &red().with_mask_blur(3.0));
@@ -728,8 +795,9 @@ fn every_new_op_encodes_balanced() {
     c.draw_rect(unit_rect(), &red());
     c.restore();
     let scene = encode_balanced(&c.finish());
-    // One clip, one blended draw_color, one save layer.
-    assert_eq!(clip_tags(&scene), (3, 3));
+    // One clip, the decal clip of the painted gradient, one blended
+    // draw_color, one save layer. The blurred decal rect ignores its shader.
+    assert_eq!(clip_tags(&scene), (4, 4));
     // One shadow of two layers (the empty path casts none), plus four
     // blurred fills.
     assert_eq!(count_tags(&scene, DrawTag::BLUR_RECT), 6);
@@ -755,4 +823,44 @@ fn images_are_cached_once_per_id() {
     assert_eq!(encoder.images.get(&a.id()).map(|d| d.data.id()), blob_id);
     encoder.clear_image_cache();
     assert_eq!(encoder.cached_image_count(), 0);
+}
+
+#[test]
+fn destructive_modes_become_non_destructive_passes() {
+    let source = |paint: &Paint| paint_source(paint, None).unwrap();
+    let blends = |paint: &Paint| -> Vec<Option<peniko::BlendMode>> {
+        passes(paint, &source(paint)).iter().map(|p| p.blend).collect()
+    };
+    let p = |mode| Paint::fill(Color::RED.with_alpha(0.25)).with_blend_mode(mode);
+    assert_eq!(blends(&p(BlendMode::SrcOver)), vec![None]);
+    assert_eq!(blends(&p(BlendMode::Clear)), vec![Some(Compose::DestOut.into())]);
+    assert_eq!(
+        blends(&p(BlendMode::Src)),
+        vec![Some(Compose::DestOut.into()), Some(Compose::Plus.into())]
+    );
+    assert_eq!(blends(&p(BlendMode::SrcIn)), vec![Some(Compose::SrcAtop.into())]);
+    assert_eq!(blends(&p(BlendMode::SrcOut)), vec![Some(Compose::Xor.into())]);
+    assert_eq!(
+        blends(&p(BlendMode::DstATop)),
+        vec![Some(Compose::DestOver.into())]
+    );
+    assert_eq!(blends(&p(BlendMode::Multiply)), vec![Some(Mix::Multiply.into())]);
+    // No pass is destructive, so a bounding-box layer clip is safe.
+    for mode in BlendMode::ALL {
+        for pass in passes(&p(mode), &source(&p(mode))) {
+            assert!(!pass.blend.is_some_and(|b| b.is_destructive()), "{mode:?}");
+        }
+    }
+    // Clear erases with an opaque mask; dst-in with the inverted alpha.
+    let clear = passes(&p(BlendMode::Clear), &source(&p(BlendMode::Clear)));
+    assert!(matches!(clear[0].brush, Brush::Solid(c) if c.components[3] == 1.0));
+    let dst_in = passes(&p(BlendMode::DstIn), &source(&p(BlendMode::DstIn)));
+    assert!(matches!(dst_in[0].brush, Brush::Solid(c) if c.components[3] == 0.75));
+    let shaded = Paint::fill(Color::BLACK)
+        .with_shader(gradient(TileMode::Clamp))
+        .with_blend_mode(BlendMode::DstIn);
+    let Brush::Gradient(g) = &passes(&shaded, &source(&shaded))[0].brush else {
+        panic!("expected a gradient");
+    };
+    assert!(g.stops.iter().all(|s| s.color.components[3] == 0.0));
 }

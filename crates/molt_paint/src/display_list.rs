@@ -183,7 +183,12 @@ impl DisplayList {
     ///
     /// It is finite so that it can still be transformed, intersected and
     /// unioned like any other rectangle.
-    pub const UNBOUNDED: Rect = Rect::from_ltrb(-UNBOUNDED_EXTENT, -UNBOUNDED_EXTENT, UNBOUNDED_EXTENT, UNBOUNDED_EXTENT);
+    pub const UNBOUNDED: Rect = Rect::from_ltrb(
+        -UNBOUNDED_EXTENT,
+        -UNBOUNDED_EXTENT,
+        UNBOUNDED_EXTENT,
+        UNBOUNDED_EXTENT,
+    );
 
     /// An empty display list.
     pub const fn new() -> Self {
@@ -285,7 +290,10 @@ impl DisplayList {
                 DrawOp::DrawDRRect { outer, paint, .. } => state.add(&mut acc, outer.rect, paint),
                 DrawOp::DrawArc { rect, paint, .. } => state.add(&mut acc, *rect, paint),
                 DrawOp::DrawShadow {
-                    path, color, elevation, ..
+                    path,
+                    color,
+                    elevation,
+                    ..
                 } => {
                     if !path.is_empty() {
                         for layer in shadow_layers(path.bounds(), *color, *elevation) {
@@ -636,10 +644,7 @@ mod tests {
         let paint_op = DrawOp::DrawPaint { paint: fill() };
         assert_eq!(list(vec![paint_op.clone()]).bounds(), DisplayList::UNBOUNDED);
         // Under a transform it still covers everything: it is in device space.
-        let l = list(vec![
-            DrawOp::Transform(Affine::scale(0.5, 0.5)),
-            paint_op.clone(),
-        ]);
+        let l = list(vec![DrawOp::Transform(Affine::scale(0.5, 0.5)), paint_op.clone()]);
         assert_eq!(l.bounds(), DisplayList::UNBOUNDED);
         let l = list(vec![
             DrawOp::Save,

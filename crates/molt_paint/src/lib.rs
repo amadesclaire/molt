@@ -37,6 +37,6 @@ pub use error::PaintError;
 pub use gradient::{ColorStop, Gradient, GradientSpec, Shader, TileMode};
 pub use image::Image;
 pub use paint::{BlendMode, FilterQuality, Paint, PaintStyle, StrokeCap, StrokeJoin};
-pub use shadow::{AMBIENT_ALPHA, SPOT_ALPHA, ShadowLayer, shadow_layers};
 pub use path::{Path, PathEl};
+pub use shadow::{AMBIENT_ALPHA, SPOT_ALPHA, ShadowLayer, shadow_layers};
 pub use text::{FontBlob, Glyph, GlyphRun};

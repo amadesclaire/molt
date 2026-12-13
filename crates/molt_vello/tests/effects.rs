@@ -100,7 +100,12 @@ fn miter_limit_cutoff() {
 
 // Gradients.
 
-const TILE_MODES: [TileMode; 4] = [TileMode::Clamp, TileMode::Repeated, TileMode::Mirror, TileMode::Decal];
+const TILE_MODES: [TileMode; 4] = [
+    TileMode::Clamp,
+    TileMode::Repeated,
+    TileMode::Mirror,
+    TileMode::Decal,
+];
 
 #[test]
 fn linear_gradient_tile_modes() {
@@ -109,7 +114,12 @@ fn linear_gradient_tile_modes() {
     let rgba = render_with(|c| {
         for (i, mode) in TILE_MODES.into_iter().enumerate() {
             let top = 50.0 * f64::from(u8::try_from(i).unwrap());
-            let g = Gradient::linear(Offset::new(80.0, 0.0), Offset::new(120.0, 0.0), red_to_blue(), mode);
+            let g = Gradient::linear(
+                Offset::new(80.0, 0.0),
+                Offset::new(120.0, 0.0),
+                red_to_blue(),
+                mode,
+            );
             c.draw_rect(
                 Rect::from_ltwh(0.0, top + 2.0, 200.0, 46.0),
                 &Paint::new().with_shader(g),
@@ -169,17 +179,26 @@ fn radial_gradient_with_focal_point_and_stops() {
 
 #[test]
 fn gradient_with_transform() {
-    // Repeating red-to-blue stripes 20 wide, rotated 45 degrees about the
-    // center and squashed vertically by the gradient transform. The shape
-    // itself is not transformed.
+    // Mirrored red-to-blue stripes, 20 wide in gradient space, narrowed to
+    // 10 and rotated 45 degrees clockwise about the center by the gradient
+    // transform, so they run from bottom left to top right. The shape itself
+    // is not transformed.
     let rgba = render_with(|c| {
-        let g = Gradient::linear(Offset::ZERO, Offset::new(20.0, 0.0), red_to_blue(), TileMode::Mirror)
-            .with_transform(
-                Affine::translate(Offset::new(100.0, 100.0))
-                    * Affine::rotate(FRAC_PI_4)
-                    * Affine::scale(1.0, 0.5),
-            );
-        c.draw_rect(Rect::from_ltwh(20.0, 20.0, 160.0, 160.0), &Paint::new().with_shader(g));
+        let g = Gradient::linear(
+            Offset::ZERO,
+            Offset::new(20.0, 0.0),
+            red_to_blue(),
+            TileMode::Mirror,
+        )
+        .with_transform(
+            Affine::translate(Offset::new(100.0, 100.0))
+                * Affine::rotate(FRAC_PI_4)
+                * Affine::scale(0.5, 1.0),
+        );
+        c.draw_rect(
+            Rect::from_ltwh(20.0, 20.0, 160.0, 160.0),
+            &Paint::new().with_shader(g),
+        );
     });
     assert_golden!("effects/gradient_transform", rgba, SIZE, SIZE);
 }
@@ -187,12 +206,28 @@ fn gradient_with_transform() {
 #[test]
 fn gradient_fills_rrect_and_strokes_path() {
     let rgba = render_with(|c| {
-        let rrect = RRect::from_rect_and_radius(Rect::from_ltwh(20.0, 20.0, 160.0, 70.0), Radius::circular(20.0));
-        let spec = GradientSpec::linear(Alignment::TOP_LEFT, Alignment::BOTTOM_RIGHT, &[TEAL, Color::WHITE, ORANGE]);
+        let rrect =
+            RRect::from_rect_and_radius(Rect::from_ltwh(20.0, 20.0, 160.0, 70.0), Radius::circular(20.0));
+        let spec = GradientSpec::linear(
+            Alignment::TOP_LEFT,
+            Alignment::BOTTOM_RIGHT,
+            &[TEAL, Color::WHITE, ORANGE],
+        );
         c.draw_rrect(rrect, &Paint::new().with_shader(spec.resolve(rrect.rect)));
 
-        let path = open_polyline(&[(30.0, 180.0), (70.0, 110.0), (110.0, 180.0), (150.0, 110.0), (180.0, 150.0)]);
-        let g = Gradient::linear(Offset::new(30.0, 0.0), Offset::new(180.0, 0.0), red_to_blue(), TileMode::Clamp);
+        let path = open_polyline(&[
+            (30.0, 180.0),
+            (70.0, 110.0),
+            (110.0, 180.0),
+            (150.0, 110.0),
+            (180.0, 150.0),
+        ]);
+        let g = Gradient::linear(
+            Offset::new(30.0, 0.0),
+            Offset::new(180.0, 0.0),
+            red_to_blue(),
+            TileMode::Clamp,
+        );
         c.draw_path(
             &path,
             &Paint::stroke(Color::BLACK, 10.0)
@@ -207,8 +242,16 @@ fn gradient_fills_rrect_and_strokes_path() {
 #[test]
 fn decal_gradient_paints_nothing_outside() {
     let rgba = render_with(|c| {
-        let g = Gradient::linear(Offset::new(80.0, 0.0), Offset::new(120.0, 0.0), red_to_blue(), TileMode::Decal);
-        c.draw_rect(Rect::from_ltwh(0.0, 0.0, 200.0, 200.0), &Paint::new().with_shader(g));
+        let g = Gradient::linear(
+            Offset::new(80.0, 0.0),
+            Offset::new(120.0, 0.0),
+            red_to_blue(),
+            TileMode::Decal,
+        );
+        c.draw_rect(
+            Rect::from_ltwh(0.0, 0.0, 200.0, 200.0),
+            &Paint::new().with_shader(g),
+        );
     });
     assert_eq!(pixel(&rgba, 40, 100), [255, 255, 255, 255]);
     assert_eq!(pixel(&rgba, 160, 100), [255, 255, 255, 255]);
@@ -261,7 +304,12 @@ fn blend_modes() {
             let cell = Rect::from_ltwh(col * 50.0, row * 66.0, 50.0, 66.0);
             c.save();
             // The opaque top half, then the half-transparent bottom half.
-            blend_cell(c, Rect::from_ltwh(cell.left, cell.top, 50.0, 33.0), mode, &Paint::fill(SOURCE));
+            blend_cell(
+                c,
+                Rect::from_ltwh(cell.left, cell.top, 50.0, 33.0),
+                mode,
+                &Paint::fill(SOURCE),
+            );
             blend_cell(
                 c,
                 Rect::from_ltwh(cell.left, cell.top + 33.0, 50.0, 33.0),
@@ -330,7 +378,10 @@ fn plus_pixel_matches_formula() {
 fn darken_lighten_difference_pixels_match_formulas() {
     assert_close(blended_pixel(BlendMode::Darken), expected(f64::min));
     assert_close(blended_pixel(BlendMode::Lighten), expected(f64::max));
-    assert_close(blended_pixel(BlendMode::Difference), expected(|s, d| (s - d).abs()));
+    assert_close(
+        blended_pixel(BlendMode::Difference),
+        expected(|s, d| (s - d).abs()),
+    );
     assert_close(blended_pixel(BlendMode::SrcOver), SOURCE.to_rgba8());
 }
 
@@ -361,7 +412,8 @@ fn save_layer_with_blend_mode() {
     let rgba = render_with(|c| {
         c.draw_rect(Rect::from_ltwh(0.0, 0.0, 200.0, 100.0), &Paint::fill(BACK_A));
         c.draw_rect(Rect::from_ltwh(0.0, 100.0, 200.0, 100.0), &Paint::fill(BACK_B));
-        let multiply = Paint::fill(Color::from_rgba8(120, 200, 255, 255)).with_blend_mode(BlendMode::Multiply);
+        let multiply =
+            Paint::fill(Color::from_rgba8(120, 200, 255, 255)).with_blend_mode(BlendMode::Multiply);
         c.draw_circle(Offset::new(40.0, 100.0), 30.0, &multiply);
         c.draw_circle(Offset::new(70.0, 100.0), 30.0, &multiply);
         c.save_layer_with_blend(None, 1.0, BlendMode::Multiply);
@@ -440,7 +492,11 @@ fn box_decoration_soft_shadow_and_gradient() {
             ));
         card.paint(c, Rect::from_ltwh(25.0, 20.0, 150.0, 70.0));
         let dot = BoxDecoration::new()
-            .with_gradient(GradientSpec::radial(Alignment::new(-0.3, -0.3), 0.7, &[Color::WHITE, TEAL]))
+            .with_gradient(GradientSpec::radial(
+                Alignment::new(-0.3, -0.3),
+                0.7,
+                &[Color::WHITE, TEAL],
+            ))
             .with_shape(BoxShape::Circle)
             .with_shadow(BoxShadow::new(
                 TEAL.with_alpha(0.6),
@@ -456,9 +512,13 @@ fn box_decoration_soft_shadow_and_gradient() {
 #[test]
 fn draw_shadow_under_shape() {
     let rgba = render_with(|c| {
-        c.draw_rect(Rect::from_ltwh(0.0, 0.0, 200.0, 200.0), &Paint::fill(Color::from_rgba8(235, 235, 235, 255)));
+        c.draw_rect(
+            Rect::from_ltwh(0.0, 0.0, 200.0, 200.0),
+            &Paint::fill(Color::from_rgba8(235, 235, 235, 255)),
+        );
         for (x, elevation) in [(20.0, 2.0), (80.0, 8.0), (140.0, 16.0)] {
-            let rrect = RRect::from_rect_and_radius(Rect::from_ltwh(x, 60.0, 40.0, 60.0), Radius::circular(6.0));
+            let rrect =
+                RRect::from_rect_and_radius(Rect::from_ltwh(x, 60.0, 40.0, 60.0), Radius::circular(6.0));
             let mut path = Path::new();
             path.add_rrect(rrect);
             c.draw_shadow(&path, Color::BLACK, elevation, false);
@@ -473,7 +533,8 @@ fn draw_shadow_under_shape() {
 #[test]
 fn draw_drrect() {
     let rgba = render_with(|c| {
-        let outer = RRect::from_rect_and_radius(Rect::from_ltwh(20.0, 20.0, 160.0, 100.0), Radius::circular(30.0));
+        let outer =
+            RRect::from_rect_and_radius(Rect::from_ltwh(20.0, 20.0, 160.0, 100.0), Radius::circular(30.0));
         let inner = RRect::from_rect_and_corners(
             Rect::from_ltwh(50.0, 40.0, 100.0, 60.0),
             Radius::circular(20.0),
@@ -482,8 +543,10 @@ fn draw_drrect() {
             Radius::circular(5.0),
         );
         c.draw_drrect(outer, inner, &Paint::fill(TEAL));
-        let ring_outer = RRect::from_rect_and_radius(Rect::from_ltwh(60.0, 135.0, 80.0, 50.0), Radius::circular(10.0));
-        let ring_inner = RRect::from_rect_and_radius(Rect::from_ltwh(75.0, 145.0, 50.0, 30.0), Radius::circular(4.0));
+        let ring_outer =
+            RRect::from_rect_and_radius(Rect::from_ltwh(60.0, 135.0, 80.0, 50.0), Radius::circular(10.0));
+        let ring_inner =
+            RRect::from_rect_and_radius(Rect::from_ltwh(75.0, 145.0, 50.0, 30.0), Radius::circular(4.0));
         c.draw_drrect(ring_outer, ring_inner, &Paint::stroke(ORANGE, 3.0));
     });
     assert_golden!("effects/drrect", rgba, SIZE, SIZE);
@@ -497,11 +560,35 @@ fn draw_arcs() {
     let rgba = render_with(|c| {
         let sweep = 240.0_f64.to_radians();
         let start = -FRAC_PI_2;
-        c.draw_arc(Rect::from_ltwh(15.0, 15.0, 70.0, 70.0), start, sweep, true, &Paint::fill(TEAL));
-        c.draw_arc(Rect::from_ltwh(115.0, 15.0, 70.0, 70.0), start, sweep, false, &Paint::fill(TEAL));
+        c.draw_arc(
+            Rect::from_ltwh(15.0, 15.0, 70.0, 70.0),
+            start,
+            sweep,
+            true,
+            &Paint::fill(TEAL),
+        );
+        c.draw_arc(
+            Rect::from_ltwh(115.0, 15.0, 70.0, 70.0),
+            start,
+            sweep,
+            false,
+            &Paint::fill(TEAL),
+        );
         let stroke = Paint::stroke(ORANGE, 6.0).with_stroke_join(StrokeJoin::Round);
-        c.draw_arc(Rect::from_ltwh(15.0, 115.0, 70.0, 70.0), start, sweep, true, &stroke);
-        c.draw_arc(Rect::from_ltwh(115.0, 115.0, 70.0, 70.0), start, sweep, false, &stroke);
+        c.draw_arc(
+            Rect::from_ltwh(15.0, 115.0, 70.0, 70.0),
+            start,
+            sweep,
+            true,
+            &stroke,
+        );
+        c.draw_arc(
+            Rect::from_ltwh(115.0, 115.0, 70.0, 70.0),
+            start,
+            sweep,
+            false,
+            &stroke,
+        );
     });
     assert_golden!("effects/arcs", rgba, SIZE, SIZE);
 }
@@ -514,7 +601,12 @@ fn draw_paint_under_clip() {
             Rect::from_ltwh(20.0, 20.0, 160.0, 90.0),
             Radius::circular(25.0),
         ));
-        let g = Gradient::linear(Offset::new(20.0, 0.0), Offset::new(180.0, 0.0), red_to_blue(), TileMode::Clamp);
+        let g = Gradient::linear(
+            Offset::new(20.0, 0.0),
+            Offset::new(180.0, 0.0),
+            red_to_blue(),
+            TileMode::Clamp,
+        );
         // Under a transform the gradient keeps its local coordinates.
         c.translate(0.0, 10.0);
         c.draw_paint(&Paint::new().with_shader(g));
@@ -558,7 +650,10 @@ fn checkerboard() -> Image {
             data.extend_from_slice(&px);
         }
     }
-    Image::new(16, 16, data).unwrap()
+    match Image::new(16, 16, data) {
+        Ok(image) => image,
+        Err(e) => panic!("{e}"),
+    }
 }
 
 #[test]
@@ -656,4 +751,38 @@ fn image_with_blend_mode() {
     // White cells leave the backdrop, black cells stay black.
     assert_close(pixel(&rgba, 65, 30), BACK_A.to_rgba8());
     assert_eq!(pixel(&rgba, 45, 30), [0, 0, 0, 255]);
+}
+
+#[test]
+fn destructive_modes_leave_pixels_next_to_the_shape_alone() {
+    // vello blends a layer over whole tiles, so a naive clear or src-in
+    // layer would also wipe the backdrop beside a small shape in the tiles
+    // its edge crosses.
+    for mode in [
+        BlendMode::Clear,
+        BlendMode::Src,
+        BlendMode::SrcIn,
+        BlendMode::DstIn,
+        BlendMode::SrcOut,
+        BlendMode::DstATop,
+    ] {
+        let rgba = render_with(|c| {
+            c.draw_rect(Rect::from_ltwh(0.0, 0.0, 200.0, 200.0), &Paint::fill(BACK_A));
+            c.draw_circle(
+                Offset::new(100.0, 100.0),
+                11.5,
+                &Paint::fill(SOURCE).with_blend_mode(mode),
+            );
+        });
+        for (x, y) in [(84, 90), (90, 90), (99, 87)] {
+            assert_eq!(pixel(&rgba, x, y), BACK_A.to_rgba8(), "{mode:?} at {x}, {y}");
+        }
+        // Inside, the opaque source over an opaque backdrop.
+        let expected = match mode {
+            BlendMode::Clear | BlendMode::SrcOut => [0, 0, 0, 0],
+            BlendMode::Src | BlendMode::SrcIn => SOURCE.to_rgba8(),
+            _ => BACK_A.to_rgba8(),
+        };
+        assert_eq!(pixel(&rgba, 100, 100), expected, "{mode:?} inside");
+    }
 }

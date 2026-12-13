@@ -41,20 +41,24 @@
 //!   [`to_peniko_gradient`]) with the gradient's transform as the brush
 //!   transform. The paint color's alpha scales it.
 //! - A blend mode other than [`BlendMode::SrcOver`] wraps the draw in a
-//!   vello layer with that blend (see [`to_peniko_blend`]). Modes that
-//!   change the destination where the source is transparent (clear, src,
-//!   src-in, dst-in, src-out, dst-atop) clip that layer to the drawn shape
-//!   itself, so they only act where the shape is, as in Flutter. The others
-//!   clip to the shape's bounding box. vello blends a layer with the
-//!   content of the enclosing layer, and a clip is a layer, so a blend
-//!   inside a clip sees only what was drawn inside that clip
+//!   vello layer with that blend (see [`to_peniko_blend`]), clipped to the
+//!   shape's bounding box. Modes that change the destination where the
+//!   source is transparent (clear, src, src-in, dst-in, src-out, dst-atop)
+//!   are rewritten for single draws, because vello would apply them to the
+//!   whole tile around the shape; see `passes` in the source for the exact
+//!   rewrites and where they differ for translucent sources. A `SaveLayer`
+//!   uses the mode as it is, which matches Flutter's `saveLayer` inside
+//!   the layer's bounds (vello may also clear outside bounds in tiles the
+//!   bounds edge crosses). vello blends a layer with the content of the
+//!   enclosing layer, and a clip is a layer, so a blend inside a clip sees
+//!   only what was drawn inside that clip
 //!   ([vello#1198](https://github.com/linebender/vello/issues/1198)).
 //! - [`Paint::mask_blur_sigma`] on a fill is drawn with
 //!   [`Scene::draw_blurred_rounded_rect_in`], vello's only blur: exact for
 //!   rectangles, rounded rectangles with one circular radius, and circles.
 //!   Rounded rectangles with mixed or elliptical corners use the average
 //!   radius, ovals that are not circles become a blurred stadium (radius
-//!   half the shorter side), and paths, arcs and DRRects become their
+//!   half the shorter side), and paths, arcs and `DRRect`s become their
 //!   blurred bounding box. The blur is drawn with the paint color, or with
 //!   the average stop color of a gradient shader. Blurred strokes, lines,
 //!   glyphs and images are drawn sharp.
@@ -311,7 +315,9 @@ pub fn to_peniko_gradient(gradient: &Gradient, alpha: f32) -> Option<peniko::Gra
         }
     };
     let base = match gradient {
-        Gradient::Linear { from, to, .. } => peniko::Gradient::new_linear(to_kurbo_point(*from), to_kurbo_point(*to)),
+        Gradient::Linear { from, to, .. } => {
+            peniko::Gradient::new_linear(to_kurbo_point(*from), to_kurbo_point(*to))
+        }
         Gradient::Radial {
             center,
             radius,
@@ -529,17 +535,17 @@ impl BlurShape {
     }
 
     /// The blurred stand-in for `rrect`: its average corner radius.
-    fn rrect(rrect: RRect) -> Self {
-        let rect = to_kurbo_rect(rrect.rect).abs();
+    fn rrect(rounded: RRect) -> Self {
+        let bounds = to_kurbo_rect(rounded.rect).abs();
         let corners = [
-            rrect.top_left,
-            rrect.top_right,
-            rrect.bottom_right,
-            rrect.bottom_left,
+            rounded.top_left,
+            rounded.top_right,
+            rounded.bottom_right,
+            rounded.bottom_left,
         ];
         let sum: f64 = corners.iter().map(|r| r.x.max(0.0) + r.y.max(0.0)).sum();
-        let radius = (sum / 8.0).min(rect.width().min(rect.height()) / 2.0);
-        Self { rect, radius }
+        let radius = (sum / 8.0).min(bounds.width().min(bounds.height()) / 2.0);
+        Self { rect: bounds, radius }
     }
 }
 
@@ -560,6 +566,73 @@ fn draw_shape(
     draw_with_source(scene, transform, paint, &source, shape, style, blur);
 }
 
+/// One blended pass of a draw: the vello blend (`None` for plain
+/// source-over, which needs no layer), the brush, and the color a blurred
+/// fill uses in place of the brush.
+struct Pass {
+    blend: Option<peniko::BlendMode>,
+    brush: Brush,
+    blur_color: peniko::Color,
+}
+
+/// The passes that draw `source` with `paint`'s blend mode.
+///
+/// vello applies a layer's clip to the layer content only, then blends the
+/// result over the whole tile, so a mode that changes the destination
+/// where the source is transparent would also wipe out the backdrop next
+/// to the shape. Those modes are rewritten as modes that leave such pixels
+/// alone (`c` is the shape's coverage, `s` the source):
+///
+/// - clear: dst-out with an opaque source, `dst * (1 - c)`. Exact.
+/// - src: that, then plus with the source. Exact.
+/// - dst-in: dst-out with the source alpha inverted, `dst * (1 - c * (1 - sa))`.
+///   Exact for colors and gradients; images count as opaque.
+/// - src-in, src-out, dst-atop: src-atop, xor and dst-over, which agree
+///   with them wherever the source is opaque. Under a translucent source
+///   they keep `dst * c * (1 - sa)` of the destination that the true modes
+///   drop.
+fn passes(paint: &Paint, source: &Source) -> Vec<Pass> {
+    let normal = |blend: Option<peniko::BlendMode>| Pass {
+        blend,
+        brush: source.brush.clone(),
+        blur_color: blur_color(paint),
+    };
+    let dst_out = |brush: Brush, blur_color: peniko::Color| Pass {
+        blend: Some(Compose::DestOut.into()),
+        brush,
+        blur_color,
+    };
+    let opaque = peniko::Color::BLACK;
+    match paint.blend_mode {
+        BlendMode::SrcOver => vec![normal(None)],
+        BlendMode::Clear => vec![dst_out(Brush::Solid(opaque), opaque)],
+        BlendMode::Src => vec![
+            dst_out(Brush::Solid(opaque), opaque),
+            normal(Some(Compose::Plus.into())),
+        ],
+        BlendMode::DstIn => {
+            let inverted = |c: peniko::Color| opaque.with_alpha(1.0 - c.components[3]);
+            let brush = match &source.brush {
+                Brush::Solid(c) => Brush::Solid(inverted(*c)),
+                Brush::Gradient(g) => {
+                    let mut g = g.clone();
+                    for stop in g.stops.iter_mut() {
+                        let alpha = stop.color.components[3];
+                        *stop = stop.with_alpha(1.0 - alpha);
+                    }
+                    Brush::Gradient(g)
+                }
+                Brush::Image(_) => Brush::Solid(inverted(peniko::Color::BLACK.with_alpha(paint.color.a))),
+            };
+            vec![dst_out(brush, inverted(blur_color(paint)))]
+        }
+        BlendMode::SrcIn => vec![normal(Some(Compose::SrcAtop.into()))],
+        BlendMode::SrcOut => vec![normal(Some(Compose::Xor.into()))],
+        BlendMode::DstATop => vec![normal(Some(Compose::DestOver.into()))],
+        mode => vec![normal(Some(to_peniko_blend(mode)))],
+    }
+}
+
 /// [`draw_shape`] with an explicit source.
 fn draw_with_source(
     scene: &mut Scene,
@@ -570,59 +643,52 @@ fn draw_with_source(
     style: Style,
     blur: Option<BlurShape>,
 ) {
-    let blend = to_peniko_blend(paint.blend_mode);
-    let layered = paint.blend_mode != BlendMode::SrcOver;
-    let brush = &source.brush;
-    let brush_transform = source.transform;
-    let blurred = matches!(style, Style::Fill(_)) && paint.effective_blur_sigma().is_some() && blur.is_some();
-    // Decal clip inside any blend layer, so the blend still sees the
-    // backdrop. A blur ignores the shader, so it ignores the clip too.
-    let decal = source.clip.as_ref().filter(|_| !blurred);
-    match (style, paint.effective_blur_sigma(), blur) {
-        (Style::Fill(_), Some(sigma), Some(blur)) => {
-            if layered {
-                let extent = blur_extent(transform, blur.rect, sigma);
-                scene.push_layer(Fill::NonZero, blend, 1.0, transform, &extent);
-            }
-            draw_blurred(scene, transform, blur, blur_color(paint), sigma);
+    let sigma = match (style, blur) {
+        (Style::Fill(_), Some(blur)) => paint.effective_blur_sigma().map(|sigma| (sigma, blur)),
+        _ => None,
+    };
+    let stroke = matches!(style, Style::Stroke).then(|| stroke_style(paint, transform));
+    // The area a blend layer is clipped to. Every pass leaves the
+    // destination alone where the source is transparent, so the bounding
+    // box is enough.
+    let bounds = match (sigma, &stroke) {
+        (Some((sigma, blur)), _) => blur_extent(transform, blur.rect, sigma),
+        (None, Some(stroke)) => {
+            // Miters reach at most `miter_limit` half widths out and square
+            // caps `sqrt(2)` half widths.
+            let reach = stroke.width / 2.0 * stroke.miter_limit.max(2.0) + 1.0;
+            shape.bounding_box().inflate(reach, reach)
         }
-        (Style::Fill(rule), ..) => {
-            if layered {
-                if blend.is_destructive() {
-                    scene.push_layer(rule, blend, 1.0, transform, shape);
-                } else {
-                    scene.push_layer(Fill::NonZero, blend, 1.0, transform, &shape.bounding_box());
-                }
-            }
-            if let Some(clip) = decal {
-                scene.push_clip_layer(Fill::NonZero, transform * brush_transform.unwrap_or_default(), clip);
-            }
-            scene.fill(rule, transform, brush, brush_transform, shape);
+        (None, None) => shape.bounding_box(),
+    };
+    // A blur ignores the shader, so it ignores a decal clip too.
+    let decal = source.clip.as_ref().filter(|_| sigma.is_none());
+    for pass in passes(paint, source) {
+        if let Some(blend) = pass.blend {
+            scene.push_layer(Fill::NonZero, blend, 1.0, transform, &bounds);
         }
-        (Style::Stroke, ..) => {
-            let stroke = stroke_style(paint, transform);
-            if layered {
-                if blend.is_destructive() {
-                    scene.push_layer(&stroke, blend, 1.0, transform, shape);
-                } else {
-                    // Miters reach at most `miter_limit` half widths out and
-                    // square caps `sqrt(2)` half widths.
-                    let reach = stroke.width / 2.0 * stroke.miter_limit.max(2.0) + 1.0;
-                    let bounds = shape.bounding_box().inflate(reach, reach);
-                    scene.push_layer(Fill::NonZero, blend, 1.0, transform, &bounds);
-                }
-            }
-            if let Some(clip) = decal {
-                scene.push_clip_layer(Fill::NonZero, transform * brush_transform.unwrap_or_default(), clip);
-            }
-            scene.stroke(&stroke, transform, brush, brush_transform, shape);
+        // Inside the blend layer, so the blend still sees the backdrop.
+        if let Some(clip) = decal {
+            scene.push_clip_layer(
+                Fill::NonZero,
+                transform * source.transform.unwrap_or_default(),
+                clip,
+            );
         }
-    }
-    if decal.is_some() {
-        scene.pop_layer();
-    }
-    if layered {
-        scene.pop_layer();
+        match (sigma, &stroke, style) {
+            (Some((sigma, blur)), ..) => draw_blurred(scene, transform, blur, pass.blur_color, sigma),
+            (None, Some(stroke), _) => scene.stroke(stroke, transform, &pass.brush, source.transform, shape),
+            (None, None, Style::Fill(rule)) => {
+                scene.fill(rule, transform, &pass.brush, source.transform, shape);
+            }
+            (None, None, Style::Stroke) => {}
+        }
+        if decal.is_some() {
+            scene.pop_layer();
+        }
+        if pass.blend.is_some() {
+            scene.pop_layer();
+        }
     }
 }
 
@@ -642,7 +708,13 @@ fn blur_extent(transform: kurbo::Affine, rect: kurbo::Rect, sigma: f64) -> kurbo
 /// and right. Drawing under a device-space shift of half a pixel up and
 /// left puts it back, so a blurred rectangle is centered where a sharp one
 /// is.
-fn draw_blurred(scene: &mut Scene, transform: kurbo::Affine, blur: BlurShape, color: peniko::Color, sigma: f64) {
+fn draw_blurred(
+    scene: &mut Scene,
+    transform: kurbo::Affine,
+    blur: BlurShape,
+    color: peniko::Color,
+    sigma: f64,
+) {
     let corrected = kurbo::Affine::translate((-0.5, -0.5)) * transform;
     scene.draw_blurred_rounded_rect_in(
         &blur_extent(transform, blur.rect, sigma),
@@ -709,7 +781,10 @@ fn drrect_path(outer: RRect, inner: RRect) -> BezPath {
 /// Whether `inner` lies inside `outer`, the condition for `drawDRRect` to
 /// draw anything. Compares the bounding rectangles, as Skia does first.
 fn rect_contains(outer: Rect, inner: Rect) -> bool {
-    inner.left >= outer.left && inner.top >= outer.top && inner.right <= outer.right && inner.bottom <= outer.bottom
+    inner.left >= outer.left
+        && inner.top >= outer.top
+        && inner.right <= outer.right
+        && inner.bottom <= outer.bottom
 }
 
 /// Maps a [`FilterQuality`] to vello's image quality.
@@ -838,6 +913,15 @@ impl SceneEncoder {
                 scene.push_clip_layer(Fill::NonZero, transform, &to_bez_path(path));
                 top.layers += 1;
             }
+            DrawOp::DrawDisplayList(nested) => self.play(nested, scene, transform),
+            draw => self.draw(draw, scene, transform),
+        }
+    }
+
+    /// Encodes one op that draws, under `transform`. State ops and nested
+    /// lists are handled by [`op`](Self::op).
+    fn draw(&mut self, op: &DrawOp, scene: &mut Scene, transform: kurbo::Affine) {
+        match op {
             DrawOp::DrawRect { rect, paint } => {
                 let rect = to_kurbo_rect(*rect);
                 let blur = Some(BlurShape::rect(rect.abs()));
@@ -846,14 +930,25 @@ impl SceneEncoder {
             DrawOp::DrawRRect { rrect, paint } => {
                 let blur = Some(BlurShape::rrect(*rrect));
                 match to_kurbo_rrect(*rrect) {
-                    KurboRRect::Rounded(shape) => draw_shape(scene, transform, paint, &shape, style_of(paint), blur),
-                    KurboRRect::Path(shape) => draw_shape(scene, transform, paint, &shape, style_of(paint), blur),
+                    KurboRRect::Rounded(shape) => {
+                        draw_shape(scene, transform, paint, &shape, style_of(paint), blur);
+                    }
+                    KurboRRect::Path(shape) => {
+                        draw_shape(scene, transform, paint, &shape, style_of(paint), blur);
+                    }
                 }
             }
             DrawOp::DrawOval { rect, paint } => {
                 let rect = to_kurbo_rect(*rect);
                 let blur = Some(BlurShape::oval(rect));
-                draw_shape(scene, transform, paint, &Ellipse::from_rect(rect), style_of(paint), blur);
+                draw_shape(
+                    scene,
+                    transform,
+                    paint,
+                    &Ellipse::from_rect(rect),
+                    style_of(paint),
+                    blur,
+                );
             }
             DrawOp::DrawLine { p1, p2, paint } => {
                 let line = Line::new(to_kurbo_point(*p1), to_kurbo_point(*p2));
@@ -864,23 +959,7 @@ impl SceneEncoder {
                 let blur = Some(BlurShape::rect(bez.bounding_box()));
                 draw_shape(scene, transform, paint, &bez, style_of(paint), blur);
             }
-            DrawOp::DrawPaint { paint } => {
-                // In device space, so only the clips limit it. The brush
-                // keeps the local coordinates.
-                let e = UNBOUNDED_LAYER_EXTENT;
-                let everything = kurbo::Rect::new(-e, -e, e, e);
-                if let Some(source) = paint_source(paint, Some(transform)) {
-                    draw_with_source(
-                        scene,
-                        kurbo::Affine::IDENTITY,
-                        paint,
-                        &source,
-                        &everything,
-                        Style::Fill(Fill::NonZero),
-                        None,
-                    );
-                }
-            }
+            DrawOp::DrawPaint { paint } => draw_paint(scene, transform, paint),
             DrawOp::DrawDRRect { outer, inner, paint } => {
                 if rect_contains(outer.rect, inner.rect) {
                     let path = drrect_path(*outer, *inner);
@@ -905,27 +984,35 @@ impl SceneEncoder {
                 draw_shape(scene, transform, paint, &path, style_of(paint), blur);
             }
             DrawOp::DrawShadow {
-                path, color, elevation, ..
-            } => {
-                if !path.is_empty() {
-                    for layer in shadow_layers(path.bounds(), *color, *elevation) {
-                        let blur = BlurShape::rect(to_kurbo_rect(layer.rect).abs());
-                        draw_blurred(scene, transform, blur, to_peniko_color(layer.color), layer.sigma);
-                    }
-                }
-            }
+                path,
+                color,
+                elevation,
+                ..
+            } => draw_shadow(scene, transform, path, *color, *elevation),
             DrawOp::DrawImage { image, offset, paint } => {
                 let dst = image.bounds().shift(*offset);
                 self.draw_image(scene, transform, image, image.bounds(), dst, paint);
             }
-            DrawOp::DrawImageRect { image, src, dst, paint } => {
+            DrawOp::DrawImageRect {
+                image,
+                src,
+                dst,
+                paint,
+            } => {
                 self.draw_image(scene, transform, image, *src, *dst, paint);
             }
             DrawOp::DrawGlyphRun { run, origin, paint } => {
                 let at = transform * kurbo::Affine::translate((origin.dx, origin.dy));
                 self.draw_glyph_run(scene, run, at, paint);
             }
-            DrawOp::DrawDisplayList(nested) => self.play(nested, scene, transform),
+            DrawOp::Save
+            | DrawOp::SaveLayer { .. }
+            | DrawOp::Restore
+            | DrawOp::Transform(_)
+            | DrawOp::ClipRect(_)
+            | DrawOp::ClipRRect(_)
+            | DrawOp::ClipPath(_)
+            | DrawOp::DrawDisplayList(_) => {}
         }
     }
 
@@ -1108,7 +1195,44 @@ fn push_alpha_layer(
         .map_or((kurbo::Rect::new(-e, -e, e, e), kurbo::Affine::IDENTITY), |b| {
             (to_kurbo_rect(b), transform)
         });
-    scene.push_layer(Fill::NonZero, to_peniko_blend(blend_mode), alpha, clip_transform, &clip);
+    scene.push_layer(
+        Fill::NonZero,
+        to_peniko_blend(blend_mode),
+        alpha,
+        clip_transform,
+        &clip,
+    );
+}
+
+/// Fills everything inside the clips with `paint`, for `DrawPaint`.
+///
+/// The fill is a rectangle far larger than any surface in device space, so
+/// only the clips limit it. The brush keeps the local coordinates.
+fn draw_paint(scene: &mut Scene, transform: kurbo::Affine, paint: &Paint) {
+    let e = UNBOUNDED_LAYER_EXTENT;
+    let everything = kurbo::Rect::new(-e, -e, e, e);
+    if let Some(source) = paint_source(paint, Some(transform)) {
+        draw_with_source(
+            scene,
+            kurbo::Affine::IDENTITY,
+            paint,
+            &source,
+            &everything,
+            Style::Fill(Fill::NonZero),
+            None,
+        );
+    }
+}
+
+/// Draws the blurred layers of the shadow of `path`, for `DrawShadow`.
+fn draw_shadow(scene: &mut Scene, transform: kurbo::Affine, path: &Path, color: Color, elevation: f64) {
+    if path.is_empty() {
+        return;
+    }
+    for layer in shadow_layers(path.bounds(), color, elevation) {
+        let blur = BlurShape::rect(to_kurbo_rect(layer.rect).abs());
+        draw_blurred(scene, transform, blur, to_peniko_color(layer.color), layer.sigma);
+    }
 }
 
 /// Pops `count` vello layers.

@@ -32,7 +32,10 @@ impl fmt::Display for PaintError {
                 expected: Some(expected),
                 actual,
             } => write!(f, "image data is {actual} bytes, expected {expected}"),
-            Self::ImageDataLength { expected: None, actual } => {
+            Self::ImageDataLength {
+                expected: None,
+                actual,
+            } => {
                 write!(f, "image data is {actual} bytes, but the image size overflows")
             }
         }

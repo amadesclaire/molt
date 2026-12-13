@@ -137,17 +137,26 @@ impl Canvas {
 
     /// Draws `rect`.
     pub fn draw_rect(&mut self, rect: Rect, paint: &Paint) {
-        self.ops.push(DrawOp::DrawRect { rect, paint: paint.clone() });
+        self.ops.push(DrawOp::DrawRect {
+            rect,
+            paint: paint.clone(),
+        });
     }
 
     /// Draws `rrect`.
     pub fn draw_rrect(&mut self, rrect: RRect, paint: &Paint) {
-        self.ops.push(DrawOp::DrawRRect { rrect, paint: paint.clone() });
+        self.ops.push(DrawOp::DrawRRect {
+            rrect,
+            paint: paint.clone(),
+        });
     }
 
     /// Draws the ellipse inscribed in `rect`.
     pub fn draw_oval(&mut self, rect: Rect, paint: &Paint) {
-        self.ops.push(DrawOp::DrawOval { rect, paint: paint.clone() });
+        self.ops.push(DrawOp::DrawOval {
+            rect,
+            paint: paint.clone(),
+        });
     }
 
     /// Draws a circle. Recorded as a [`DrawOp::DrawOval`] of its bounding square.
@@ -205,7 +214,14 @@ impl Canvas {
 
     /// Draws an arc of the ellipse inscribed in `rect`, Flutter's `drawArc`.
     /// See [`DrawOp::DrawArc`].
-    pub fn draw_arc(&mut self, rect: Rect, start_angle: f64, sweep_angle: f64, use_center: bool, paint: &Paint) {
+    pub fn draw_arc(
+        &mut self,
+        rect: Rect,
+        start_angle: f64,
+        sweep_angle: f64,
+        use_center: bool,
+        paint: &Paint,
+    ) {
         self.ops.push(DrawOp::DrawArc {
             rect,
             start_angle,
