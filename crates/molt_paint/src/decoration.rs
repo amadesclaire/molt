@@ -7,11 +7,7 @@
 
 use molt_core::{BorderRadius, Color, EdgeInsets, Offset, RRect, Radius, Rect, Size};
 
-use crate::{Canvas, Paint, Path, PathEl};
-
-/// How much a blurred [`BoxShadow`]'s alpha is scaled by while blur is
-/// approximated with a solid shape.
-const BLUR_APPROXIMATION_OPACITY: f32 = 0.5;
+use crate::{BlendMode, Canvas, GradientSpec, Paint, Path, PathEl};
 
 /// Whether a border side is drawn.
 ///
@@ -357,14 +353,10 @@ pub enum BoxShape {
 /// A shadow cast by a box.
 ///
 /// Mirrors Flutter's `BoxShadow` (without `blurStyle`, which defaults to
-/// normal). The fields are exactly Flutter's, so callers do not change when
-/// real blur arrives.
-///
-/// Blur is approximated until the display list has a blur op:
-/// [`BoxDecoration::paint`] draws each shadow as a solid shape inflated by
-/// `spread_radius + blur_radius / 2`, and when `blur_radius` is above zero
-/// its alpha is halved. A shadow with no blur is drawn exactly as Flutter
-/// draws it.
+/// normal). [`BoxDecoration::paint`] draws each shadow as Flutter does: the
+/// decoration's shape around the box moved by `offset` and grown by
+/// `spread_radius`, filled with [`to_paint`](Self::to_paint), which blurs it
+/// with [`blur_sigma`](Self::blur_sigma).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxShadow {
     /// The shadow color.
@@ -393,13 +385,22 @@ impl BoxShadow {
     /// The standard deviation of the Gaussian blur this shadow asks for.
     ///
     /// Flutter's `Shadow.convertRadiusToSigma`: `radius * 0.57735 + 0.5`, or
-    /// zero for no blur. This is the value a future blur op will take.
+    /// zero for no blur.
     pub fn blur_sigma(&self) -> f64 {
         if self.blur_radius > 0.0 {
             self.blur_radius * 0.57735 + 0.5
         } else {
             0.0
         }
+    }
+
+    /// The paint the shadow is drawn with, Flutter's `BoxShadow.toPaint`:
+    /// the shadow color, blurred by [`blur_sigma`](Self::blur_sigma) when
+    /// that is above zero.
+    pub fn to_paint(&self) -> Paint {
+        let paint = Paint::fill(self.color);
+        let sigma = self.blur_sigma();
+        if sigma > 0.0 { paint.with_mask_blur(sigma) } else { paint }
     }
 
     /// The rectangle the shadow of a box covering `rect` occupies before
@@ -427,13 +428,22 @@ impl Default for BoxShadow {
 
 /// How to paint a box: background color, border, rounded corners, shadows.
 ///
-/// Mirrors Flutter's `BoxDecoration`, without gradients and images so far.
-/// A `border_radius` only applies to [`BoxShape::Rectangle`]. Flutter
-/// asserts that a circle has none. Here it is ignored.
+/// Mirrors Flutter's `BoxDecoration`, without images so far. A
+/// `border_radius` only applies to [`BoxShape::Rectangle`]. Flutter asserts
+/// that a circle has none. Here it is ignored.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoxDecoration {
     /// The background fill, painted behind the border.
     pub color: Option<Color>,
+    /// A gradient filling the background, resolved against the box.
+    ///
+    /// As in Flutter, the background is one paint: the gradient replaces
+    /// the color's hue, and only `color`'s alpha still applies, scaling the
+    /// gradient.
+    pub gradient: Option<GradientSpec>,
+    /// How the background is combined with what is below it. `None` means
+    /// [`BlendMode::SrcOver`].
+    pub background_blend_mode: Option<BlendMode>,
     /// The border, painted on top of the background.
     pub border: Option<Border>,
     /// Rounded corners for the background, border and shadows of a
@@ -450,6 +460,8 @@ impl BoxDecoration {
     pub const fn new() -> Self {
         Self {
             color: None,
+            gradient: None,
+            background_blend_mode: None,
             border: None,
             border_radius: None,
             box_shadow: Vec::new(),
@@ -460,6 +472,18 @@ impl BoxDecoration {
     /// Returns a copy with a background color.
     pub fn with_color(mut self, color: Color) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// Returns a copy with a background gradient.
+    pub fn with_gradient(mut self, gradient: GradientSpec) -> Self {
+        self.gradient = Some(gradient);
+        self
+    }
+
+    /// Returns a copy whose background is combined with `mode`.
+    pub fn with_background_blend_mode(mut self, mode: BlendMode) -> Self {
+        self.background_blend_mode = Some(mode);
         self
     }
 
@@ -507,6 +531,13 @@ impl BoxDecoration {
     /// when there is a non-zero `border_radius`, or a circle centered in the
     /// rectangle whose diameter is its shorter side.
     ///
+    /// A shadow is the shape around `rect` moved by its offset and grown by
+    /// its spread (the corner radii stay as they are, as in Flutter), filled
+    /// with [`BoxShadow::to_paint`]. The background is painted when there is
+    /// a color or a gradient, with one paint: the color (opaque black when
+    /// only a gradient is given), the gradient resolved against `rect` as
+    /// its shader, and the background blend mode.
+    ///
     /// The border follows Flutter's `Border.paint`, always inside `rect`:
     ///
     /// - a uniform border on a rectangle is the rectangle deflated by half
@@ -531,16 +562,10 @@ impl BoxDecoration {
     /// counts as zero width when the other sides are mitered against it.
     pub fn paint(&self, canvas: &mut Canvas, rect: Rect) {
         for shadow in &self.box_shadow {
-            let bounds = shadow.bounds(rect).inflate(shadow.blur_radius / 2.0);
-            let color = if shadow.blur_radius > 0.0 {
-                shadow.color.scale_alpha(BLUR_APPROXIMATION_OPACITY)
-            } else {
-                shadow.color
-            };
-            self.paint_box(canvas, bounds, &Paint::fill(color));
+            self.paint_box(canvas, shadow.bounds(rect), &shadow.to_paint());
         }
-        if let Some(color) = self.color {
-            self.paint_box(canvas, rect, &Paint::fill(color));
+        if let Some(paint) = self.background_paint(rect) {
+            self.paint_box(canvas, rect, &paint);
         }
         if let Some(border) = &self.border {
             border.paint(canvas, rect, self.shape, self.effective_radius());
@@ -579,6 +604,23 @@ impl BoxDecoration {
             (BoxShape::Rectangle, None) => path.add_rect(rect),
         };
         path
+    }
+
+    /// The paint for the background of a box covering `rect`, Flutter's
+    /// `_getBackgroundPaint`, or `None` when there is neither a color nor a
+    /// gradient.
+    fn background_paint(&self, rect: Rect) -> Option<Paint> {
+        if self.color.is_none() && self.gradient.is_none() {
+            return None;
+        }
+        let mut paint = Paint::fill(self.color.unwrap_or(Color::BLACK));
+        if let Some(gradient) = &self.gradient {
+            paint = paint.with_shader(gradient.resolve(rect));
+        }
+        if let Some(mode) = self.background_blend_mode {
+            paint = paint.with_blend_mode(mode);
+        }
+        Some(paint)
     }
 
     /// The corner radii that apply: none for circles and zero radii.
@@ -1134,15 +1176,15 @@ mod tests {
         assert_eq!(
             record(&d, RECT),
             vec![
-                // No blur: exactly Flutter's shadow, offset and spread.
+                // No blur: offset and spread, no mask blur.
                 DrawOp::DrawRect {
                     rect: Rect::from_ltrb(1.0, 2.0, 103.0, 54.0),
                     paint: Paint::fill(Color::BLACK.with_alpha(0.5)),
                 },
-                // Blur 4: grown by 2 and drawn at half the alpha.
+                // Blur radius 4: the box itself, blurred by Flutter's sigma.
                 DrawOp::DrawRect {
-                    rect: Rect::from_ltrb(-2.0, -2.0, 102.0, 52.0),
-                    paint: Paint::fill(Color::BLACK.with_alpha(0.25)),
+                    rect: RECT,
+                    paint: Paint::fill(Color::BLACK.with_alpha(0.5)).with_mask_blur(4.0 * 0.57735 + 0.5),
                 },
                 DrawOp::DrawRect {
                     rect: RECT,
@@ -1176,6 +1218,83 @@ mod tests {
             vec![DrawOp::DrawOval {
                 rect: Rect::from_ltrb(23.0, 2.0, 77.0, 56.0),
                 paint: Paint::fill(Color::BLACK),
+            }]
+        );
+    }
+
+    #[test]
+    fn blurred_shadows_follow_rrect_and_circle() {
+        let shadow = BoxShadow::new(Color::BLACK, Offset::new(3.0, 4.0), 10.0, 2.0);
+        let blurred = Paint::fill(Color::BLACK).with_mask_blur(10.0 * 0.57735 + 0.5);
+        let rounded = BoxDecoration::new()
+            .with_shadow(shadow)
+            .with_border_radius(BorderRadius::circular(8.0));
+        assert_eq!(
+            record(&rounded, RECT),
+            vec![DrawOp::DrawRRect {
+                rrect: RRect::from_rect_and_radius(Rect::from_ltrb(1.0, 2.0, 105.0, 56.0), Radius::circular(8.0)),
+                paint: blurred.clone(),
+            }]
+        );
+        let circle = BoxDecoration::new()
+            .with_shadow(shadow)
+            .with_shape(BoxShape::Circle);
+        assert_eq!(
+            record(&circle, RECT),
+            vec![DrawOp::DrawOval {
+                rect: Rect::from_ltrb(26.0, 2.0, 80.0, 56.0),
+                paint: blurred,
+            }]
+        );
+    }
+
+    #[test]
+    fn box_shadow_paint() {
+        assert_eq!(BoxShadow::default().to_paint(), Paint::fill(Color::BLACK));
+        let soft = BoxShadow::new(Color::RED, Offset::ZERO, 2.0, 0.0);
+        assert_eq!(soft.to_paint(), Paint::fill(Color::RED).with_mask_blur(2.0 * 0.57735 + 0.5));
+    }
+
+    #[test]
+    fn gradient_background_is_one_paint() {
+        let spec = GradientSpec::linear(
+            molt_core::Alignment::TOP_CENTER,
+            molt_core::Alignment::BOTTOM_CENTER,
+            &[Color::RED, Color::BLUE],
+        );
+        let d = BoxDecoration::new().with_gradient(spec.clone());
+        assert_eq!(
+            record(&d, RECT),
+            vec![DrawOp::DrawRect {
+                rect: RECT,
+                paint: Paint::fill(Color::BLACK).with_shader(spec.resolve(RECT)),
+            }]
+        );
+        // The color's alpha stays, the blend mode applies, and the gradient
+        // is resolved against the circle's box, not the circle.
+        let d = BoxDecoration::new()
+            .with_color(Color::WHITE.with_alpha(0.5))
+            .with_gradient(spec.clone())
+            .with_background_blend_mode(BlendMode::Multiply)
+            .with_shape(BoxShape::Circle);
+        assert_eq!(
+            record(&d, RECT),
+            vec![DrawOp::DrawOval {
+                rect: Rect::from_ltrb(25.0, 0.0, 75.0, 50.0),
+                paint: Paint::fill(Color::WHITE.with_alpha(0.5))
+                    .with_shader(spec.resolve(RECT))
+                    .with_blend_mode(BlendMode::Multiply),
+            }]
+        );
+        // A blend mode alone paints nothing without a color or gradient.
+        let nothing = BoxDecoration::new().with_background_blend_mode(BlendMode::Multiply);
+        assert!(record(&nothing, RECT).is_empty());
+        let colored = nothing.with_color(Color::RED);
+        assert_eq!(
+            record(&colored, RECT),
+            vec![DrawOp::DrawRect {
+                rect: RECT,
+                paint: Paint::fill(Color::RED).with_blend_mode(BlendMode::Multiply),
             }]
         );
     }

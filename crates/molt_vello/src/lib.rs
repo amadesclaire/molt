@@ -31,23 +31,61 @@
 //! # Paint mapping
 //!
 //! - Fills use the nonzero fill rule.
-//! - Strokes use the paint's width with Flutter's default style: miter
-//!   joins with a miter limit of 4 and butt caps. ([`kurbo::Stroke::new`]
-//!   alone would give round joins and caps.) A stroke width of zero or less is a hairline, drawn one
-//!   device pixel wide: the width is divided by the current transform's
-//!   scale, estimated as `sqrt(|determinant|)`.
+//! - Strokes use the paint's width, cap, join and miter limit (Flutter's
+//!   defaults are butt caps and miter joins with a limit of 4). A stroke
+//!   width of zero or less is a hairline, drawn one device pixel wide: the
+//!   width is divided by the current transform's scale, estimated as
+//!   `sqrt(|determinant|)`.
 //! - Lines are always stroked, whatever the paint style.
+//! - A [`Gradient`] shader becomes a [`peniko::Gradient`] brush (see
+//!   [`to_peniko_gradient`]) with the gradient's transform as the brush
+//!   transform. The paint color's alpha scales it.
+//! - A blend mode other than [`BlendMode::SrcOver`] wraps the draw in a
+//!   vello layer with that blend (see [`to_peniko_blend`]). Modes that
+//!   change the destination where the source is transparent (clear, src,
+//!   src-in, dst-in, src-out, dst-atop) clip that layer to the drawn shape
+//!   itself, so they only act where the shape is, as in Flutter. The others
+//!   clip to the shape's bounding box. vello blends a layer with the
+//!   content of the enclosing layer, and a clip is a layer, so a blend
+//!   inside a clip sees only what was drawn inside that clip
+//!   ([vello#1198](https://github.com/linebender/vello/issues/1198)).
+//! - [`Paint::mask_blur_sigma`] on a fill is drawn with
+//!   [`Scene::draw_blurred_rounded_rect_in`], vello's only blur: exact for
+//!   rectangles, rounded rectangles with one circular radius, and circles.
+//!   Rounded rectangles with mixed or elliptical corners use the average
+//!   radius, ovals that are not circles become a blurred stadium (radius
+//!   half the shorter side), and paths, arcs and DRRects become their
+//!   blurred bounding box. The blur is drawn with the paint color, or with
+//!   the average stop color of a gradient shader. Blurred strokes, lines,
+//!   glyphs and images are drawn sharp.
+//! - Images are drawn with an image brush, built once per
+//!   [`Image::id`] and cached in the [`SceneEncoder`]. Pixels are RGBA8
+//!   with straight alpha. [`FilterQuality::None`] samples the nearest
+//!   pixel, `Low` and `Medium` sample bilinearly and `High` bicubically.
+//!   The paint color's alpha scales the image.
+//! - [`DrawOp::DrawPaint`] fills a rectangle far larger than any surface in
+//!   device space, so only the clips limit it. A gradient keeps its local
+//!   coordinates.
+//! - [`DrawOp::DrawShadow`] draws the blurred rectangles of
+//!   [`molt_paint::shadow_layers`].
 //! - [`Paint::anti_alias`] is ignored. vello always anti-aliases and cannot
 //!   turn it off per shape.
 
 use std::collections::HashMap;
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use molt_core::{Affine, Color, RRect, Rect};
-use molt_paint::{DisplayList, DrawOp, FontBlob, GlyphRun, Paint, Path, PathEl};
+use molt_paint::{
+    BlendMode, DisplayList, DrawOp, FilterQuality, FontBlob, GlyphRun, Gradient, Image, Paint, Path, PathEl,
+    Shader, StrokeCap, StrokeJoin, TileMode, shadow_layers,
+};
 use vello::Scene;
 use vello::kurbo::{self, BezPath, Cap, Ellipse, Join, Line, Point, RoundedRect, Shape, Stroke};
-use vello::peniko::{self, BlendMode, Blob, Fill, FontData};
+use vello::peniko::{
+    self, Blob, Brush, Compose, Extend, Fill, FontData, ImageAlphaType, ImageBrush, ImageData, ImageFormat,
+    ImageQuality, ImageSampler, InterpolationAlphaSpace, Mix,
+};
 
 /// Half the side of the clip used for a `SaveLayer` without bounds, in
 /// device pixels. Far larger than any real surface, small enough that `f32`
@@ -151,27 +189,390 @@ fn hairline_width(transform: kurbo::Affine) -> f64 {
     }
 }
 
-/// The kurbo stroke for `paint` under `transform`: Flutter's defaults of
-/// miter joins (limit 4) and butt caps.
+/// The kurbo stroke for `paint` under `transform`: the paint's width, cap,
+/// join and miter limit.
 fn stroke_style(paint: &Paint, transform: kurbo::Affine) -> Stroke {
     let width = if paint.stroke_width > 0.0 {
         paint.stroke_width
     } else {
         hairline_width(transform)
     };
+    let join = match paint.stroke_join {
+        StrokeJoin::Miter => Join::Miter,
+        StrokeJoin::Round => Join::Round,
+        StrokeJoin::Bevel => Join::Bevel,
+    };
+    let cap = match paint.stroke_cap {
+        StrokeCap::Butt => Cap::Butt,
+        StrokeCap::Round => Cap::Round,
+        StrokeCap::Square => Cap::Square,
+    };
     Stroke::new(width)
-        .with_join(Join::Miter)
-        .with_miter_limit(4.0)
-        .with_caps(Cap::Butt)
+        .with_join(join)
+        .with_miter_limit(paint.stroke_miter_limit)
+        .with_caps(cap)
 }
 
-/// Fills or strokes `shape` according to `paint`.
-fn draw_shape(scene: &mut Scene, transform: kurbo::Affine, paint: &Paint, shape: &impl Shape) {
-    let color = to_peniko_color(paint.color);
+/// Maps a molt [`BlendMode`] to vello's mix and compose pair.
+///
+/// The Porter-Duff modes map to [`Compose`] with [`Mix::Normal`], the
+/// separable and non-separable modes to [`Mix`] with [`Compose::SrcOver`].
+/// vello has no counterpart of Flutter's `modulate`, which multiplies alpha
+/// too: it maps to [`Mix::Multiply`], which matches it where both colors
+/// are opaque. [`BlendMode::Plus`] is [`Compose::Plus`].
+pub fn to_peniko_blend(mode: BlendMode) -> peniko::BlendMode {
+    let compose = |c| peniko::BlendMode::new(Mix::Normal, c);
+    let mix = |m| peniko::BlendMode::new(m, Compose::SrcOver);
+    match mode {
+        BlendMode::Clear => compose(Compose::Clear),
+        BlendMode::Src => compose(Compose::Copy),
+        BlendMode::Dst => compose(Compose::Dest),
+        BlendMode::SrcOver => compose(Compose::SrcOver),
+        BlendMode::DstOver => compose(Compose::DestOver),
+        BlendMode::SrcIn => compose(Compose::SrcIn),
+        BlendMode::DstIn => compose(Compose::DestIn),
+        BlendMode::SrcOut => compose(Compose::SrcOut),
+        BlendMode::DstOut => compose(Compose::DestOut),
+        BlendMode::SrcATop => compose(Compose::SrcAtop),
+        BlendMode::DstATop => compose(Compose::DestAtop),
+        BlendMode::Xor => compose(Compose::Xor),
+        BlendMode::Plus => compose(Compose::Plus),
+        BlendMode::Modulate | BlendMode::Multiply => mix(Mix::Multiply),
+        BlendMode::Screen => mix(Mix::Screen),
+        BlendMode::Overlay => mix(Mix::Overlay),
+        BlendMode::Darken => mix(Mix::Darken),
+        BlendMode::Lighten => mix(Mix::Lighten),
+        BlendMode::ColorDodge => mix(Mix::ColorDodge),
+        BlendMode::ColorBurn => mix(Mix::ColorBurn),
+        BlendMode::HardLight => mix(Mix::HardLight),
+        BlendMode::SoftLight => mix(Mix::SoftLight),
+        BlendMode::Difference => mix(Mix::Difference),
+        BlendMode::Exclusion => mix(Mix::Exclusion),
+        BlendMode::Hue => mix(Mix::Hue),
+        BlendMode::Saturation => mix(Mix::Saturation),
+        BlendMode::Color => mix(Mix::Color),
+        BlendMode::Luminosity => mix(Mix::Luminosity),
+    }
+}
+
+/// Converts a molt [`Gradient`] to a [`peniko::Gradient`], with every stop's
+/// alpha scaled by `alpha`.
+///
+/// Returns `None` when the gradient has no stops, and nothing should be
+/// drawn. Stop offsets are clamped to `0..=1` and made non-decreasing, as
+/// Skia does. Colors are interpolated in sRGB with straight alpha, as in
+/// Flutter. A single stop gives a gradient of one flat color.
+///
+/// [`TileMode::Clamp`], [`Repeated`](TileMode::Repeated) and
+/// [`Mirror`](TileMode::Mirror) map to [`Extend::Pad`], [`Extend::Repeat`]
+/// and [`Extend::Reflect`]. peniko has no decal mode, so
+/// [`TileMode::Decal`] pads with fully transparent stops placed at offsets
+/// `0` and `1`, which ends the gradient sharply at both ends.
+pub fn to_peniko_gradient(gradient: &Gradient, alpha: f32) -> Option<peniko::Gradient> {
+    let mut stops: Vec<(f32, peniko::Color)> = Vec::with_capacity(gradient.stops().len() + 4);
+    let mut last = 0.0_f32;
+    for stop in gradient.stops().iter() {
+        let offset = narrow(stop.offset.clamp(0.0, 1.0)).max(last);
+        last = offset;
+        stops.push((offset, to_peniko_color(stop.color.scale_alpha(alpha))));
+    }
+    let (&(first_offset, first), &(last_offset, last_color)) = (stops.first()?, stops.last()?);
+    if stops.len() == 1 {
+        stops.push((1.0, first));
+    }
+    let extend = match gradient.tile_mode() {
+        TileMode::Clamp => Extend::Pad,
+        TileMode::Repeated => Extend::Repeat,
+        TileMode::Mirror => Extend::Reflect,
+        TileMode::Decal => {
+            // Inside 0..=1 the end colors still continue to the ends.
+            if first_offset > 0.0 {
+                stops.insert(0, (0.0, first));
+            }
+            if last_offset < 1.0 {
+                stops.push((1.0, last_color));
+            }
+            stops.insert(0, (0.0, first.with_alpha(0.0)));
+            stops.push((1.0, last_color.with_alpha(0.0)));
+            Extend::Pad
+        }
+    };
+    let base = match gradient {
+        Gradient::Linear { from, to, .. } => peniko::Gradient::new_linear(to_kurbo_point(*from), to_kurbo_point(*to)),
+        Gradient::Radial {
+            center,
+            radius,
+            focal: None,
+            ..
+        } => peniko::Gradient::new_radial(to_kurbo_point(*center), narrow(*radius)),
+        Gradient::Radial {
+            center,
+            radius,
+            focal: Some(focal),
+            focal_radius,
+            ..
+        } => peniko::Gradient::new_two_point_radial(
+            to_kurbo_point(*focal),
+            narrow(*focal_radius),
+            to_kurbo_point(*center),
+            narrow(*radius),
+        ),
+        Gradient::Sweep {
+            center,
+            start_angle,
+            end_angle,
+            ..
+        } => peniko::Gradient::new_sweep(to_kurbo_point(*center), narrow(*start_angle), narrow(*end_angle)),
+    };
+    Some(
+        base.with_extend(extend)
+            .with_interpolation_alpha_space(InterpolationAlphaSpace::Unpremultiplied)
+            .with_stops(stops.as_slice()),
+    )
+}
+
+/// Narrows to `f32` for vello, which stores gradient geometry and stops in
+/// single precision.
+#[allow(clippy::cast_possible_truncation)]
+fn narrow(value: f64) -> f32 {
+    value as f32
+}
+
+/// The brush for `paint` and its transform relative to the shape's
+/// transform, or `None` when nothing should be drawn.
+///
+/// `brush_base` maps the paint's local coordinates into the coordinates of
+/// the shape, for draws whose shape is not in local coordinates.
+fn paint_brush(paint: &Paint, brush_base: Option<kurbo::Affine>) -> Option<(Brush, Option<kurbo::Affine>)> {
+    match &paint.shader {
+        None => Some((Brush::Solid(to_peniko_color(paint.color)), None)),
+        Some(Shader::Gradient(gradient)) => {
+            let brush = to_peniko_gradient(gradient, paint.color.a.clamp(0.0, 1.0))?;
+            let local = gradient.transform().map(to_kurbo_affine);
+            let transform = match (brush_base, local) {
+                (Some(base), Some(local)) => Some(base * local),
+                (base, local) => base.or(local),
+            };
+            Some((Brush::Gradient(brush), transform))
+        }
+    }
+}
+
+/// The color a blurred fill is drawn with: the paint color, or the average
+/// stop color of a gradient scaled by the paint color's alpha.
+fn blur_color(paint: &Paint) -> peniko::Color {
+    let Some(Shader::Gradient(gradient)) = &paint.shader else {
+        return to_peniko_color(paint.color);
+    };
+    let stops = gradient.stops();
+    if stops.is_empty() {
+        return peniko::Color::TRANSPARENT;
+    }
+    let mut sum = [0.0_f32; 4];
+    for stop in stops.iter() {
+        let c = stop.color;
+        for (acc, v) in sum.iter_mut().zip([c.r, c.g, c.b, c.a]) {
+            *acc += v;
+        }
+    }
+    let n = narrow(index_to_f64(stops.len()));
+    let [r, g, b, a] = sum.map(|v| v / n);
+    to_peniko_color(Color::new(r, g, b, a * paint.color.a))
+}
+
+/// Converts a count to `f64`. Counts here are tiny.
+#[allow(clippy::cast_precision_loss)]
+fn index_to_f64(i: usize) -> f64 {
+    i as f64
+}
+
+/// Whether a shape is filled with a fill rule or stroked with the paint's
+/// stroke style.
+#[derive(Clone, Copy, Debug)]
+enum Style {
+    Fill(Fill),
+    Stroke,
+}
+
+/// The rounded rectangle a blurred fill is drawn as.
+#[derive(Clone, Copy, Debug)]
+struct BlurShape {
+    rect: kurbo::Rect,
+    radius: f64,
+}
+
+impl BlurShape {
+    /// A blurred rectangle with square corners.
+    fn rect(rect: kurbo::Rect) -> Self {
+        Self { rect, radius: 0.0 }
+    }
+
+    /// The blurred stand-in for the ellipse inscribed in `rect`: exact for
+    /// circles, a stadium otherwise.
+    fn oval(rect: kurbo::Rect) -> Self {
+        let rect = rect.abs();
+        Self {
+            rect,
+            radius: rect.width().min(rect.height()) / 2.0,
+        }
+    }
+
+    /// The blurred stand-in for `rrect`: its average corner radius.
+    fn rrect(rrect: RRect) -> Self {
+        let rect = to_kurbo_rect(rrect.rect).abs();
+        let corners = [
+            rrect.top_left,
+            rrect.top_right,
+            rrect.bottom_right,
+            rrect.bottom_left,
+        ];
+        let sum: f64 = corners.iter().map(|r| r.x.max(0.0) + r.y.max(0.0)).sum();
+        let radius = (sum / 8.0).min(rect.width().min(rect.height()) / 2.0);
+        Self { rect, radius }
+    }
+}
+
+/// Draws `shape` with `paint`: filled or stroked as `style` says, with the
+/// paint's brush, blend mode and, for fills with a `blur` stand-in, mask
+/// blur.
+fn draw_shape(
+    scene: &mut Scene,
+    transform: kurbo::Affine,
+    paint: &Paint,
+    shape: &impl Shape,
+    style: Style,
+    blur: Option<BlurShape>,
+) {
+    let Some((brush, brush_transform)) = paint_brush(paint, None) else {
+        return;
+    };
+    draw_with_brush(scene, transform, paint, &brush, brush_transform, shape, style, blur);
+}
+
+/// [`draw_shape`] with an explicit brush.
+#[allow(clippy::too_many_arguments)]
+fn draw_with_brush(
+    scene: &mut Scene,
+    transform: kurbo::Affine,
+    paint: &Paint,
+    brush: &Brush,
+    brush_transform: Option<kurbo::Affine>,
+    shape: &impl Shape,
+    style: Style,
+    blur: Option<BlurShape>,
+) {
+    let blend = to_peniko_blend(paint.blend_mode);
+    let layered = paint.blend_mode != BlendMode::SrcOver;
+    match (style, paint.effective_blur_sigma(), blur) {
+        (Style::Fill(_), Some(sigma), Some(blur)) => {
+            let extent = blur.rect.inflate(3.0 * sigma, 3.0 * sigma);
+            if layered {
+                scene.push_layer(Fill::NonZero, blend, 1.0, transform, &extent);
+            }
+            scene.draw_blurred_rounded_rect_in(
+                &extent,
+                transform,
+                blur.rect,
+                blur_color(paint),
+                blur.radius,
+                sigma,
+                false,
+            );
+        }
+        (Style::Fill(rule), ..) => {
+            if layered {
+                if blend.is_destructive() {
+                    scene.push_layer(rule, blend, 1.0, transform, shape);
+                } else {
+                    scene.push_layer(Fill::NonZero, blend, 1.0, transform, &shape.bounding_box());
+                }
+            }
+            scene.fill(rule, transform, brush, brush_transform, shape);
+        }
+        (Style::Stroke, ..) => {
+            let stroke = stroke_style(paint, transform);
+            if layered {
+                if blend.is_destructive() {
+                    scene.push_layer(&stroke, blend, 1.0, transform, shape);
+                } else {
+                    // Miters reach at most `miter_limit` half widths out and
+                    // square caps `sqrt(2)` half widths.
+                    let reach = stroke.width / 2.0 * stroke.miter_limit.max(2.0) + 1.0;
+                    let bounds = shape.bounding_box().inflate(reach, reach);
+                    scene.push_layer(Fill::NonZero, blend, 1.0, transform, &bounds);
+                }
+            }
+            scene.stroke(&stroke, transform, brush, brush_transform, shape);
+        }
+    }
+    if layered {
+        scene.pop_layer();
+    }
+}
+
+/// The style a paint asks for: fill with the nonzero rule, or stroke.
+fn style_of(paint: &Paint) -> Style {
     if paint.is_stroke() {
-        scene.stroke(&stroke_style(paint, transform), transform, color, None, shape);
+        Style::Stroke
     } else {
-        scene.fill(Fill::NonZero, transform, color, None, shape);
+        Style::Fill(Fill::NonZero)
+    }
+}
+
+/// The outline of an arc of the ellipse inscribed in `rect`, as Flutter's
+/// `drawArc` draws it. See [`DrawOp::DrawArc`].
+pub fn arc_path(rect: Rect, start_angle: f64, sweep_angle: f64, use_center: bool) -> BezPath {
+    let bounds = to_kurbo_rect(rect).abs();
+    let center = bounds.center();
+    let radii = kurbo::Vec2::new(bounds.width() / 2.0, bounds.height() / 2.0);
+    if sweep_angle.abs() >= TAU && !use_center {
+        // kurbo's ellipse outline is not closed, which would leave a seam
+        // in a stroke.
+        let mut path = Ellipse::from_rect(bounds).to_path(1e-3);
+        if path.elements().last() != Some(&kurbo::PathEl::ClosePath) {
+            path.close_path();
+        }
+        return path;
+    }
+    let sweep = sweep_angle.clamp(-TAU, TAU);
+    let arc = kurbo::Arc::new(center, radii, start_angle, sweep, 0.0);
+    let start = center + kurbo::Vec2::new(radii.x * start_angle.cos(), radii.y * start_angle.sin());
+    let mut path = BezPath::new();
+    if use_center {
+        path.move_to(center);
+        path.line_to(start);
+    } else {
+        path.move_to(start);
+    }
+    for el in arc.append_iter(1e-3) {
+        path.push(el);
+    }
+    if use_center {
+        path.close_path();
+    }
+    path
+}
+
+/// The area between `outer` and `inner`, filled with the even-odd rule.
+fn drrect_path(outer: RRect, inner: RRect) -> BezPath {
+    let mut path = Path::new();
+    path.add_rrect(outer);
+    path.add_rrect(inner);
+    to_bez_path(&path)
+}
+
+/// Whether `inner` lies inside `outer`, the condition for `drawDRRect` to
+/// draw anything. Compares the bounding rectangles, as Skia does first.
+fn rect_contains(outer: Rect, inner: Rect) -> bool {
+    inner.left >= outer.left && inner.top >= outer.top && inner.right <= outer.right && inner.bottom <= outer.bottom
+}
+
+/// Maps a [`FilterQuality`] to vello's image quality.
+pub fn to_image_quality(quality: FilterQuality) -> ImageQuality {
+    match quality {
+        FilterQuality::None => ImageQuality::Low,
+        FilterQuality::Low | FilterQuality::Medium => ImageQuality::Medium,
+        FilterQuality::High => ImageQuality::High,
     }
 }
 
@@ -184,16 +585,21 @@ struct Frame {
     layers: usize,
 }
 
-/// Plays display lists into vello scenes, caching fonts across calls.
+/// Plays display lists into vello scenes, caching fonts and images across
+/// calls.
 ///
 /// Each [`FontBlob`] is turned into a [`FontData`] once and kept, keyed by
-/// [`FontBlob::id`]. The cached [`Blob`] keeps a stable id across frames,
-/// which vello's glyph cache relies on. Keep one encoder for the life of a
-/// window and call [`clear_font_cache`](Self::clear_font_cache) if fonts are
+/// [`FontBlob::id`]. Each [`Image`] is turned into an [`ImageData`] once,
+/// keyed by [`Image::id`]. The cached [`Blob`]s keep stable ids across
+/// frames, which vello's glyph cache and image atlas rely on. Keep one
+/// encoder for the life of a window and call
+/// [`clear_font_cache`](Self::clear_font_cache) or
+/// [`clear_image_cache`](Self::clear_image_cache) if fonts or images are
 /// dropped for good.
 #[derive(Clone, Debug, Default)]
 pub struct SceneEncoder {
     fonts: HashMap<u64, FontData>,
+    images: HashMap<u64, ImageData>,
 }
 
 impl SceneEncoder {
@@ -221,6 +627,16 @@ impl SceneEncoder {
         self.fonts.len()
     }
 
+    /// Drops every cached image.
+    pub fn clear_image_cache(&mut self) {
+        self.images.clear();
+    }
+
+    /// Number of images in the cache.
+    pub fn cached_image_count(&self) -> usize {
+        self.images.len()
+    }
+
     /// Plays `list` with its own frame stack starting at `base`, then pops
     /// every layer it left open.
     fn play(&mut self, list: &DisplayList, scene: &mut Scene, base: kurbo::Affine) {
@@ -246,8 +662,12 @@ impl SceneEncoder {
         let transform = top.transform;
         match op {
             DrawOp::Save => stack.push(Frame { transform, layers: 0 }),
-            DrawOp::SaveLayer { bounds, opacity } => {
-                push_alpha_layer(scene, transform, *bounds, *opacity);
+            DrawOp::SaveLayer {
+                bounds,
+                opacity,
+                blend_mode,
+            } => {
+                push_alpha_layer(scene, transform, *bounds, *opacity, *blend_mode);
                 stack.push(Frame { transform, layers: 1 });
             }
             DrawOp::Restore => {
@@ -273,27 +693,160 @@ impl SceneEncoder {
                 scene.push_clip_layer(Fill::NonZero, transform, &to_bez_path(path));
                 top.layers += 1;
             }
-            DrawOp::DrawRect { rect, paint } => draw_shape(scene, transform, paint, &to_kurbo_rect(*rect)),
-            DrawOp::DrawRRect { rrect, paint } => match to_kurbo_rrect(*rrect) {
-                KurboRRect::Rounded(shape) => draw_shape(scene, transform, paint, &shape),
-                KurboRRect::Path(shape) => draw_shape(scene, transform, paint, &shape),
-            },
+            DrawOp::DrawRect { rect, paint } => {
+                let rect = to_kurbo_rect(*rect);
+                let blur = Some(BlurShape::rect(rect.abs()));
+                draw_shape(scene, transform, paint, &rect, style_of(paint), blur);
+            }
+            DrawOp::DrawRRect { rrect, paint } => {
+                let blur = Some(BlurShape::rrect(*rrect));
+                match to_kurbo_rrect(*rrect) {
+                    KurboRRect::Rounded(shape) => draw_shape(scene, transform, paint, &shape, style_of(paint), blur),
+                    KurboRRect::Path(shape) => draw_shape(scene, transform, paint, &shape, style_of(paint), blur),
+                }
+            }
             DrawOp::DrawOval { rect, paint } => {
-                let ellipse = Ellipse::from_rect(to_kurbo_rect(*rect));
-                draw_shape(scene, transform, paint, &ellipse);
+                let rect = to_kurbo_rect(*rect);
+                let blur = Some(BlurShape::oval(rect));
+                draw_shape(scene, transform, paint, &Ellipse::from_rect(rect), style_of(paint), blur);
             }
             DrawOp::DrawLine { p1, p2, paint } => {
                 let line = Line::new(to_kurbo_point(*p1), to_kurbo_point(*p2));
-                let color = to_peniko_color(paint.color);
-                scene.stroke(&stroke_style(paint, transform), transform, color, None, &line);
+                draw_shape(scene, transform, paint, &line, Style::Stroke, None);
             }
-            DrawOp::DrawPath { path, paint } => draw_shape(scene, transform, paint, &to_bez_path(path)),
+            DrawOp::DrawPath { path, paint } => {
+                let bez = to_bez_path(path);
+                let blur = Some(BlurShape::rect(bez.bounding_box()));
+                draw_shape(scene, transform, paint, &bez, style_of(paint), blur);
+            }
+            DrawOp::DrawPaint { paint } => {
+                // In device space, so only the clips limit it. The brush
+                // keeps the local coordinates.
+                let e = UNBOUNDED_LAYER_EXTENT;
+                let everything = kurbo::Rect::new(-e, -e, e, e);
+                if let Some((brush, brush_transform)) = paint_brush(paint, Some(transform)) {
+                    draw_with_brush(
+                        scene,
+                        kurbo::Affine::IDENTITY,
+                        paint,
+                        &brush,
+                        brush_transform,
+                        &everything,
+                        Style::Fill(Fill::NonZero),
+                        None,
+                    );
+                }
+            }
+            DrawOp::DrawDRRect { outer, inner, paint } => {
+                if rect_contains(outer.rect, inner.rect) {
+                    let path = drrect_path(*outer, *inner);
+                    let blur = Some(BlurShape::rect(path.bounding_box()));
+                    let style = if paint.is_stroke() {
+                        Style::Stroke
+                    } else {
+                        Style::Fill(Fill::EvenOdd)
+                    };
+                    draw_shape(scene, transform, paint, &path, style, blur);
+                }
+            }
+            DrawOp::DrawArc {
+                rect,
+                start_angle,
+                sweep_angle,
+                use_center,
+                paint,
+            } => {
+                let path = arc_path(*rect, *start_angle, *sweep_angle, *use_center);
+                let blur = Some(BlurShape::rect(path.bounding_box()));
+                draw_shape(scene, transform, paint, &path, style_of(paint), blur);
+            }
+            DrawOp::DrawShadow {
+                path, color, elevation, ..
+            } => {
+                if !path.is_empty() {
+                    for layer in shadow_layers(path.bounds(), *color, *elevation) {
+                        let rect = to_kurbo_rect(layer.rect).abs();
+                        let reach = 3.0 * layer.sigma;
+                        scene.draw_blurred_rounded_rect_in(
+                            &rect.inflate(reach, reach),
+                            transform,
+                            rect,
+                            to_peniko_color(layer.color),
+                            0.0,
+                            layer.sigma,
+                            false,
+                        );
+                    }
+                }
+            }
+            DrawOp::DrawImage { image, offset, paint } => {
+                let dst = image.bounds().shift(*offset);
+                self.draw_image(scene, transform, image, image.bounds(), dst, paint);
+            }
+            DrawOp::DrawImageRect { image, src, dst, paint } => {
+                self.draw_image(scene, transform, image, *src, *dst, paint);
+            }
             DrawOp::DrawGlyphRun { run, origin, paint } => {
                 let at = transform * kurbo::Affine::translate((origin.dx, origin.dy));
                 self.draw_glyph_run(scene, run, at, paint);
             }
             DrawOp::DrawDisplayList(nested) => self.play(nested, scene, transform),
         }
+    }
+
+    /// Draws the `src` part of `image` scaled into `dst`.
+    fn draw_image(
+        &mut self,
+        scene: &mut Scene,
+        transform: kurbo::Affine,
+        image: &Image,
+        src: Rect,
+        dst: Rect,
+        paint: &Paint,
+    ) {
+        if image.width() == 0 || image.height() == 0 || src.width() == 0.0 || src.height() == 0.0 {
+            return;
+        }
+        let sampler = ImageSampler::new()
+            .with_extend(Extend::Pad)
+            .with_quality(to_image_quality(paint.filter_quality))
+            .with_alpha(if paint.color.a.is_nan() {
+                1.0
+            } else {
+                paint.color.a.clamp(0.0, 1.0)
+            });
+        let brush = Brush::Image(ImageBrush {
+            image: self.image(image).clone(),
+            sampler,
+        });
+        // Image pixels to local coordinates: `src` lands on `dst`.
+        let brush_transform = kurbo::Affine::translate((dst.left, dst.top))
+            * kurbo::Affine::scale_non_uniform(dst.width() / src.width(), dst.height() / src.height())
+            * kurbo::Affine::translate((-src.left, -src.top));
+        draw_with_brush(
+            scene,
+            transform,
+            paint,
+            &brush,
+            Some(brush_transform),
+            &to_kurbo_rect(dst),
+            Style::Fill(Fill::NonZero),
+            None,
+        );
+    }
+
+    /// The cached vello image for `image`, created on first use.
+    fn image(&mut self, image: &Image) -> &ImageData {
+        self.images.entry(image.id()).or_insert_with(|| {
+            let bytes: Arc<[u8]> = Arc::clone(image.data());
+            ImageData {
+                data: Blob::new(Arc::new(bytes)),
+                format: ImageFormat::Rgba8,
+                alpha_type: ImageAlphaType::Alpha,
+                width: image.width(),
+                height: image.height(),
+            }
+        })
     }
 
     /// Draws `run` with its origin mapped by `transform`.
@@ -395,12 +948,19 @@ fn looks_like_font(data: &[u8], index: u32) -> bool {
     directory_end.is_some_and(|end| end <= data.len())
 }
 
-/// Pushes the alpha layer for a `SaveLayer`.
+/// Pushes the layer for a `SaveLayer`, composited with `opacity` and
+/// `blend_mode`.
 ///
 /// The layer is clipped to `bounds` (in local coordinates) when given, and
 /// otherwise to a device-space rectangle far larger than any surface. A NaN
 /// opacity counts as fully opaque. Other values are clamped to `0..=1`.
-fn push_alpha_layer(scene: &mut Scene, transform: kurbo::Affine, bounds: Option<Rect>, opacity: f32) {
+fn push_alpha_layer(
+    scene: &mut Scene,
+    transform: kurbo::Affine,
+    bounds: Option<Rect>,
+    opacity: f32,
+    blend_mode: BlendMode,
+) {
     let alpha = if opacity.is_nan() {
         1.0
     } else {
@@ -414,7 +974,7 @@ fn push_alpha_layer(scene: &mut Scene, transform: kurbo::Affine, bounds: Option<
         .map_or((kurbo::Rect::new(-e, -e, e, e), kurbo::Affine::IDENTITY), |b| {
             (to_kurbo_rect(b), transform)
         });
-    scene.push_layer(Fill::NonZero, BlendMode::default(), alpha, clip_transform, &clip);
+    scene.push_layer(Fill::NonZero, to_peniko_blend(blend_mode), alpha, clip_transform, &clip);
 }
 
 /// Pops `count` vello layers.

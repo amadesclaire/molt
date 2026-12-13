@@ -1,6 +1,7 @@
 //! Built-in render objects.
 
 mod align;
+mod child_layout;
 mod clip;
 mod colored_box;
 mod constrained_box;
@@ -11,6 +12,8 @@ mod ignore_pointer;
 mod intrinsic;
 mod opacity;
 mod padding;
+#[cfg(test)]
+mod protocol_tests;
 mod proxy;
 mod repaint_boundary;
 mod sizing;

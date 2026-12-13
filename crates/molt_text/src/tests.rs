@@ -691,3 +691,528 @@ fn layout_is_deterministic() {
         assert_ne!(x.run.font.id(), y.run.font.id());
     }
 }
+
+// Ellipsis.
+
+fn ellipsis_style(max_lines: Option<usize>) -> ParagraphStyle {
+    let style = ParagraphStyle::new().with_ellipsis("\u{2026}");
+    match max_lines {
+        Some(n) => style.with_max_lines(n),
+        None => style,
+    }
+}
+
+fn runs_on_line(p: &Paragraph, line: usize) -> Vec<&PositionedGlyphRun> {
+    p.glyph_runs().iter().filter(|r| r.line_index == line).collect()
+}
+
+/// The right edge of the rightmost run on `line`.
+fn line_right(p: &Paragraph, line: usize) -> f64 {
+    runs_on_line(p, line)
+        .iter()
+        .map(|r| r.origin.dx + r.advance)
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn ellipsis_ends_the_last_line_when_max_lines_cuts() {
+    let mut fonts = fonts();
+    let p = laid_out(
+        &mut fonts,
+        &TextSpan::text(SENTENCE),
+        &ellipsis_style(Some(2)),
+        120.0,
+    );
+    assert_eq!(p.line_count(), 2);
+    assert!(p.did_exceed_max_lines());
+    assert_eq!(p.ellipsized_line(), Some(1));
+    let last = runs_on_line(&p, 1);
+    let ellipsis = last.last().expect("runs on the last line");
+    assert!(ellipsis.is_ellipsis);
+    assert_eq!(ellipsis.run.glyphs.len(), 1);
+    assert!(ellipsis.text_range.is_empty());
+    assert_eq!(p.glyph_runs().iter().filter(|r| r.is_ellipsis).count(), 1);
+    // Everything on the line, ellipsis included, fits the width.
+    assert!(line_right(&p, 1) <= 120.0 + 1e-3, "{}", line_right(&p, 1));
+    let metrics = p.line_metrics();
+    assert!(metrics[1].width <= 120.0 + 1e-3);
+    assert!(close(metrics[1].left + metrics[1].width, line_right(&p, 1), 1e-3));
+    // The ellipsis directly follows the kept text, with no space before it.
+    let text_run = last[last.len() - 2];
+    assert!(close(
+        text_run.origin.dx + text_run.advance,
+        ellipsis.origin.dx,
+        1e-3
+    ));
+    assert!(!p.text()[text_run.text_range.clone()].ends_with(' '));
+    // Line 0 is untouched.
+    let full = laid_out(
+        &mut fonts,
+        &TextSpan::text(SENTENCE),
+        &ParagraphStyle::new(),
+        120.0,
+    );
+    assert_eq!(runs_on_line(&p, 0), runs_on_line(&full, 0));
+}
+
+#[test]
+fn no_ellipsis_when_nothing_is_cut() {
+    let mut fonts = fonts();
+    for text in ["short", "one\ntwo"] {
+        let p = laid_out(&mut fonts, &TextSpan::text(text), &ellipsis_style(Some(2)), 120.0);
+        assert_eq!(p.ellipsized_line(), None, "{text}");
+        assert!(p.glyph_runs().iter().all(|r| !r.is_ellipsis));
+        let plain_p = laid_out(&mut fonts, &TextSpan::text(text), &ParagraphStyle::new(), 120.0);
+        assert_eq!(p.glyph_runs(), plain_p.glyph_runs());
+    }
+    // Truncation without an ellipsis string adds none.
+    let cut = laid_out(
+        &mut fonts,
+        &TextSpan::text(SENTENCE),
+        &ParagraphStyle::new().with_max_lines(2),
+        120.0,
+    );
+    assert!(cut.did_exceed_max_lines());
+    assert_eq!(cut.ellipsized_line(), None);
+}
+
+#[test]
+fn ellipsis_without_max_lines_is_one_line() {
+    let mut fonts = fonts();
+    let p = laid_out(
+        &mut fonts,
+        &TextSpan::text(SENTENCE),
+        &ellipsis_style(None),
+        150.0,
+    );
+    assert_eq!(p.line_count(), 1);
+    assert!(p.did_exceed_max_lines());
+    assert_eq!(p.ellipsized_line(), Some(0));
+    assert!(line_right(&p, 0) <= 150.0 + 1e-3);
+}
+
+#[test]
+fn ellipsis_cuts_a_word_too_long_for_the_line() {
+    let mut fonts = fonts();
+    let word = "Supercalifragilisticexpialidocious";
+    let p = laid_out(&mut fonts, &TextSpan::text(word), &ellipsis_style(Some(1)), 80.0);
+    assert!(!p.did_exceed_max_lines());
+    assert_eq!(p.ellipsized_line(), Some(0));
+    assert!(line_right(&p, 0) <= 80.0 + 1e-3);
+    let kept = &p.glyph_runs()[0];
+    assert!(!kept.is_ellipsis);
+    assert!(kept.text_range.end < word.len() && kept.text_range.end > 3);
+}
+
+#[test]
+fn ellipsis_at_very_narrow_widths() {
+    let mut fonts = fonts();
+    let ellipsis_width = {
+        let p = plain(&mut fonts, "\u{2026}", f64::INFINITY);
+        p.longest_line()
+    };
+    for width in [0.0, 1.0, ellipsis_width - 0.5, ellipsis_width + 0.5, 12.0] {
+        let p = laid_out(
+            &mut fonts,
+            &TextSpan::text(SENTENCE),
+            &ellipsis_style(Some(1)),
+            width,
+        );
+        assert_eq!(p.line_count(), 1);
+        assert_eq!(p.ellipsized_line(), Some(0));
+        let runs = runs_on_line(&p, 0);
+        assert!(runs.last().is_some_and(|r| r.is_ellipsis), "width {width}");
+        if width >= ellipsis_width {
+            assert!(line_right(&p, 0) <= width + 1e-3, "width {width}");
+        } else {
+            // Only the ellipsis is left, overflowing.
+            assert_eq!(runs.len(), 1, "width {width}");
+            assert_eq!(runs[0].origin.dx, 0.0);
+        }
+    }
+}
+
+#[test]
+fn ellipsis_with_empty_text() {
+    let mut fonts = fonts();
+    let p = laid_out(&mut fonts, &TextSpan::text(""), &ellipsis_style(Some(1)), 50.0);
+    assert_eq!(p.line_count(), 1);
+    assert_eq!(p.ellipsized_line(), None);
+    assert!(p.glyph_runs().is_empty());
+}
+
+#[test]
+fn ellipsis_after_a_hard_break_at_unbounded_width() {
+    let mut fonts = fonts();
+    let p = laid_out(
+        &mut fonts,
+        &TextSpan::text("one\ntwo\nthree"),
+        &ellipsis_style(Some(2)),
+        f64::INFINITY,
+    );
+    assert_eq!(p.line_count(), 2);
+    assert_eq!(p.ellipsized_line(), Some(1));
+    let line = runs_on_line(&p, 1);
+    assert_eq!(&p.text()[line[0].text_range.clone()], "two");
+    assert!(line[1].is_ellipsis);
+}
+
+#[test]
+fn ellipsis_takes_the_style_at_the_cut() {
+    let mut fonts = fonts();
+    let span = TextSpan::text("Red words then ")
+        .styled(TextStyle::new().with_color(Color::RED))
+        .with_children([TextSpan::text("blue words that go on and on")
+            .styled(TextStyle::new().with_color(Color::BLUE).with_font_size(20.0))]);
+    let p = laid_out(&mut fonts, &span, &ellipsis_style(Some(1)), 200.0);
+    let ellipsis = p.glyph_runs().iter().find(|r| r.is_ellipsis).expect("ellipsis");
+    assert_eq!(ellipsis.color, Color::BLUE);
+    assert_eq!(ellipsis.run.font_size, 20.0);
+}
+
+#[test]
+fn ellipsized_line_is_realigned() {
+    let mut fonts = fonts();
+    let width = 150.0;
+    for (align, expected) in [
+        (TextAlign::Center, 0.5),
+        (TextAlign::Right, 1.0),
+        (TextAlign::Left, 0.0),
+    ] {
+        let style = ellipsis_style(Some(1)).with_text_align(align);
+        let p = laid_out(&mut fonts, &TextSpan::text(SENTENCE), &style, width);
+        let line = p.line_metrics()[0];
+        assert!(
+            close(line.left, (width - line.width) * expected, 1e-3),
+            "{align:?} {line:?}"
+        );
+        let runs = runs_on_line(&p, 0);
+        assert!(close(runs[0].origin.dx, line.left, 1e-3), "{align:?}");
+        assert!(
+            close(line_right(&p, 0), line.left + line.width, 1e-3),
+            "{align:?}"
+        );
+    }
+}
+
+#[test]
+fn rtl_ellipsis_goes_on_the_left() {
+    let mut fonts = fonts();
+    let style = ellipsis_style(Some(1)).with_text_direction(TextDirection::Rtl);
+    let p = laid_out(&mut fonts, &TextSpan::text(SENTENCE), &style, 150.0);
+    assert_eq!(p.ellipsized_line(), Some(0));
+    let runs = runs_on_line(&p, 0);
+    let ellipsis = runs.iter().find(|r| r.is_ellipsis).expect("ellipsis");
+    let text_left = runs
+        .iter()
+        .filter(|r| !r.is_ellipsis)
+        .map(|r| r.origin.dx)
+        .fold(f64::INFINITY, f64::min);
+    assert!(ellipsis.origin.dx < text_left);
+    assert!(close(ellipsis.origin.dx + ellipsis.advance, text_left, 1e-3));
+    assert!(line_right(&p, 0) <= 150.0 + 1e-3);
+    // Start alignment in RTL is the right edge.
+    assert!(close(line_right(&p, 0), 150.0, 1e-3));
+}
+
+#[test]
+fn ellipsis_is_painted_and_decorated() {
+    let mut fonts = fonts();
+    let span = TextSpan::text(SENTENCE).styled(TextStyle::new().with_decoration(TextDecoration::UNDERLINE));
+    let p = laid_out(&mut fonts, &span, &ellipsis_style(Some(1)), 150.0);
+    let list = painted(&p, Offset::ZERO);
+    let glyph_runs = list
+        .ops()
+        .iter()
+        .filter(|op| matches!(op, DrawOp::DrawGlyphRun { .. }))
+        .count();
+    assert_eq!(glyph_runs, p.glyph_runs().len());
+    let underline_right = list
+        .ops()
+        .iter()
+        .filter_map(|op| match op {
+            DrawOp::DrawRect { rect, .. } => Some(rect.right),
+            _ => None,
+        })
+        .fold(0.0, f64::max);
+    assert!(close(underline_right, line_right(&p, 0), 1e-3));
+}
+
+// Width between a minimum and a maximum.
+
+#[test]
+fn layout_with_min_width_takes_the_text_width() {
+    let mut fonts = fonts();
+    let mut p = Paragraph::new(
+        &TextSpan::text("Short"),
+        &ParagraphStyle::new(),
+        &TextStyle::new(),
+    );
+    p.layout_with_min_width(&mut fonts, 0.0, 300.0);
+    assert!(close(p.width(), p.max_intrinsic_width(), 1e-6));
+    assert!(p.width() < 100.0);
+    assert_eq!(p.line_count(), 1);
+    // A min width above the text width wins.
+    p.layout_with_min_width(&mut fonts, 120.0, 300.0);
+    assert_eq!(p.width(), 120.0);
+    // Tight.
+    p.layout_with_min_width(&mut fonts, 200.0, 200.0);
+    assert_eq!(p.width(), 200.0);
+    // Min above max counts as max.
+    p.layout_with_min_width(&mut fonts, 500.0, 50.0);
+    assert_eq!(p.width(), 50.0);
+
+    // Wrapped text takes the max width.
+    let mut long = Paragraph::new(
+        &TextSpan::text(SENTENCE),
+        &ParagraphStyle::new(),
+        &TextStyle::new(),
+    );
+    long.layout_with_min_width(&mut fonts, 0.0, 120.0);
+    assert_eq!(long.width(), 120.0);
+    assert!(long.line_count() > 2);
+}
+
+#[test]
+fn layout_with_min_width_centers_inside_the_text_width() {
+    let mut fonts = fonts();
+    let style = ParagraphStyle::new().with_text_align(TextAlign::Center);
+    let mut p = Paragraph::new(&TextSpan::text("Wide line\nab"), &style, &TextStyle::new());
+    p.layout_with_min_width(&mut fonts, 0.0, 500.0);
+    let lines = p.line_metrics();
+    assert!(close(lines[0].left, 0.0, 0.5), "{lines:?}");
+    assert!(close(lines[1].left, (p.width() - lines[1].width) / 2.0, 0.01));
+}
+
+#[test]
+fn layout_with_min_width_keeps_truncation() {
+    let mut fonts = fonts();
+    let mut p = Paragraph::new(
+        &TextSpan::text("one\ntwo\nthree"),
+        &ellipsis_style(Some(1)),
+        &TextStyle::new(),
+    );
+    p.layout_with_min_width(&mut fonts, 0.0, 300.0);
+    assert_eq!(p.ellipsized_line(), Some(0));
+    assert!(p.width() < 100.0);
+    assert!(close(p.width(), p.line_metrics()[0].width, 1e-3));
+    assert_eq!(&p.text()[p.glyph_runs()[0].text_range.clone()], "one");
+}
+
+// Text scale.
+
+#[test]
+fn text_scale_factor_scales_font_sizes() {
+    let mut fonts = fonts();
+    let span = TextSpan::text("Scaled").styled(TextStyle::new().with_font_size(10.0));
+    let mut p = Paragraph::new_scaled(&span, &ParagraphStyle::new(), &TextStyle::new(), 2.0);
+    p.layout(&mut fonts, f64::INFINITY);
+    assert_eq!(p.glyph_runs()[0].run.font_size, 20.0);
+    let reference = sized(&mut fonts, "Scaled", 20.0);
+    assert!(close(p.width(), reference.width(), 1e-3));
+    for bad in [0.0, -1.0, f64::NAN] {
+        let mut q = Paragraph::new_scaled(&span, &ParagraphStyle::new(), &TextStyle::new(), bad);
+        q.layout(&mut fonts, f64::INFINITY);
+        assert_eq!(q.glyph_runs()[0].run.font_size, 10.0);
+    }
+}
+
+#[test]
+fn ideographic_baseline_is_below_alphabetic() {
+    let mut fonts = fonts();
+    let p = plain(&mut fonts, "Base", f64::INFINITY);
+    let line = p.line_metrics()[0];
+    assert!(close(
+        p.ideographic_baseline(),
+        p.alphabetic_baseline() + line.descent,
+        1e-9
+    ));
+    assert!(p.ideographic_baseline() > p.alphabetic_baseline());
+}
+
+// Decorations and backgrounds.
+
+fn rects(p: &Paragraph) -> Vec<(Rect, Color)> {
+    painted(p, Offset::ZERO)
+        .ops()
+        .iter()
+        .filter_map(|op| match op {
+            DrawOp::DrawRect { rect, paint } => Some((*rect, paint.color)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn decorated(fonts: &mut FontCollection, style: TextStyle) -> Paragraph {
+    let span = TextSpan::text("Decorated").styled(style.with_decoration_color(Color::RED));
+    laid_out(fonts, &span, &ParagraphStyle::new(), f64::INFINITY)
+}
+
+#[test]
+fn combined_decorations_draw_one_line_each() {
+    let mut fonts = fonts();
+    let both = TextDecoration::combine([TextDecoration::UNDERLINE, TextDecoration::LINE_THROUGH]);
+    let p = decorated(&mut fonts, TextStyle::new().with_decoration(both));
+    let lines = rects(&p);
+    assert_eq!(lines.len(), 2);
+    let under = decorated(
+        &mut fonts,
+        TextStyle::new().with_decoration(TextDecoration::UNDERLINE),
+    );
+    let through = decorated(
+        &mut fonts,
+        TextStyle::new().with_decoration(TextDecoration::LINE_THROUGH),
+    );
+    assert_eq!(lines[0], rects(&under)[0]);
+    assert_eq!(lines[1], rects(&through)[0]);
+    let all = TextDecoration::UNDERLINE | TextDecoration::OVERLINE | TextDecoration::LINE_THROUGH;
+    assert_eq!(
+        rects(&decorated(&mut fonts, TextStyle::new().with_decoration(all))).len(),
+        3
+    );
+    assert!(
+        rects(&decorated(
+            &mut fonts,
+            TextStyle::new().with_decoration(TextDecoration::NONE)
+        ))
+        .is_empty()
+    );
+}
+
+#[test]
+fn double_decoration_draws_two_lines() {
+    let mut fonts = fonts();
+    let style = TextStyle::new()
+        .with_decoration(TextDecoration::UNDERLINE)
+        .with_decoration_style(TextDecorationStyle::Double);
+    let p = decorated(&mut fonts, style);
+    let lines = rects(&p);
+    assert_eq!(lines.len(), 2);
+    let (a, b) = (lines[0].0, lines[1].0);
+    assert_eq!(a.height(), b.height());
+    assert!(close(b.top - a.top, 2.0 * a.height(), 1e-9));
+    assert_eq!((a.left, a.right), (b.left, b.right));
+    let solid = decorated(
+        &mut fonts,
+        TextStyle::new().with_decoration(TextDecoration::UNDERLINE),
+    );
+    assert_eq!(a, rects(&solid)[0].0);
+}
+
+#[test]
+fn decoration_thickness_multiplies() {
+    let mut fonts = fonts();
+    let thin = rects(&decorated(
+        &mut fonts,
+        TextStyle::new().with_decoration(TextDecoration::UNDERLINE),
+    ))[0]
+        .0;
+    let style = TextStyle::new()
+        .with_decoration(TextDecoration::UNDERLINE)
+        .with_decoration_thickness(3.0);
+    let thick = rects(&decorated(&mut fonts, style))[0].0;
+    assert!(close(thick.height(), thin.height() * 3.0, 1e-9));
+    assert_eq!(thick.top, thin.top);
+    let through = |fonts: &mut FontCollection, t: f64| {
+        let style = TextStyle::new()
+            .with_decoration(TextDecoration::LINE_THROUGH)
+            .with_decoration_thickness(t);
+        rects(&decorated(fonts, style))[0].0
+    };
+    let a = through(&mut fonts, 1.0);
+    let b = through(&mut fonts, 4.0);
+    assert!(close(a.center().dy, b.center().dy, 1e-9));
+    let none = TextStyle::new()
+        .with_decoration(TextDecoration::UNDERLINE)
+        .with_decoration_thickness(0.0);
+    assert!(rects(&decorated(&mut fonts, none)).is_empty());
+}
+
+#[test]
+fn dotted_dashed_and_wavy_decorations() {
+    let mut fonts = fonts();
+    let with = |fonts: &mut FontCollection, style| {
+        decorated(
+            fonts,
+            TextStyle::new()
+                .with_decoration(TextDecoration::UNDERLINE)
+                .with_decoration_style(style),
+        )
+    };
+    let solid = rects(&with(&mut fonts, TextDecorationStyle::Solid))[0].0;
+    for style in [TextDecorationStyle::Dotted, TextDecorationStyle::Dashed] {
+        let dashes = rects(&with(&mut fonts, style));
+        assert!(dashes.len() > 3, "{style:?}");
+        assert_eq!(dashes[0].0.left, solid.left);
+        assert!(dashes.iter().all(|(r, c)| {
+            *c == Color::RED
+                && r.right <= solid.right + 1e-9
+                && r.top == solid.top
+                && r.height() == solid.height()
+        }));
+        for pair in dashes.windows(2) {
+            assert!(pair[1].0.left > pair[0].0.right, "{style:?} gaps");
+        }
+    }
+    let wavy = with(&mut fonts, TextDecorationStyle::Wavy);
+    let list = painted(&wavy, Offset::ZERO);
+    let paths: Vec<_> = list
+        .ops()
+        .iter()
+        .filter_map(|op| match op {
+            DrawOp::DrawPath { path, paint } => Some((path.bounds(), paint.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths.len(), 1);
+    let (bounds, paint) = &paths[0];
+    assert!(paint.is_stroke());
+    assert_eq!(paint.color, Color::RED);
+    assert!(close(bounds.left, solid.left, 1e-9) && close(bounds.right, solid.right, 1e-9));
+    assert!(bounds.height() > solid.height());
+}
+
+#[test]
+fn background_colors_paint_behind_the_glyphs() {
+    let mut fonts = fonts();
+    let span = TextSpan::text("plain ").with_children([
+        TextSpan::text("marked ").styled(TextStyle::new().with_background_color(Color::GREEN)),
+        TextSpan::text("still ").styled(
+            TextStyle::new()
+                .with_background_color(Color::GREEN)
+                .with_color(Color::RED),
+        ),
+        TextSpan::text("other").styled(TextStyle::new().with_background_color(Color::BLUE)),
+    ]);
+    let p = laid_out(&mut fonts, &span, &ParagraphStyle::new(), f64::INFINITY);
+    let list = painted(&p, Offset::new(3.0, 4.0));
+    let ops = list.ops();
+    let first_glyphs = ops
+        .iter()
+        .position(|op| matches!(op, DrawOp::DrawGlyphRun { .. }))
+        .expect("glyphs");
+    let backgrounds: Vec<(Rect, Color)> = ops[..first_glyphs]
+        .iter()
+        .filter_map(|op| match op {
+            DrawOp::DrawRect { rect, paint } => Some((*rect, paint.color)),
+            _ => None,
+        })
+        .collect();
+    // The two green spans touch, so they are merged into one rectangle.
+    assert_eq!(backgrounds.len(), 2, "{backgrounds:?}");
+    let line = p.line_metrics()[0];
+    let (green, blue) = (backgrounds[0], backgrounds[1]);
+    assert_eq!(green.1, Color::GREEN);
+    assert_eq!(blue.1, Color::BLUE);
+    assert!(close(green.0.top, line.top + 4.0, 1e-9));
+    assert!(close(green.0.bottom, line.top + line.height + 4.0, 1e-9));
+    assert!(close(green.0.right, blue.0.left, 1e-3));
+    let marked = &p.glyph_runs()[1];
+    assert!(close(green.0.left, marked.origin.dx + 3.0, 1e-3));
+    assert!(close(blue.0.right, line_right(&p, 0) + 3.0, 1e-3));
+    assert!(
+        ops[first_glyphs..]
+            .iter()
+            .all(|op| !matches!(op, DrawOp::DrawRect { .. }))
+    );
+}

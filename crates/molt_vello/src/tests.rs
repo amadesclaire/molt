@@ -2,7 +2,7 @@ use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use molt_core::{Offset, Radius};
-use molt_paint::{Canvas, Glyph};
+use molt_paint::{Canvas, ColorStop, Glyph, PaintStyle};
 use vello::low_level::vello_encoding::DrawTag;
 
 use super::*;
@@ -195,6 +195,7 @@ fn unbalanced_saves_are_closed_at_the_end() {
         DrawOp::SaveLayer {
             bounds: None,
             opacity: 0.5,
+            blend_mode: molt_paint::BlendMode::SrcOver,
         },
         DrawOp::Save,
         DrawOp::ClipRect(unit_rect()),
@@ -267,6 +268,7 @@ fn unbalanced_nested_list_does_not_leak() {
         DrawOp::SaveLayer {
             bounds: None,
             opacity: f32::NAN,
+            blend_mode: molt_paint::BlendMode::Multiply,
         },
     ]));
     let list = DisplayList::from_ops(vec![
@@ -416,4 +418,311 @@ fn transform_argument_maps_the_list() {
     assert_eq!(transforms.len(), 1);
     assert_eq!(transforms[0].matrix, [1.0, 0.0, 0.0, 1.0]);
     assert_eq!(transforms[0].translation, [3.0, 4.0]);
+}
+
+fn gradient(tile_mode: TileMode) -> Gradient {
+    Gradient::linear(
+        Offset::ZERO,
+        Offset::new(10.0, 0.0),
+        ColorStop::evenly_spaced(&[Color::RED, Color::BLUE]),
+        tile_mode,
+    )
+}
+
+fn stop_offsets(g: &peniko::Gradient) -> Vec<f32> {
+    g.stops.iter().map(|s| s.offset).collect()
+}
+
+#[test]
+fn stroke_style_follows_paint() {
+    let paint = Paint::stroke(Color::BLACK, 6.0)
+        .with_stroke_cap(StrokeCap::Square)
+        .with_stroke_join(StrokeJoin::Bevel)
+        .with_stroke_miter_limit(9.0);
+    let s = stroke_style(&paint, kurbo::Affine::IDENTITY);
+    assert_eq!(s.width, 6.0);
+    assert_eq!(s.join, Join::Bevel);
+    assert_eq!(s.miter_limit, 9.0);
+    assert_eq!((s.start_cap, s.end_cap), (Cap::Square, Cap::Square));
+    // Flutter's defaults.
+    let d = stroke_style(&Paint::stroke(Color::BLACK, 1.0), kurbo::Affine::IDENTITY);
+    assert_eq!((d.join, d.miter_limit, d.start_cap, d.end_cap), (Join::Miter, 4.0, Cap::Butt, Cap::Butt));
+    let round = Paint::stroke(Color::BLACK, 1.0)
+        .with_stroke_cap(StrokeCap::Round)
+        .with_stroke_join(StrokeJoin::Round);
+    let r = stroke_style(&round, kurbo::Affine::IDENTITY);
+    assert_eq!((r.join, r.start_cap), (Join::Round, Cap::Round));
+}
+
+#[test]
+fn blend_modes_map_to_mix_or_compose() {
+    assert_eq!(to_peniko_blend(BlendMode::SrcOver), peniko::BlendMode::default());
+    assert_eq!(to_peniko_blend(BlendMode::Multiply), Mix::Multiply.into());
+    assert_eq!(to_peniko_blend(BlendMode::Modulate), Mix::Multiply.into());
+    assert_eq!(to_peniko_blend(BlendMode::Src), Compose::Copy.into());
+    assert_eq!(to_peniko_blend(BlendMode::Dst), Compose::Dest.into());
+    assert_eq!(to_peniko_blend(BlendMode::Plus), Compose::Plus.into());
+    assert_eq!(to_peniko_blend(BlendMode::Xor), Compose::Xor.into());
+    assert_eq!(to_peniko_blend(BlendMode::Luminosity), Mix::Luminosity.into());
+    // Every mode is either a pure mix or a pure compose.
+    for mode in BlendMode::ALL {
+        let b = to_peniko_blend(mode);
+        assert!(b.mix == Mix::Normal || b.compose == Compose::SrcOver, "{mode:?}");
+    }
+    let destructive: Vec<BlendMode> = BlendMode::ALL
+        .into_iter()
+        .filter(|m| to_peniko_blend(*m).is_destructive())
+        .collect();
+    assert_eq!(
+        destructive,
+        vec![
+            BlendMode::Clear,
+            BlendMode::Src,
+            BlendMode::SrcIn,
+            BlendMode::DstIn,
+            BlendMode::SrcOut,
+            BlendMode::DstATop
+        ]
+    );
+}
+
+#[test]
+fn gradient_conversion() {
+    let g = to_peniko_gradient(&gradient(TileMode::Clamp), 1.0).unwrap();
+    assert_eq!(g.extend, Extend::Pad);
+    assert_eq!(stop_offsets(&g), vec![0.0, 1.0]);
+    assert_eq!(g.interpolation_alpha_space, InterpolationAlphaSpace::Unpremultiplied);
+    assert!(matches!(g.kind, peniko::GradientKind::Linear(p) if p.end == Point::new(10.0, 0.0)));
+    assert_eq!(to_peniko_gradient(&gradient(TileMode::Repeated), 1.0).unwrap().extend, Extend::Repeat);
+    assert_eq!(to_peniko_gradient(&gradient(TileMode::Mirror), 1.0).unwrap().extend, Extend::Reflect);
+
+    // Alpha scales every stop.
+    let half = to_peniko_gradient(&gradient(TileMode::Clamp), 0.5).unwrap();
+    assert!(half.stops.iter().all(|s| (s.color.components[3] - 0.5).abs() < 1e-6));
+
+    // Decal: transparent hard stops at both ends, and the end colors
+    // continue to 0 and 1.
+    let decal = Gradient::linear(
+        Offset::ZERO,
+        Offset::new(1.0, 0.0),
+        ColorStop::from_colors(&[Color::RED, Color::BLUE], Some(&[0.25, 0.75])).unwrap(),
+        TileMode::Decal,
+    );
+    let d = to_peniko_gradient(&decal, 1.0).unwrap();
+    assert_eq!(d.extend, Extend::Pad);
+    assert_eq!(stop_offsets(&d), vec![0.0, 0.0, 0.25, 0.75, 1.0, 1.0]);
+    let alphas: Vec<f32> = d.stops.iter().map(|s| s.color.components[3]).collect();
+    assert_eq!(alphas, vec![0.0, 1.0, 1.0, 1.0, 1.0, 0.0]);
+
+    // Offsets are clamped and made non-decreasing.
+    let messy = Gradient::linear(
+        Offset::ZERO,
+        Offset::new(1.0, 0.0),
+        ColorStop::from_colors(&[Color::RED, Color::GREEN, Color::BLUE], Some(&[-1.0, 0.8, 0.4])).unwrap(),
+        TileMode::Clamp,
+    );
+    assert_eq!(stop_offsets(&to_peniko_gradient(&messy, 1.0).unwrap()), vec![0.0, 0.8, 0.8]);
+
+    // One stop is a flat color, none is nothing.
+    let one = Gradient::radial(Offset::ZERO, 1.0, ColorStop::evenly_spaced(&[Color::RED]), TileMode::Clamp);
+    assert_eq!(stop_offsets(&to_peniko_gradient(&one, 1.0).unwrap()), vec![0.0, 1.0]);
+    let none = Gradient::radial(Offset::ZERO, 1.0, ColorStop::evenly_spaced(&[]), TileMode::Clamp);
+    assert!(to_peniko_gradient(&none, 1.0).is_none());
+}
+
+#[test]
+fn radial_and_sweep_geometry() {
+    let stops = ColorStop::evenly_spaced(&[Color::RED, Color::BLUE]);
+    let focal = Gradient::radial(Offset::new(5.0, 5.0), 4.0, Arc::clone(&stops), TileMode::Clamp)
+        .with_focal(Offset::new(4.0, 3.0), 1.0);
+    let g = to_peniko_gradient(&focal, 1.0).unwrap();
+    let peniko::GradientKind::Radial(p) = g.kind else {
+        panic!("expected radial");
+    };
+    assert_eq!((p.start_center, p.start_radius), (Point::new(4.0, 3.0), 1.0));
+    assert_eq!((p.end_center, p.end_radius), (Point::new(5.0, 5.0), 4.0));
+
+    let sweep = Gradient::sweep(Offset::new(1.0, 2.0), 0.5, 2.5, stops, TileMode::Clamp);
+    let g = to_peniko_gradient(&sweep, 1.0).unwrap();
+    let peniko::GradientKind::Sweep(p) = g.kind else {
+        panic!("expected sweep");
+    };
+    assert_eq!((p.center, p.start_angle, p.end_angle), (Point::new(1.0, 2.0), 0.5, 2.5));
+}
+
+#[test]
+fn brush_transform_composes_base_and_gradient_transform() {
+    let plain = Paint::fill(Color::RED);
+    let (brush, t) = paint_brush(&plain, None).unwrap();
+    assert!(matches!(brush, Brush::Solid(_)));
+    assert_eq!(t, None);
+
+    let g = gradient(TileMode::Clamp).with_transform(Affine::scale(2.0, 1.0));
+    let shaded = Paint::fill(Color::BLACK).with_shader(g);
+    let (brush, t) = paint_brush(&shaded, None).unwrap();
+    assert!(matches!(brush, Brush::Gradient(_)));
+    assert_eq!(t, Some(kurbo::Affine::scale_non_uniform(2.0, 1.0)));
+    let base = kurbo::Affine::translate((5.0, 0.0));
+    let (_, t) = paint_brush(&shaded, Some(base)).unwrap();
+    assert_eq!(t, Some(base * kurbo::Affine::scale_non_uniform(2.0, 1.0)));
+    let (_, t) = paint_brush(&Paint::fill(Color::BLACK).with_shader(gradient(TileMode::Clamp)), Some(base)).unwrap();
+    assert_eq!(t, Some(base));
+
+    let empty = Paint::fill(Color::BLACK).with_shader(Gradient::linear(
+        Offset::ZERO,
+        Offset::new(1.0, 0.0),
+        ColorStop::evenly_spaced(&[]),
+        TileMode::Clamp,
+    ));
+    assert!(paint_brush(&empty, None).is_none());
+}
+
+#[test]
+fn blur_stand_ins() {
+    let oval = BlurShape::oval(kurbo::Rect::new(0.0, 0.0, 20.0, 10.0));
+    assert_eq!(oval.radius, 5.0);
+    let rrect = RRect::from_rect_and_corners(
+        Rect::from_ltwh(0.0, 0.0, 40.0, 40.0),
+        Radius::circular(4.0),
+        Radius::circular(8.0),
+        Radius::elliptical(4.0, 8.0),
+        Radius::ZERO,
+    );
+    assert_eq!(BlurShape::rrect(rrect).radius, 4.5);
+    // Never more than half the shorter side.
+    let big = RRect::from_rect_and_radius(Rect::from_ltwh(0.0, 0.0, 10.0, 4.0), Radius::circular(30.0));
+    assert_eq!(BlurShape::rrect(big).radius, 2.0);
+
+    // A gradient blur uses the average stop color times the paint alpha.
+    let shaded = Paint::fill(Color::BLACK.with_alpha(0.5)).with_shader(gradient(TileMode::Clamp));
+    assert_eq!(blur_color(&shaded).components, [0.5, 0.0, 0.5, 0.5]);
+    assert_eq!(blur_color(&Paint::fill(Color::RED)).components, [1.0, 0.0, 0.0, 1.0]);
+}
+
+#[test]
+fn arc_paths() {
+    use kurbo::ParamCurve;
+    let rect = Rect::from_ltwh(0.0, 0.0, 20.0, 10.0);
+    let pie = arc_path(rect, 0.0, std::f64::consts::FRAC_PI_2, true);
+    let els = pie.elements();
+    assert_eq!(els[0], kurbo::PathEl::MoveTo(Point::new(10.0, 5.0)));
+    assert_eq!(els[1], kurbo::PathEl::LineTo(Point::new(20.0, 5.0)));
+    assert_eq!(els.last(), Some(&kurbo::PathEl::ClosePath));
+    // A quarter turn clockwise on screen ends at the bottom.
+    let end = pie.segments().last().map(|seg| seg.end());
+    assert!(end.is_some_and(|p| (p - Point::new(10.0, 5.0)).hypot() < 1e-9));
+
+    let open = arc_path(rect, 0.0, std::f64::consts::FRAC_PI_2, false);
+    assert_eq!(open.elements()[0], kurbo::PathEl::MoveTo(Point::new(20.0, 5.0)));
+    assert!(!open.elements().contains(&kurbo::PathEl::ClosePath));
+    let last = open.segments().last().map(|seg| seg.end());
+    assert!(last.is_some_and(|p| (p - Point::new(10.0, 10.0)).hypot() < 1e-9));
+
+    // A full turn without the center is the whole ellipse.
+    let full = arc_path(rect, 1.0, 7.0, false);
+    assert!((full.bounding_box().width() - 20.0).abs() < 1e-6);
+    assert!(full.elements().contains(&kurbo::PathEl::ClosePath));
+}
+
+#[test]
+fn image_quality_mapping() {
+    assert_eq!(to_image_quality(FilterQuality::None), ImageQuality::Low);
+    assert_eq!(to_image_quality(FilterQuality::Low), ImageQuality::Medium);
+    assert_eq!(to_image_quality(FilterQuality::Medium), ImageQuality::Medium);
+    assert_eq!(to_image_quality(FilterQuality::High), ImageQuality::High);
+}
+
+/// Number of draw objects with each tag in the scene's encoding.
+fn count_tags(scene: &Scene, tag: DrawTag) -> usize {
+    scene.encoding().draw_tags.iter().filter(|t| **t == tag).count()
+}
+
+#[test]
+fn non_src_over_blend_wraps_the_draw_in_a_layer() {
+    let mut c = Canvas::new();
+    c.draw_rect(unit_rect(), &red());
+    c.draw_rect(unit_rect(), &red().with_blend_mode(BlendMode::Multiply));
+    c.draw_oval(unit_rect(), &red().with_blend_mode(BlendMode::Clear));
+    c.draw_line(Offset::ZERO, Offset::new(5.0, 5.0), &red().with_blend_mode(BlendMode::Screen));
+    c.draw_path(
+        &{
+            let mut p = Path::new();
+            p.add_oval(unit_rect());
+            p
+        },
+        &Paint::stroke(Color::BLUE, 2.0).with_blend_mode(BlendMode::SrcIn),
+    );
+    c.draw_rect(
+        unit_rect(),
+        &red().with_mask_blur(2.0).with_blend_mode(BlendMode::Darken),
+    );
+    let scene = encode_balanced(&c.finish());
+    assert_eq!(clip_tags(&scene), (5, 5));
+}
+
+#[test]
+fn every_new_op_encodes_balanced() {
+    let image = Image::new(2, 2, vec![255u8; 16]).unwrap();
+    let mut path = Path::new();
+    path.add_oval(unit_rect());
+    let outer = RRect::from_rect_and_radius(Rect::from_ltwh(0.0, 0.0, 20.0, 20.0), Radius::circular(4.0));
+    let inner = RRect::from_rect_and_radius(Rect::from_ltwh(5.0, 5.0, 10.0, 10.0), Radius::circular(2.0));
+    let shaded = Paint::fill(Color::BLACK).with_shader(gradient(TileMode::Decal));
+
+    let mut c = Canvas::new();
+    c.clip_rect(Rect::from_ltwh(0.0, 0.0, 100.0, 100.0));
+    c.draw_paint(&shaded);
+    c.draw_color(Color::RED, BlendMode::Multiply);
+    c.draw_drrect(outer, inner, &red());
+    c.draw_drrect(outer, inner, &Paint::stroke(Color::BLUE, 1.0));
+    // Inner not inside outer: nothing.
+    c.draw_drrect(inner, outer, &red());
+    c.draw_arc(unit_rect(), 0.0, 1.0, true, &red());
+    c.draw_arc(unit_rect(), 0.0, 1.0, false, &Paint::stroke(Color::BLUE, 1.0));
+    c.draw_shadow(&path, Color::BLACK, 6.0, false);
+    c.draw_shadow(&Path::new(), Color::BLACK, 6.0, false);
+    c.draw_image(&image, Offset::new(1.0, 1.0), &Paint::new());
+    c.draw_image_rect(
+        &image,
+        Rect::from_ltwh(0.0, 0.0, 1.0, 1.0),
+        unit_rect(),
+        &Paint::new().with_filter_quality(FilterQuality::High),
+    );
+    // A zero-sized source draws nothing.
+    c.draw_image_rect(&image, Rect::from_ltwh(0.0, 0.0, 0.0, 1.0), unit_rect(), &Paint::new());
+    c.draw_rect(unit_rect(), &shaded.clone().with_mask_blur(3.0));
+    c.draw_oval(unit_rect(), &red().with_mask_blur(3.0));
+    c.draw_rrect(outer, &red().with_mask_blur(3.0));
+    c.draw_path(&path, &red().with_mask_blur(3.0).with_style(PaintStyle::Fill));
+    c.save_layer_with_blend(None, 1.0, BlendMode::Screen);
+    c.draw_rect(unit_rect(), &red());
+    c.restore();
+    let scene = encode_balanced(&c.finish());
+    // One clip, one blended draw_color, one save layer.
+    assert_eq!(clip_tags(&scene), (3, 3));
+    // One shadow of two layers (the empty path casts none), plus four
+    // blurred fills.
+    assert_eq!(count_tags(&scene, DrawTag::BLUR_RECT), 6);
+    assert_eq!(count_tags(&scene, DrawTag::IMAGE), 2);
+}
+
+#[test]
+fn images_are_cached_once_per_id() {
+    let a = Image::new(1, 1, vec![1u8, 2, 3, 4]).unwrap();
+    let b = Image::new(1, 1, vec![1u8, 2, 3, 4]).unwrap();
+    let mut c = Canvas::new();
+    c.draw_image(&a, Offset::ZERO, &Paint::new());
+    c.draw_image(&a.clone(), Offset::new(2.0, 0.0), &Paint::new());
+    c.draw_image(&b, Offset::new(4.0, 0.0), &Paint::new());
+    let list = c.finish();
+    let mut encoder = SceneEncoder::new();
+    let mut scene = Scene::new();
+    encoder.encode(&list, &mut scene, Affine::IDENTITY);
+    encoder.encode(&list, &mut scene, Affine::IDENTITY);
+    assert_eq!(encoder.cached_image_count(), 2);
+    let blob_id = encoder.images.get(&a.id()).map(|d| d.data.id());
+    encoder.encode(&list, &mut scene, Affine::IDENTITY);
+    assert_eq!(encoder.images.get(&a.id()).map(|d| d.data.id()), blob_id);
+    encoder.clear_image_cache();
+    assert_eq!(encoder.cached_image_count(), 0);
 }

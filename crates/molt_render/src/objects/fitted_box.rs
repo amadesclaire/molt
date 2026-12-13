@@ -2,49 +2,14 @@
 
 use molt_core::{Affine, Alignment, BoxConstraints, BoxFit, Clip, Offset, Rect, Size, apply_box_fit};
 
+use crate::baseline::{BaselineCtx, TextBaseline};
 use crate::hit_test::HitTestCtx;
+use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
+use crate::objects::proxy;
 use crate::objects::transform::paint_transformed;
 use crate::paint::PaintCtx;
-
-/// The size closest to `size` that `constraints` allow, keeping the aspect
-/// ratio of `size` where the constraints permit.
-///
-/// A faithful port of Flutter's
-/// `BoxConstraints.constrainSizeAndAttemptToPreserveAspectRatio`. It belongs
-/// on `molt_core::BoxConstraints` and lives here until it moves.
-fn constrain_size_and_attempt_to_preserve_aspect_ratio(constraints: BoxConstraints, size: Size) -> Size {
-    if constraints.is_tight() {
-        return constraints.smallest();
-    }
-    if size.is_empty() {
-        return constraints.constrain(size);
-    }
-    let mut width = size.width;
-    let mut height = size.height;
-    let aspect_ratio = width / height;
-    if width > constraints.max_width {
-        width = constraints.max_width;
-        height = width / aspect_ratio;
-    }
-    if height > constraints.max_height {
-        height = constraints.max_height;
-        width = height * aspect_ratio;
-    }
-    if width < constraints.min_width {
-        width = constraints.min_width;
-        height = width / aspect_ratio;
-    }
-    if height < constraints.min_height {
-        height = constraints.min_height;
-        width = height * aspect_ratio;
-    }
-    Size::new(
-        constraints.constrain_width(width),
-        constraints.constrain_height(height),
-    )
-}
 
 /// Scales and positions its child within itself according to `fit`, like
 /// Flutter's `RenderFittedBox`.
@@ -103,6 +68,19 @@ impl RenderFittedBox {
         self.paint_data.is_some_and(|d| d.has_visual_overflow)
     }
 
+    /// The box's size for a child of `child_size`, shared by layout and dry
+    /// layout as in Flutter's `performLayout` and `computeDryLayout`.
+    fn size_for(&self, constraints: BoxConstraints, child_size: Size) -> Size {
+        if self.fit == BoxFit::ScaleDown {
+            let unconstrained = constraints
+                .loosen()
+                .constrain_size_and_attempt_to_preserve_aspect_ratio(child_size);
+            constraints.constrain(unconstrained)
+        } else {
+            constraints.constrain_size_and_attempt_to_preserve_aspect_ratio(child_size)
+        }
+    }
+
     /// Flutter's `_updatePaintData`.
     fn compute_paint_data(&self, child_size: Size, size: Size) -> PaintData {
         let sizes = apply_box_fit(self.fit, child_size, size);
@@ -145,13 +123,7 @@ impl RenderObject for RenderFittedBox {
         };
         let child_size = ctx.layout_child(child, BoxConstraints::UNBOUNDED);
         ctx.position_child(child, Offset::ZERO);
-        let size = if self.fit == BoxFit::ScaleDown {
-            let unconstrained =
-                constrain_size_and_attempt_to_preserve_aspect_ratio(constraints.loosen(), child_size);
-            constraints.constrain(unconstrained)
-        } else {
-            constrain_size_and_attempt_to_preserve_aspect_ratio(constraints, child_size)
-        };
+        let size = self.size_for(constraints, child_size);
         self.paint_data = Some(self.compute_paint_data(child_size, size));
         size
     }
@@ -191,6 +163,43 @@ impl RenderObject for RenderFittedBox {
         }
         hit
     }
+
+    // Flutter's `RenderFittedBox` keeps the `RenderProxyBox` intrinsics and
+    // baseline: the child's, unscaled.
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_min_intrinsic_width(ctx, height)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_max_intrinsic_width(ctx, height)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_min_intrinsic_height(ctx, width)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_max_intrinsic_height(ctx, width)
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        match ctx.child() {
+            Some(child) => self.size_for(
+                constraints,
+                ctx.child_dry_layout(child, BoxConstraints::UNBOUNDED),
+            ),
+            None => constraints.smallest(),
+        }
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        proxy::proxy_baseline(ctx, baseline)
+    }
 }
 
 #[cfg(test)]
@@ -221,28 +230,6 @@ mod tests {
 
     fn transform_of(t: &RenderTree, f: RenderId) -> Affine {
         t.object::<RenderFittedBox>(f).unwrap().paint_transform().unwrap()
-    }
-
-    #[test]
-    fn aspect_ratio_helper_matches_flutter() {
-        let c = BoxConstraints::loose(Size::new(100.0, 100.0));
-        let f = constrain_size_and_attempt_to_preserve_aspect_ratio;
-        assert_eq!(f(c, Size::new(40.0, 20.0)), Size::new(40.0, 20.0));
-        assert_eq!(f(c, Size::new(200.0, 100.0)), Size::new(100.0, 50.0));
-        assert_eq!(f(c, Size::new(100.0, 400.0)), Size::new(25.0, 100.0));
-        assert_eq!(f(TIGHT_100, Size::new(1.0, 2.0)), Size::new(100.0, 100.0));
-        let min = BoxConstraints::new(50.0, 100.0, 80.0, 100.0);
-        // Grown to the minimum width, then to the minimum height, then clamped.
-        assert_eq!(f(min, Size::new(40.0, 20.0)), Size::new(100.0, 80.0));
-        assert_eq!(
-            f(min, Size::new(0.0, 20.0)),
-            Size::new(50.0, 80.0),
-            "empty sizes are just constrained"
-        );
-        assert_eq!(
-            f(BoxConstraints::UNBOUNDED, Size::new(3.0, 4.0)),
-            Size::new(3.0, 4.0)
-        );
     }
 
     #[test]

@@ -86,6 +86,8 @@ impl RenderObject for RenderClipRect {
         proxy_layout(ctx, constraints)
     }
 
+    crate::objects::proxy::proxy_protocol!();
+
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         paint_clipped(ctx, offset, self.clip_behavior, Canvas::clip_rect);
     }
@@ -125,6 +127,8 @@ impl RenderObject for RenderClipRRect {
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         proxy_layout(ctx, constraints)
     }
+
+    crate::objects::proxy::proxy_protocol!();
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         let radius = self.border_radius;
@@ -171,6 +175,8 @@ impl RenderObject for RenderClipOval {
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         proxy_layout(ctx, constraints)
     }
+
+    crate::objects::proxy::proxy_protocol!();
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         paint_clipped(ctx, offset, self.clip_behavior, |canvas, rect| {
@@ -260,6 +266,8 @@ impl RenderObject for RenderClipPath {
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         proxy_layout(ctx, constraints)
     }
+
+    crate::objects::proxy::proxy_protocol!();
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         paint_clipped(ctx, offset, self.clip_behavior, |canvas, rect| {

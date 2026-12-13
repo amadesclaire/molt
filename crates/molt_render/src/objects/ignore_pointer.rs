@@ -33,6 +33,8 @@ impl RenderObject for RenderIgnorePointer {
         proxy_layout(ctx, constraints)
     }
 
+    crate::objects::proxy::proxy_protocol!();
+
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         if self.ignoring {
             return false;
@@ -77,6 +79,8 @@ impl RenderObject for RenderAbsorbPointer {
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         proxy_layout(ctx, constraints)
     }
+
+    crate::objects::proxy::proxy_protocol!();
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         if !ctx.size().contains(position) {

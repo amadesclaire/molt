@@ -47,6 +47,8 @@ impl RenderObject for RenderOpacity {
         proxy_layout(ctx, constraints)
     }
 
+    crate::objects::proxy::proxy_protocol!();
+
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         if ctx.child().is_none() {
             return;
@@ -139,6 +141,7 @@ mod tests {
                 DrawOp::SaveLayer {
                     bounds: Some(Rect::from_ltwh(5.0, 6.0, 20.0, 20.0)),
                     opacity: 0.5,
+                    blend_mode: molt_paint::BlendMode::SrcOver,
                 },
                 child_fill(),
                 DrawOp::Restore,

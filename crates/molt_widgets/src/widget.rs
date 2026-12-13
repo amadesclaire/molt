@@ -108,7 +108,7 @@ impl fmt::Debug for Widget {
         if let Some(key) = &self.key {
             s.field("key", key);
         }
-        s.finish()
+        s.finish_non_exhaustive()
     }
 }
 

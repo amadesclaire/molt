@@ -35,7 +35,10 @@ impl fmt::Display for BuildError {
             Self::DuplicateGlobalKey(key) => write!(f, "duplicate global key {key:?} in one build"),
             Self::DuplicateKey(key) => write!(f, "duplicate key {key:?} among the children of one widget"),
             Self::SetStateDuringBuild(id) => {
-                write!(f, "set_state called for element {id:?} while its state was in use")
+                write!(
+                    f,
+                    "set_state called for element {id:?} while its state was in use"
+                )
             }
             Self::MultipleParentData(id) => {
                 write!(f, "more than one parent data widget applies to element {id:?}")

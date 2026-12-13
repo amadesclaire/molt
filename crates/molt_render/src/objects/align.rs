@@ -2,8 +2,11 @@
 
 use molt_core::{Alignment, BoxConstraints, Offset, Size};
 
+use crate::baseline::{BaselineCtx, TextBaseline};
+use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
+use crate::objects::proxy;
 
 /// Where a child of `child_size` goes inside a parent of `size`, as
 /// Flutter's `RenderAligningShiftedBox.alignChild` computes it:
@@ -25,6 +28,11 @@ pub(crate) fn aligned_offset(alignment: Alignment, size: Size, child_size: Size)
 /// child, a shrink-wrapping axis takes the smallest allowed extent.
 ///
 /// Only the first child is laid out.
+///
+/// As in Flutter, the intrinsic sizes are the child's times the matching
+/// factor (the factor ignores the other axis's argument), dry layout runs
+/// the same sizing as layout, and the baseline is the child's plus its
+/// offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderPositionedBox {
     /// Where the child goes inside the box.
@@ -70,29 +78,67 @@ impl Default for RenderPositionedBox {
 
 impl RenderObject for RenderPositionedBox {
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
-        let shrink_wrap_width = self.width_factor.is_some() || constraints.max_width == f64::INFINITY;
-        let shrink_wrap_height = self.height_factor.is_some() || constraints.max_height == f64::INFINITY;
         let Some(child) = ctx.child() else {
-            return constraints.constrain(Size::new(
-                if shrink_wrap_width { 0.0 } else { f64::INFINITY },
-                if shrink_wrap_height { 0.0 } else { f64::INFINITY },
-            ));
+            return self.size_for(constraints, None);
         };
         let child_size = ctx.layout_child(child, constraints.loosen());
-        let size = constraints.constrain(Size::new(
-            if shrink_wrap_width {
-                child_size.width * self.width_factor.unwrap_or(1.0)
-            } else {
-                f64::INFINITY
-            },
-            if shrink_wrap_height {
-                child_size.height * self.height_factor.unwrap_or(1.0)
-            } else {
-                f64::INFINITY
-            },
-        ));
+        let size = self.size_for(constraints, Some(child_size));
         ctx.position_child(child, aligned_offset(self.alignment, size, child_size));
         size
+    }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_min_intrinsic_width(ctx, height) * self.width_factor.unwrap_or(1.0)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_max_intrinsic_width(ctx, height) * self.width_factor.unwrap_or(1.0)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_min_intrinsic_height(ctx, width) * self.height_factor.unwrap_or(1.0)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_max_intrinsic_height(ctx, width) * self.height_factor.unwrap_or(1.0)
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        let child_size = ctx
+            .child()
+            .map(|child| ctx.child_dry_layout(child, constraints.loosen()));
+        self.size_for(constraints, child_size)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        proxy::shifted_baseline(ctx, baseline)
+    }
+}
+
+impl RenderPositionedBox {
+    /// The box's size for a child of `child_size`, or with no child. Shared
+    /// by layout and dry layout.
+    fn size_for(&self, constraints: BoxConstraints, child_size: Option<Size>) -> Size {
+        let shrink_wrap_width = self.width_factor.is_some() || constraints.max_width == f64::INFINITY;
+        let shrink_wrap_height = self.height_factor.is_some() || constraints.max_height == f64::INFINITY;
+        // Without a child a shrink-wrapping axis wants zero, factor or not.
+        let wanted = |shrink_wrap: bool, child: Option<f64>, factor: Option<f64>| match (shrink_wrap, child) {
+            (false, _) => f64::INFINITY,
+            (true, None) => 0.0,
+            (true, Some(extent)) => extent * factor.unwrap_or(1.0),
+        };
+        constraints.constrain(Size::new(
+            wanted(shrink_wrap_width, child_size.map(|s| s.width), self.width_factor),
+            wanted(
+                shrink_wrap_height,
+                child_size.map(|s| s.height),
+                self.height_factor,
+            ),
+        ))
     }
 }
 

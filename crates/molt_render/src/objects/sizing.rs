@@ -5,11 +5,13 @@
 
 use molt_core::{Alignment, BoxConstraints, Offset, Size};
 
+use crate::baseline::{BaselineCtx, TextBaseline};
 use crate::hit_test::HitTestCtx;
+use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
 use crate::objects::align::aligned_offset;
-use crate::objects::proxy::proxy_layout;
+use crate::objects::proxy::{self, proxy_layout};
 use crate::paint::PaintCtx;
 
 /// The size the tree will actually keep for a returned `size`: `size` when
@@ -48,6 +50,9 @@ fn recovered_size(size: Size, constraints: BoxConstraints) -> Size {
 /// unbounded one the maximum becomes the limit, clamped into the incoming
 /// range. Without a child the box takes the smallest size those limited
 /// constraints allow. Only the first child is laid out.
+///
+/// Intrinsic sizes and the baseline are the child's, as in Flutter. Dry
+/// layout runs the same sizing as layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderLimitedBox {
     /// The maximum width used when the incoming width is unbounded.
@@ -103,6 +108,38 @@ impl RenderObject for RenderLimitedBox {
             None => limited.constrain(Size::ZERO),
         }
     }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_min_intrinsic_width(ctx, height)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_max_intrinsic_width(ctx, height)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_min_intrinsic_height(ctx, width)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_max_intrinsic_height(ctx, width)
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        let limited = self.limit_constraints(constraints);
+        match ctx.child() {
+            Some(child) => constraints.constrain(ctx.child_dry_layout(child, limited)),
+            None => limited.constrain(Size::ZERO),
+        }
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        proxy::proxy_baseline(ctx, baseline)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -124,6 +161,11 @@ impl RenderObject for RenderLimitedBox {
 /// violation that yields an infinite or NaN size is reported by the tree as
 /// a [`LayoutError`](crate::LayoutError), and the child is laid out at the
 /// smallest allowed size.
+///
+/// The intrinsic sizes follow Flutter: given a finite height the width is
+/// that height times the ratio, given a finite width the height is that
+/// width divided by it, and otherwise the child answers. Dry layout is the
+/// same size computation as layout. The baseline is the child's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderAspectRatio {
     /// Width divided by height.
@@ -180,6 +222,48 @@ impl RenderObject for RenderAspectRatio {
         }
         size
     }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        if height.is_finite() {
+            return height * self.aspect_ratio;
+        }
+        proxy::proxy_min_intrinsic_width(ctx, height)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        if height.is_finite() {
+            return height * self.aspect_ratio;
+        }
+        proxy::proxy_max_intrinsic_width(ctx, height)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        if width.is_finite() {
+            return width / self.aspect_ratio;
+        }
+        proxy::proxy_min_intrinsic_height(ctx, width)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        if width.is_finite() {
+            return width / self.aspect_ratio;
+        }
+        proxy::proxy_max_intrinsic_height(ctx, width)
+    }
+
+    fn compute_dry_layout(&self, _ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        // Recovered as the tree recovers a non-finite layout size, so dry and
+        // real layout still agree when the constraints are fully unbounded.
+        recovered_size(self.apply_aspect_ratio(constraints), constraints)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        proxy::proxy_baseline(ctx, baseline)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -200,6 +284,11 @@ impl RenderObject for RenderAspectRatio {
 /// A factor on an unbounded axis asks for an infinite child, which the tree
 /// reports as a [`LayoutError`](crate::LayoutError), as Flutter asserts.
 /// Only the first child is laid out.
+///
+/// The intrinsic sizes follow Flutter: the child is asked at the argument
+/// times the other axis's factor, and its answer is divided by this axis's
+/// factor (a missing factor is 1). Dry layout runs the same sizing as
+/// layout. The baseline is the child's plus its offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderFractionallySizedBox {
     /// The child's width as a fraction of the incoming maximum width. Must
@@ -259,6 +348,52 @@ impl RenderObject for RenderFractionallySizedBox {
         ctx.position_child(child, aligned_offset(self.alignment, size, child_size));
         size
     }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        let child = proxy::proxy_min_intrinsic_width(ctx, height * self.height_factor.unwrap_or(1.0));
+        unscale(child, self.width_factor)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        let child = proxy::proxy_max_intrinsic_width(ctx, height * self.height_factor.unwrap_or(1.0));
+        unscale(child, self.width_factor)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        let child = proxy::proxy_min_intrinsic_height(ctx, width * self.width_factor.unwrap_or(1.0));
+        unscale(child, self.height_factor)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        let child = proxy::proxy_max_intrinsic_height(ctx, width * self.width_factor.unwrap_or(1.0));
+        unscale(child, self.height_factor)
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        let inner = self.inner_constraints(constraints);
+        match ctx.child() {
+            // Normalized as in `perform_layout`, where `layout_child` normalizes.
+            Some(child) => constraints.constrain(ctx.child_dry_layout(child, inner.normalize())),
+            None => constraints.constrain(inner.normalize().constrain(Size::ZERO)),
+        }
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        proxy::shifted_baseline(ctx, baseline)
+    }
+}
+
+/// A child's intrinsic extent divided by `factor` (1 when `None`), as
+/// Flutter's `RenderFractionallySizedOverflowBox` computes its own. A zero
+/// factor over a zero extent, which Flutter would assert on, gives zero
+/// rather than NaN.
+fn unscale(extent: f64, factor: Option<f64>) -> f64 {
+    let result = extent / factor.unwrap_or(1.0);
+    if result.is_nan() { 0.0 } else { result }
 }
 
 // ---------------------------------------------------------------------------
@@ -275,6 +410,9 @@ impl RenderObject for RenderFractionallySizedBox {
 /// the tree as a [`LayoutError`](crate::LayoutError), as Flutter asserts).
 /// The child is aligned inside it and any overflow is painted, not clipped.
 /// Only the first child is laid out.
+///
+/// As in Flutter, the intrinsic sizes are the child's, dry layout is the
+/// largest allowed size, and the baseline is the child's plus its offset.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderConstrainedOverflowBox {
     /// The child's minimum width, or the incoming one when `None`.
@@ -350,6 +488,35 @@ impl RenderObject for RenderConstrainedOverflowBox {
         }
         size
     }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_min_intrinsic_width(ctx, height)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_max_intrinsic_width(ctx, height)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_min_intrinsic_height(ctx, width)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_max_intrinsic_height(ctx, width)
+    }
+
+    fn compute_dry_layout(&self, _ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        // Recovered as the tree recovers a non-finite layout size.
+        recovered_size(constraints.biggest(), constraints)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        proxy::shifted_baseline(ctx, baseline)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -362,6 +529,12 @@ impl RenderObject for RenderConstrainedOverflowBox {
 ///
 /// The child may be larger than the box and overflow it. The overflow is
 /// painted, not clipped. Only the first child is laid out.
+///
+/// As in Flutter, the intrinsic sizes are the requested size, whatever the
+/// child, and dry layout is the requested size within the constraints. The
+/// baseline is the child's plus its offset. Flutter returns the child's
+/// baseline without the offset, which misplaces it when the child is not
+/// aligned to the top; molt adds the offset, as for every shifted box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderSizedOverflowBox {
     /// The size this box would like to be.
@@ -395,6 +568,34 @@ impl RenderObject for RenderSizedOverflowBox {
         }
         size
     }
+
+    fn compute_min_intrinsic_width(&self, _ctx: &mut IntrinsicCtx<'_>, _height: f64) -> f64 {
+        self.requested_size.width
+    }
+
+    fn compute_max_intrinsic_width(&self, _ctx: &mut IntrinsicCtx<'_>, _height: f64) -> f64 {
+        self.requested_size.width
+    }
+
+    fn compute_min_intrinsic_height(&self, _ctx: &mut IntrinsicCtx<'_>, _width: f64) -> f64 {
+        self.requested_size.height
+    }
+
+    fn compute_max_intrinsic_height(&self, _ctx: &mut IntrinsicCtx<'_>, _width: f64) -> f64 {
+        self.requested_size.height
+    }
+
+    fn compute_dry_layout(&self, _ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        constraints.constrain(self.requested_size)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        proxy::shifted_baseline(ctx, baseline)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -408,6 +609,10 @@ impl RenderObject for RenderSizedOverflowBox {
 /// lays its child out with the incoming constraints (without depending on
 /// the child's size), and paints and hit tests nothing. When false it
 /// behaves like a plain pass-through box. Only the first child is laid out.
+///
+/// As in Flutter, while offstage every intrinsic size is zero, dry layout
+/// is the smallest allowed size and there is no baseline. Onstage all of
+/// them are the child's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenderOffstage {
     /// Whether the child is hidden.
@@ -455,6 +660,52 @@ impl RenderObject for RenderOffstage {
             ctx.add_self(position);
         }
         hit
+    }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        if self.offstage {
+            return 0.0;
+        }
+        proxy::proxy_min_intrinsic_width(ctx, height)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        if self.offstage {
+            return 0.0;
+        }
+        proxy::proxy_max_intrinsic_width(ctx, height)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        if self.offstage {
+            return 0.0;
+        }
+        proxy::proxy_min_intrinsic_height(ctx, width)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        if self.offstage {
+            return 0.0;
+        }
+        proxy::proxy_max_intrinsic_height(ctx, width)
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        if self.offstage {
+            return constraints.smallest();
+        }
+        proxy::proxy_dry_layout(ctx, constraints)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        if self.offstage {
+            return None;
+        }
+        proxy::proxy_baseline(ctx, baseline)
     }
 }
 

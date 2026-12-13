@@ -11,10 +11,12 @@
 
 use molt_core::{Affine, Alignment, BoxConstraints, Offset, Size};
 
+use crate::baseline::{BaselineCtx, TextBaseline};
 use crate::hit_test::HitTestCtx;
+use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
-use crate::objects::proxy::proxy_layout;
+use crate::objects::proxy::{self, proxy_layout};
 use crate::paint::PaintCtx;
 
 /// Paints the children with `transform` applied on top of `offset`.
@@ -130,6 +132,8 @@ impl RenderObject for RenderTransform {
         proxy_layout(ctx, constraints)
     }
 
+    crate::objects::proxy::proxy_protocol!();
+
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         if ctx.child().is_none() {
             return;
@@ -198,6 +202,8 @@ impl RenderObject for RenderFractionalTranslation {
         proxy_layout(ctx, constraints)
     }
 
+    crate::objects::proxy::proxy_protocol!();
+
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         let shift = self.pixel_offset(ctx.size());
         ctx.paint_children(offset + shift);
@@ -237,6 +243,11 @@ fn quarter_rotation(turns: i32) -> Affine {
 /// Flutter builds the rotation with `rotateZ`, whose sine and cosine are not
 /// exactly 0 and 1 for quarter turns. Here the coefficients are exact, so a
 /// rotated child lands on whole pixels.
+///
+/// Intrinsic sizes and dry layout follow Flutter: for an odd number of
+/// turns the child's width and height answers are swapped. A rotated box
+/// has no baseline. Unrotated (a multiple of four turns) it reports the
+/// child's, which Flutter does not (its `RenderRotatedBox` never has one).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderRotatedBox {
     /// Clockwise quarter turns. Any integer, taken modulo 4.
@@ -265,6 +276,26 @@ impl RenderRotatedBox {
     fn is_vertical(&self) -> bool {
         self.quarter_turns.rem_euclid(2) == 1
     }
+
+    /// The child's constraints: `constraints` with width and height swapped
+    /// for an odd number of turns.
+    fn child_constraints(&self, constraints: BoxConstraints) -> BoxConstraints {
+        if self.is_vertical() {
+            let c = constraints;
+            BoxConstraints::new(c.min_height, c.max_height, c.min_width, c.max_width)
+        } else {
+            constraints
+        }
+    }
+
+    /// The box's size for a child of `child_size`.
+    fn size_for(&self, child_size: Size) -> Size {
+        if self.is_vertical() {
+            Size::new(child_size.height, child_size.width)
+        } else {
+            child_size
+        }
+    }
 }
 
 impl RenderObject for RenderRotatedBox {
@@ -273,20 +304,9 @@ impl RenderObject for RenderRotatedBox {
             self.paint_transform = None;
             return constraints.smallest();
         };
-        let vertical = self.is_vertical();
-        let child_constraints = if vertical {
-            let c = constraints;
-            BoxConstraints::new(c.min_height, c.max_height, c.min_width, c.max_width)
-        } else {
-            constraints
-        };
-        let child_size = ctx.layout_child(child, child_constraints);
+        let child_size = ctx.layout_child(child, self.child_constraints(constraints));
         ctx.position_child(child, Offset::ZERO);
-        let size = if vertical {
-            Size::new(child_size.height, child_size.width)
-        } else {
-            child_size
-        };
+        let size = self.size_for(child_size);
         self.paint_transform = Some(
             Affine::translate(size.center())
                 * quarter_rotation(self.quarter_turns)
@@ -312,6 +332,68 @@ impl RenderObject for RenderRotatedBox {
             return false;
         };
         hit_test_children_at(ctx, position, inverse.transform_point(position))
+    }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        let Some(child) = ctx.child() else {
+            return 0.0;
+        };
+        if self.is_vertical() {
+            ctx.child_min_intrinsic_height(child, height)
+        } else {
+            ctx.child_min_intrinsic_width(child, height)
+        }
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        let Some(child) = ctx.child() else {
+            return 0.0;
+        };
+        if self.is_vertical() {
+            ctx.child_max_intrinsic_height(child, height)
+        } else {
+            ctx.child_max_intrinsic_width(child, height)
+        }
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        let Some(child) = ctx.child() else {
+            return 0.0;
+        };
+        if self.is_vertical() {
+            ctx.child_min_intrinsic_width(child, width)
+        } else {
+            ctx.child_min_intrinsic_height(child, width)
+        }
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        let Some(child) = ctx.child() else {
+            return 0.0;
+        };
+        if self.is_vertical() {
+            ctx.child_max_intrinsic_width(child, width)
+        } else {
+            ctx.child_max_intrinsic_height(child, width)
+        }
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        match ctx.child() {
+            Some(child) => self.size_for(ctx.child_dry_layout(child, self.child_constraints(constraints))),
+            None => constraints.smallest(),
+        }
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        if self.quarter_turns.rem_euclid(4) != 0 {
+            return None;
+        }
+        proxy::proxy_baseline(ctx, baseline)
     }
 }
 

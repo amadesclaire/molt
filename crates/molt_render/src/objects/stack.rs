@@ -4,10 +4,13 @@ use molt_core::{
     Alignment, AlignmentDirectional, BoxConstraints, Clip, Offset, Rect, Size, StackFit, TextDirection,
 };
 
+use crate::baseline::{BaselineCtx, TextBaseline};
 use crate::hit_test::HitTestCtx;
+use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
 use crate::objects::align::aligned_offset;
+use crate::objects::child_layout::ChildLayouter;
 use crate::paint::PaintCtx;
 use crate::tree::RenderId;
 
@@ -84,6 +87,10 @@ impl StackParentData {
 /// [`clip_behavior`](Self::clip_behavior) is not [`Clip::None`], painting is
 /// clipped to the stack's bounds. Hit testing never reaches past the
 /// stack's own size, clipped or not, as in Flutter.
+///
+/// As in Flutter, the intrinsic sizes are the largest of the non-positioned
+/// children's, dry layout runs the same sizing code as layout with each
+/// child's dry size, and the baseline is the highest of the children's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderStack {
     /// How non-positioned children, and positioned ones on an axis with no
@@ -125,10 +132,11 @@ impl RenderStack {
         self.has_visual_overflow
     }
 
-    /// Flutter's `_computeSize`: lays out the non-positioned children and
-    /// returns the stack's size.
-    fn compute_size(&self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
-        if ctx.child_count() == 0 {
+    /// Flutter's `_computeSize`: sizes the non-positioned children (laid
+    /// out for real, or dry) and returns the stack's size.
+    fn compute_size(&self, ctx: &mut impl ChildLayouter, constraints: BoxConstraints) -> Size {
+        let children = ctx.child_ids();
+        if children.is_empty() {
             let biggest = constraints.biggest();
             return if biggest.is_finite() {
                 biggest
@@ -144,10 +152,10 @@ impl RenderStack {
         let mut has_non_positioned = false;
         let mut width = constraints.min_width;
         let mut height = constraints.min_height;
-        for child in ctx.children() {
+        for child in children {
             if positioning(ctx, child).is_none() {
                 has_non_positioned = true;
-                let child_size = ctx.layout_child(child, non_positioned);
+                let child_size = ctx.size_child(child, non_positioned);
                 width = width.max(child_size.width);
                 height = height.max(child_size.height);
             }
@@ -232,15 +240,59 @@ impl Default for RenderStack {
 }
 
 /// The child's positioning, or `None` when it is not positioned.
-fn positioning(ctx: &LayoutCtx<'_>, child: RenderId) -> Option<StackParentData> {
-    ctx.child_parent_data::<StackParentData>(child)
+fn positioning(ctx: &impl ChildLayouter, child: RenderId) -> Option<StackParentData> {
+    ctx.child_data::<StackParentData>(child)
         .filter(|data| data.is_positioned())
         .copied()
+}
+
+/// Flutter's `RenderStack.getIntrinsicDimension`: the largest answer of a
+/// non-positioned child.
+fn intrinsic_dimension<'a>(
+    ctx: &mut IntrinsicCtx<'a>,
+    extent: f64,
+    child_extent: impl Fn(&mut IntrinsicCtx<'a>, RenderId, f64) -> f64,
+) -> f64 {
+    let mut result: f64 = 0.0;
+    for child in ctx.children() {
+        if positioning(ctx, child).is_none() {
+            result = result.max(child_extent(ctx, child, extent));
+        }
+    }
+    result
 }
 
 impl RenderObject for RenderStack {
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         self.layout_stack(ctx, constraints)
+    }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        intrinsic_dimension(ctx, height, IntrinsicCtx::child_min_intrinsic_width)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        intrinsic_dimension(ctx, height, IntrinsicCtx::child_max_intrinsic_width)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        intrinsic_dimension(ctx, width, IntrinsicCtx::child_min_intrinsic_height)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        intrinsic_dimension(ctx, width, IntrinsicCtx::child_max_intrinsic_height)
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        self.compute_size(ctx, constraints)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        ctx.default_distance_to_highest_actual_baseline(baseline)
     }
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
@@ -255,6 +307,10 @@ impl RenderObject for RenderStack {
 /// for all of them, but only the child at [`index`](Self::index) is painted
 /// and hit tested. With no index, or an index past the last child, nothing
 /// is.
+///
+/// Intrinsic sizes and dry layout are the stack's. The baseline is the
+/// shown child's, plus its offset, as in Flutter, and `None` when nothing
+/// is shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderIndexedStack {
     /// The layout and clipping settings.
@@ -286,6 +342,37 @@ impl Default for RenderIndexedStack {
 impl RenderObject for RenderIndexedStack {
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         self.stack.layout_stack(ctx, constraints)
+    }
+
+    // Sized exactly like the stack.
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        self.stack.compute_min_intrinsic_width(ctx, height)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        self.stack.compute_max_intrinsic_width(ctx, height)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        self.stack.compute_min_intrinsic_height(ctx, width)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        self.stack.compute_max_intrinsic_height(ctx, width)
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        self.stack.compute_dry_layout(ctx, constraints)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        let child = self.displayed_child(ctx.children())?;
+        Some(ctx.child_baseline(child, baseline)? + ctx.child_offset(child).dy)
     }
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {

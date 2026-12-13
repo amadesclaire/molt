@@ -4,8 +4,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
-use molt_core::{Color, Offset, Rect};
-use molt_paint::{Canvas, Glyph, GlyphRun, Paint};
+use molt_core::{Color, Offset, Rect, TextDirection};
+use molt_paint::{Canvas, Glyph, GlyphRun, Paint, Path};
 use parley::fontique::GenericFamily;
 use parley::{
     Affinity, Alignment, AlignmentOptions, BaseDirection, BoundingBox, Cluster, Cursor, FontFamily,
@@ -16,7 +16,7 @@ use crate::convert::{to_f32, to_f64, width_to_f32};
 use crate::fonts::FontCollection;
 use crate::span::TextSpan;
 use crate::style::{
-    FontStyle, ParagraphStyle, ResolvedStyle, TextAlign, TextDecoration, TextDirection, TextStyle,
+    FontStyle, ParagraphStyle, ResolvedStyle, TextAlign, TextDecoration, TextDecorationStyle, TextStyle,
 };
 
 /// Which side of a position the caret belongs to, where that matters.
@@ -121,20 +121,108 @@ pub struct PositionedGlyphRun {
     pub advance: f64,
     /// Glyph color.
     pub color: Color,
-    /// The byte range of the text the run shows.
+    /// The byte range of the text the run shows. Empty for an ellipsis.
     pub text_range: Range<usize>,
     /// The line the run is on.
     pub line_index: usize,
     /// Whether the font asked for synthetic bold, which
     /// [`GlyphRun`] cannot express yet, so it is not drawn.
     pub synthetic_embolden: bool,
+    /// Whether this run is the ellipsis added to a cut off line.
+    pub is_ellipsis: bool,
+    /// Index into the paragraph's style table.
+    style: usize,
 }
 
-/// A decoration line, recorded during layout.
+/// The font metrics of a run that decoration lines are placed from, in
+/// font units scaled to the run's size, measured up from the baseline.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct DecorationRect {
-    rect: Rect,
-    color: Color,
+struct RunMetrics {
+    ascent: f64,
+    underline_offset: f64,
+    underline_size: f64,
+    strikethrough_offset: f64,
+    strikethrough_size: f64,
+}
+
+impl RunMetrics {
+    fn new(metrics: &parley::FontMetrics) -> Self {
+        Self {
+            ascent: to_f64(metrics.ascent),
+            underline_offset: to_f64(metrics.underline_offset),
+            underline_size: to_f64(metrics.underline_size),
+            strikethrough_offset: to_f64(metrics.strikethrough_offset),
+            strikethrough_size: to_f64(metrics.strikethrough_size),
+        }
+    }
+}
+
+/// A stretch of one style on one line, whether or not it has glyphs: where
+/// its background and decoration lines go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Segment {
+    x0: f64,
+    x1: f64,
+    baseline: f64,
+    line_top: f64,
+    line_bottom: f64,
+    style: usize,
+    metrics: RunMetrics,
+}
+
+/// The line that got an ellipsis, with its new extent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ellipsized {
+    line: usize,
+    left: f64,
+    width: f64,
+}
+
+/// Slack for comparing positions summed in `f32`.
+const EPSILON: f64 = 0.01;
+
+/// The text of a span tree with its pieces and their resolved styles.
+struct Flattened {
+    text: String,
+    /// Index 0 is the root style. Index `i + 1` is the style of `pieces[i]`.
+    styles: Vec<ResolvedStyle>,
+    pieces: Vec<Range<usize>>,
+}
+
+impl Flattened {
+    fn new(span: &TextSpan, base_style: &TextStyle, text_scale_factor: f64) -> Self {
+        let scale = if text_scale_factor.is_finite() && text_scale_factor > 0.0 {
+            text_scale_factor
+        } else {
+            1.0
+        };
+        let root = match &span.style {
+            Some(own) => base_style.merge(own),
+            None => base_style.clone(),
+        };
+        let mut text = String::new();
+        let mut flat = Vec::new();
+        span.flatten(base_style, &mut text, &mut flat);
+        let mut styles = Vec::with_capacity(flat.len() + 1);
+        styles.push(ResolvedStyle::resolve(&root, scale));
+        let mut pieces = Vec::with_capacity(flat.len());
+        for (range, piece_style) in flat {
+            styles.push(ResolvedStyle::resolve(&piece_style, scale));
+            pieces.push(range);
+        }
+        Self { text, styles, pieces }
+    }
+}
+
+/// How much of a laid out paragraph a new span and base style invalidate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ContentChange {
+    /// Same text and styles.
+    None,
+    /// Only colors, decorations or backgrounds differ.
+    Paint,
+    /// The text or something that affects shaping differs.
+    Layout,
 }
 
 /// Styled text laid out into lines.
@@ -163,27 +251,28 @@ pub struct Paragraph {
     max_intrinsic_width: f64,
     did_exceed_max_lines: bool,
     runs: Vec<PositionedGlyphRun>,
-    decorations: Vec<DecorationRect>,
+    segments: Vec<Segment>,
+    ellipsized: Option<Ellipsized>,
 }
 
 impl Paragraph {
     /// A paragraph showing `span`, with `base_style` under the span's own
     /// styles.
     pub fn new(span: &TextSpan, style: &ParagraphStyle, base_style: &TextStyle) -> Self {
-        let root = match &span.style {
-            Some(own) => base_style.merge(own),
-            None => base_style.clone(),
-        };
-        let mut text = String::new();
-        let mut flat = Vec::new();
-        span.flatten(base_style, &mut text, &mut flat);
-        let mut styles = Vec::with_capacity(flat.len() + 1);
-        styles.push(ResolvedStyle::resolve(&root));
-        let mut pieces = Vec::with_capacity(flat.len());
-        for (range, piece_style) in flat {
-            styles.push(ResolvedStyle::resolve(&piece_style));
-            pieces.push(range);
-        }
+        Self::new_scaled(span, style, base_style, 1.0)
+    }
+
+    /// Like [`new`](Self::new), with every font size multiplied by
+    /// `text_scale_factor`, as Flutter's `textScaleFactor` does. Letter and
+    /// word spacing are not scaled. A factor that is not finite and
+    /// positive counts as 1.
+    pub fn new_scaled(
+        span: &TextSpan,
+        style: &ParagraphStyle,
+        base_style: &TextStyle,
+        text_scale_factor: f64,
+    ) -> Self {
+        let Flattened { text, styles, pieces } = Flattened::new(span, base_style, text_scale_factor);
         Self {
             text,
             styles,
@@ -196,7 +285,8 @@ impl Paragraph {
             max_intrinsic_width: 0.0,
             did_exceed_max_lines: false,
             runs: Vec::new(),
-            decorations: Vec::new(),
+            segments: Vec::new(),
+            ellipsized: None,
         }
     }
 
@@ -216,11 +306,7 @@ impl Paragraph {
     /// Negative and NaN widths are treated as zero. Calling this again with
     /// the same collection and width does nothing.
     pub fn layout(&mut self, fonts: &mut FontCollection, max_width: f64) {
-        let width = if max_width.is_nan() {
-            0.0
-        } else {
-            max_width.max(0.0)
-        };
+        let width = sanitize_width(max_width);
         let version = fonts.version();
         if self.shaped_with != Some(version) {
             self.shape(fonts);
@@ -231,17 +317,108 @@ impl Paragraph {
             return;
         }
         self.break_lines(width);
-        self.collect_runs(fonts);
+        self.collect_runs(fonts, width);
         self.laid_out_width = Some(width);
+    }
+
+    /// Lays out between a minimum and a maximum width, like Flutter's
+    /// `TextPainter.layout(minWidth:, maxWidth:)`.
+    ///
+    /// Lines are broken at `max_width`. Then, unless the two are equal, the
+    /// paragraph is laid out again at the width the text needs, clamped to
+    /// `min_width..=max_width`, so that [`width`](Self::width) is that width
+    /// and alignment happens inside it. The width the text needs is the
+    /// [`max_intrinsic_width`](Self::max_intrinsic_width), as in Flutter, or,
+    /// when lines were cut off, the widest visible line (laying out at the
+    /// max intrinsic width would break the cut off text differently).
+    ///
+    /// A `min_width` above `max_width` counts as `max_width`.
+    pub fn layout_with_min_width(&mut self, fonts: &mut FontCollection, min_width: f64, max_width: f64) {
+        let max_width = sanitize_width(max_width);
+        let min_width = sanitize_width(min_width).min(max_width);
+        self.layout(fonts, max_width);
+        if min_width == max_width {
+            return;
+        }
+        let content = if self.did_exceed_max_lines || self.ellipsized.is_some() {
+            self.longest_line().max(to_f64(self.layout.width()))
+        } else {
+            self.max_intrinsic_width
+        };
+        let target = content.clamp(min_width, max_width);
+        if target == self.width() {
+            return;
+        }
+        let lines = self.line_count();
+        let exceeded = self.did_exceed_max_lines;
+        self.layout(fonts, target);
+        // Guard against `f32` rounding making the text wrap at its own width.
+        if self.line_count() != lines || self.did_exceed_max_lines != exceeded {
+            self.layout(fonts, max_width);
+        }
+    }
+
+    /// Whether the paragraph was shaped with `fonts` as they are now, so its
+    /// intrinsic widths are current.
+    pub(crate) fn is_shaped_with(&self, fonts: &FontCollection) -> bool {
+        self.shaped_with == Some(fonts.version())
+    }
+
+    /// How much switching to `span` over `base_style` would invalidate.
+    pub(crate) fn content_change(
+        &self,
+        span: &TextSpan,
+        base_style: &TextStyle,
+        text_scale_factor: f64,
+    ) -> ContentChange {
+        let new = Flattened::new(span, base_style, text_scale_factor);
+        if new.text != self.text || new.pieces != self.pieces || new.styles.len() != self.styles.len() {
+            return ContentChange::Layout;
+        }
+        let mut change = ContentChange::None;
+        for (a, b) in new.styles.iter().zip(&self.styles) {
+            if !a.same_layout(b) {
+                return ContentChange::Layout;
+            }
+            if a != b {
+                change = ContentChange::Paint;
+            }
+        }
+        change
+    }
+
+    /// Takes the paint-only styles (colors, decorations, backgrounds) of
+    /// `span` over `base_style` without laying out again. Returns false,
+    /// changing nothing, if the change needs a new layout.
+    pub(crate) fn restyle(
+        &mut self,
+        span: &TextSpan,
+        base_style: &TextStyle,
+        text_scale_factor: f64,
+    ) -> bool {
+        if self.content_change(span, base_style, text_scale_factor) == ContentChange::Layout {
+            return false;
+        }
+        self.styles = Flattened::new(span, base_style, text_scale_factor).styles;
+        for run in &mut self.runs {
+            run.color = style_at(&self.styles, run.style).color;
+        }
+        true
+    }
+
+    /// The line limit in effect: [`ParagraphStyle::max_lines`], or one line
+    /// when only an ellipsis is set, as in `SkParagraph`.
+    fn effective_max_lines(&self) -> Option<usize> {
+        self.style
+            .max_lines
+            .or_else(|| self.style.ellipsis.as_ref().map(|_| 1))
+            .map(|lines| lines.max(1))
     }
 
     /// Shapes the text with `fonts`, replacing the parley layout.
     fn shape(&mut self, fonts: &mut FontCollection) {
         let default_family = fonts.default_family().map(str::to_owned);
-        let direction = match self.style.text_direction {
-            TextDirection::Ltr => BaseDirection::Ltr,
-            TextDirection::Rtl => BaseDirection::Rtl,
-        };
+        let direction = base_direction(self.style.text_direction);
         let mut builder = fonts
             .layout_cx
             .ranged_builder(&mut fonts.font_cx, &self.text, 1.0, false);
@@ -264,24 +441,18 @@ impl Paragraph {
         self.max_intrinsic_width = to_f64(widths.max);
     }
 
-    /// Breaks and aligns lines at `width`, honoring `max_lines`.
+    /// Breaks and aligns lines at `width`, honoring the line limit.
     fn break_lines(&mut self, width: f64) {
         let advance = width_to_f32(width);
-        let alignment = match self.style.text_align {
-            TextAlign::Left => Alignment::Left,
-            TextAlign::Right => Alignment::Right,
-            TextAlign::Center => Alignment::Center,
-            TextAlign::Justify => Alignment::Justify,
-            TextAlign::Start => Alignment::Start,
-            TextAlign::End => Alignment::End,
-        };
-        self.layout.set_alignment(alignment, AlignmentOptions::default());
+        self.layout.set_alignment(
+            parley_alignment(self.style.text_align),
+            AlignmentOptions::default(),
+        );
         self.did_exceed_max_lines = false;
-        let Some(max_lines) = self.style.max_lines else {
+        let Some(max_lines) = self.effective_max_lines() else {
             self.layout.break_all_lines(Some(advance));
             return;
         };
-        let max_lines = max_lines.max(1);
         let mut breaker = self.layout.break_lines();
         breaker.state_mut().set_layout_max_advance(advance);
         breaker.state_mut().set_line_max_advance(advance);
@@ -301,82 +472,240 @@ impl Paragraph {
     }
 
     /// Converts parley's glyph runs into [`PositionedGlyphRun`]s and
-    /// decoration rectangles.
-    fn collect_runs(&mut self, fonts: &mut FontCollection) {
+    /// segments, cutting the last line and adding the ellipsis if needed.
+    fn collect_runs(&mut self, fonts: &mut FontCollection, width: f64) {
+        let plan = self.plan_ellipsis(fonts, width);
         let mut runs = Vec::new();
-        let mut decorations = Vec::new();
+        let mut segments = Vec::new();
         for (line_index, line) in self.layout.lines().enumerate() {
+            let m = line.metrics();
+            let line_top = to_f64(m.block_min_coord);
+            let line_bottom = to_f64(m.block_max_coord);
+            let cut = plan.as_ref().filter(|p| p.line == line_index);
             for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
-                    continue;
-                };
-                let run = glyph_run.run();
-                let style_index = usize::try_from(glyph_run.style().brush).unwrap_or(0);
-                let style = self.styles.get(style_index).unwrap_or(&self.styles[0]);
-                // A shaped run can span several pieces that differ only in
-                // color, so narrow its range to this glyph run's piece.
-                let mut text_range = run.text_range();
-                if let Some(piece) = style_index.checked_sub(1).and_then(|i| self.pieces.get(i)) {
-                    text_range = text_range.start.max(piece.start)..text_range.end.min(piece.end);
+                if let PositionedLayoutItem::GlyphRun(glyph_run) = item {
+                    let place = RunPlace {
+                        line_index,
+                        line_top,
+                        line_bottom,
+                        cut,
+                    };
+                    self.convert_glyph_run(fonts, &glyph_run, &place, &mut runs, &mut segments);
                 }
-                let origin_x = glyph_run.offset();
-                let baseline = glyph_run.baseline();
-                let advance = glyph_run.advance();
-                let metrics = run.font_metrics();
-
-                let mut min_x = 0.0_f32;
-                let mut max_x = advance;
-                let glyphs: Arc<[Glyph]> = glyph_run
-                    .positioned_glyphs()
-                    .map(|g| {
-                        let x = g.x - origin_x;
-                        min_x = min_x.min(x);
-                        max_x = max_x.max(x + g.advance);
-                        Glyph {
-                            id: g.id,
-                            x,
-                            y: g.y - baseline,
-                        }
-                    })
-                    .collect();
-
-                let origin = Offset::new(to_f64(origin_x), to_f64(baseline));
-                let x0 = origin.dx;
-                let x1 = origin.dx + to_f64(advance);
-                if let Some(rect) = decoration_rect(style.decoration, metrics, x0, x1, baseline) {
-                    decorations.push(DecorationRect {
-                        rect,
-                        color: style.decoration_color,
+            }
+            if let Some(cut) = cut {
+                let baseline = to_f64(m.baseline);
+                let style = style_at(&self.styles, cut.ellipsis.style);
+                for piece in &cut.ellipsis.runs {
+                    let x = cut.ellipsis_x + piece.offset;
+                    segments.push(Segment {
+                        x0: x,
+                        x1: x + piece.advance,
+                        baseline,
+                        line_top,
+                        line_bottom,
+                        style: cut.ellipsis.style,
+                        metrics: piece.metrics,
+                    });
+                    runs.push(PositionedGlyphRun {
+                        run: piece.run.clone(),
+                        origin: Offset::new(x, baseline),
+                        advance: piece.advance,
+                        color: style.color,
+                        text_range: cut.cut_byte..cut.cut_byte,
+                        line_index,
+                        synthetic_embolden: piece.synthetic_embolden,
+                        is_ellipsis: true,
+                        style: cut.ellipsis.style,
                     });
                 }
-                if glyphs.is_empty() {
-                    continue;
-                }
-
-                let synthesis = run.synthesis();
-                let synthetic_skew = synthesis.skew().map(f32::to_radians);
-                let bounds = run_bounds(min_x, max_x, metrics, synthetic_skew);
-                runs.push(PositionedGlyphRun {
-                    run: GlyphRun {
-                        font: fonts.font_blob(run.font()),
-                        font_size: run.font_size(),
-                        glyphs,
-                        normalized_coords: run.normalized_coords().iter().map(|c| c.to_bits()).collect(),
-                        synthetic_skew,
-                        hint: false,
-                        bounds,
-                    },
-                    origin,
-                    advance: to_f64(advance),
-                    color: style.color,
-                    text_range,
-                    line_index,
-                    synthetic_embolden: synthesis.embolden(),
-                });
             }
         }
+        self.ellipsized = plan.map(|p| Ellipsized {
+            line: p.line,
+            left: p.left,
+            width: p.width,
+        });
         self.runs = runs;
-        self.decorations = decorations;
+        self.segments = segments;
+    }
+
+    /// Converts one parley glyph run to a [`PositionedGlyphRun`] (unless
+    /// nothing of it is left) and a [`Segment`], cut for an ellipsis if
+    /// `place.cut` says so.
+    fn convert_glyph_run(
+        &self,
+        fonts: &mut FontCollection,
+        glyph_run: &parley::GlyphRun<'_, u32>,
+        place: &RunPlace<'_>,
+        runs: &mut Vec<PositionedGlyphRun>,
+        segments: &mut Vec<Segment>,
+    ) {
+        let RunPlace {
+            line_index,
+            line_top,
+            line_bottom,
+            cut,
+        } = *place;
+        let dx = cut.map_or(0.0, |c| c.dx);
+        let run = glyph_run.run();
+        let style_index = usize::try_from(glyph_run.style().brush).unwrap_or(0);
+        // A shaped run can span several pieces that differ only in
+        // color, so narrow its range to this glyph run's piece.
+        let mut text_range = run.text_range();
+        if let Some(piece) = style_index.checked_sub(1).and_then(|i| self.pieces.get(i)) {
+            text_range = text_range.start.max(piece.start)..text_range.end.min(piece.end);
+        }
+        let baseline = glyph_run.baseline();
+        let mut x0 = to_f64(glyph_run.offset());
+        let mut x1 = x0 + to_f64(glyph_run.advance());
+
+        // Glyphs with their pen position on the line.
+        let mut placed = Vec::new();
+        let mut pen = glyph_run.offset();
+        for g in glyph_run.glyphs() {
+            let start = pen;
+            pen += g.advance;
+            if cut.is_some_and(|c| !c.keeps(start, g.advance)) {
+                continue;
+            }
+            placed.push((start, g));
+        }
+        if let Some(cut) = cut {
+            (x0, x1) = cut.clip(x0, x1);
+            text_range = text_range.start..text_range.end.min(cut.cut_byte).max(text_range.start);
+            if x1 <= x0 && placed.is_empty() {
+                return;
+            }
+        }
+
+        let metrics = RunMetrics::new(run.font_metrics());
+        segments.push(Segment {
+            x0: x0 + dx,
+            x1: x1 + dx,
+            baseline: to_f64(baseline),
+            line_top,
+            line_bottom,
+            style: style_index,
+            metrics,
+        });
+        if placed.is_empty() {
+            return;
+        }
+
+        let origin_x = to_f32(x0);
+        let mut min_x = 0.0_f32;
+        let mut max_x = to_f32(x1 - x0);
+        let glyphs: Arc<[Glyph]> = placed
+            .iter()
+            .map(|(start, g)| {
+                let x = start + g.x - origin_x;
+                min_x = min_x.min(x);
+                max_x = max_x.max(x + g.advance);
+                Glyph { id: g.id, x, y: g.y }
+            })
+            .collect();
+        let synthesis = run.synthesis();
+        let synthetic_skew = synthesis.skew().map(f32::to_radians);
+        let style = style_at(&self.styles, style_index);
+        runs.push(PositionedGlyphRun {
+            run: GlyphRun {
+                font: fonts.font_blob(run.font()),
+                font_size: run.font_size(),
+                glyphs,
+                normalized_coords: run.normalized_coords().iter().map(|c| c.to_bits()).collect(),
+                synthetic_skew,
+                hint: false,
+                bounds: run_bounds(min_x, max_x, run.font_metrics(), synthetic_skew),
+            },
+            origin: Offset::new(x0 + dx, to_f64(baseline)),
+            advance: x1 - x0,
+            color: style.color,
+            text_range,
+            line_index,
+            synthetic_embolden: synthesis.embolden(),
+            is_ellipsis: false,
+            style: style_index,
+        });
+    }
+
+    /// Decides whether the last line gets an ellipsis and, if so, where it
+    /// is cut and where everything goes.
+    fn plan_ellipsis(&self, fonts: &mut FontCollection, width: f64) -> Option<EllipsisPlan> {
+        let ellipsis = self.style.ellipsis.as_deref()?;
+        let line_index = self.layout.len().checked_sub(1)?;
+        let line = self.layout.get(line_index)?;
+        let m = line.metrics();
+        let content_width = to_f64(m.advance - m.hanging_advance);
+        let overflows = width.is_finite() && content_width > width + EPSILON;
+        if !self.did_exceed_max_lines && !overflows {
+            return None;
+        }
+        let line_start = line.text_range().start;
+        let line_left = to_f64(m.offset + m.inline_min_coord);
+        let clusters = line_clusters(&line, line_left);
+        let rtl = self.style.text_direction == TextDirection::Rtl;
+        let direction = base_direction(self.style.text_direction);
+
+        // The ellipsis takes the style at the cut, which depends on how wide
+        // the ellipsis is. Start from the style at the end of the line and
+        // settle in a few rounds.
+        let end_cluster = if rtl { clusters.first() } else { clusters.last() };
+        let mut style = end_cluster.map_or(0, |c| c.style);
+        let mut shaped = shape_ellipsis(fonts, &self.styles, direction, ellipsis, style);
+        let mut kept = choose_cut(&clusters, rtl, width, shaped.advance);
+        for _ in 0..2 {
+            let at_cut = if rtl {
+                clusters.get(kept.start)
+            } else {
+                kept.end.checked_sub(1).and_then(|i| clusters.get(i))
+            };
+            let cut_style = at_cut.map_or(style, |c| c.style);
+            if cut_style == style {
+                break;
+            }
+            style = cut_style;
+            shaped = shape_ellipsis(fonts, &self.styles, direction, ellipsis, style);
+            kept = choose_cut(&clusters, rtl, width, shaped.advance);
+        }
+
+        let kept_width = match (
+            clusters.get(kept.start),
+            kept.end.checked_sub(1).and_then(|i| clusters.get(i)),
+        ) {
+            (Some(first), Some(last)) if !kept.is_empty() => last.x1 - first.x0,
+            _ => 0.0,
+        };
+        let new_width = kept_width + shaped.advance;
+        let available = if width.is_finite() {
+            width
+        } else {
+            to_f64(self.layout.width()).max(new_width)
+        };
+        let left = align_offset(self.style.text_align, rtl, available, new_width);
+        let line_right = clusters.last().map_or(line_left, |c| c.x1);
+        let (edge, dx, ellipsis_x, cut_byte) = if rtl {
+            let first = clusters.get(kept.start).filter(|_| !kept.is_empty());
+            let edge = first.map_or(line_right, |c| c.x0);
+            let cut_byte = first.map_or(line_start, |c| c.end);
+            (edge, left + shaped.advance - edge, left, cut_byte)
+        } else {
+            let last = kept.end.checked_sub(1).and_then(|i| clusters.get(i));
+            let edge = last.map_or(line_left, |c| c.x1);
+            let cut_byte = last.map_or(line_start, |c| c.end);
+            (edge, left - line_left, left + kept_width, cut_byte)
+        };
+        Some(EllipsisPlan {
+            line: line_index,
+            rtl,
+            edge,
+            dx,
+            ellipsis_x,
+            cut_byte,
+            ellipsis: shaped,
+            left,
+            width: new_width,
+        })
     }
 
     /// The width of the paragraph.
@@ -384,7 +713,9 @@ impl Paragraph {
     /// Following Flutter, this is the `max_width` given to the last
     /// [`layout`](Self::layout), not the width the text needs. When that
     /// width was infinite it is [`longest_line`](Self::longest_line)
-    /// instead, so the result is always finite.
+    /// instead, so the result is always finite. Use
+    /// [`layout_with_min_width`](Self::layout_with_min_width) to lay out at
+    /// the width the text needs, as `TextPainter` does.
     pub fn width(&self) -> f64 {
         match self.laid_out_width {
             Some(width) if width.is_finite() => width,
@@ -397,8 +728,12 @@ impl Paragraph {
         to_f64(self.layout.height())
     }
 
-    /// The width of the widest line, not counting trailing whitespace.
+    /// The width of the widest line, not counting trailing whitespace. A
+    /// line cut for an ellipsis counts with its new width.
     pub fn longest_line(&self) -> f64 {
+        if self.ellipsized.is_some() {
+            return self.line_metrics().iter().map(|l| l.width).fold(0.0, f64::max);
+        }
         to_f64(self.layout.width())
     }
 
@@ -423,17 +758,38 @@ impl Paragraph {
         self.layout.first_baseline().map_or(0.0, to_f64)
     }
 
+    /// The distance from the top of the paragraph to the first line's
+    /// ideographic baseline.
+    ///
+    /// Approximated as in Flutter's `SkParagraph`: the alphabetic baseline plus
+    /// the first line's descent, which puts it at the bottom of the line.
+    pub fn ideographic_baseline(&self) -> f64 {
+        self.layout.lines().next().map_or(0.0, |line| {
+            let m = line.metrics();
+            to_f64(m.baseline) + (to_f64(m.block_max_coord) - to_f64(m.baseline))
+        })
+    }
+
     /// The number of lines laid out.
     pub fn line_count(&self) -> usize {
         self.layout.len()
     }
 
-    /// Whether [`ParagraphStyle::max_lines`] cut off text.
+    /// Whether the line limit cut off text: [`ParagraphStyle::max_lines`],
+    /// or the single line an ellipsis without `max_lines` allows.
     pub fn did_exceed_max_lines(&self) -> bool {
         self.did_exceed_max_lines
     }
 
+    /// The index of the line that ends in an ellipsis, if any.
+    pub fn ellipsized_line(&self) -> Option<usize> {
+        self.ellipsized.map(|e| e.line)
+    }
+
     /// Measurements of every line, top to bottom.
+    ///
+    /// A line cut for an ellipsis reports its new `left` and `width`, the
+    /// ellipsis included. Its text indices still cover the whole line.
     pub fn line_metrics(&self) -> Vec<LineMetrics> {
         self.layout
             .lines()
@@ -444,13 +800,20 @@ impl Paragraph {
                 let top = to_f64(m.block_min_coord);
                 let bottom = to_f64(m.block_max_coord);
                 let baseline = to_f64(m.baseline);
+                let (left, width) = match self.ellipsized {
+                    Some(e) if e.line == line_number => (e.left, e.width),
+                    _ => (
+                        to_f64(m.offset + m.inline_min_coord),
+                        to_f64(m.advance - m.hanging_advance),
+                    ),
+                };
                 LineMetrics {
                     line_number,
                     baseline,
                     ascent: baseline - top,
                     descent: bottom - baseline,
-                    width: to_f64(m.advance - m.hanging_advance),
-                    left: to_f64(m.offset + m.inline_min_coord),
+                    width,
+                    left,
                     top,
                     height: bottom - top,
                     start_index: range.start,
@@ -460,7 +823,8 @@ impl Paragraph {
             .collect()
     }
 
-    /// The positioned glyph runs, in line order and then visual order.
+    /// The positioned glyph runs, in line order and then visual order. An
+    /// ellipsis comes last on its line.
     pub fn glyph_runs(&self) -> &[PositionedGlyphRun] {
         &self.runs
     }
@@ -542,16 +906,432 @@ impl Paragraph {
 
     /// Draws the paragraph with its top left at `offset`.
     ///
-    /// Records one glyph run per shaped run, then one filled rectangle per
-    /// decoration line.
+    /// Records background rectangles first, then one glyph run per shaped
+    /// run (the ellipsis included), then the decoration lines: filled
+    /// rectangles, or a stroked path for wavy lines.
     pub fn paint(&self, canvas: &mut Canvas, offset: Offset) {
+        self.paint_backgrounds(canvas, offset);
         for run in &self.runs {
-            canvas.draw_glyph_run(&run.run, run.origin + offset, &Paint::fill(run.color));
+            let paint = Paint::fill(run.color);
+            canvas.draw_glyph_run(&run.run, run.origin + offset, &paint);
         }
-        for decoration in &self.decorations {
-            canvas.draw_rect(decoration.rect.shift(offset), &Paint::fill(decoration.color));
+        for segment in &self.segments {
+            paint_decorations(canvas, style_at(&self.styles, segment.style), segment, offset);
         }
     }
+
+    /// Fills the background of every segment that has one, merging touching
+    /// segments of the same color so no seam shows between them.
+    fn paint_backgrounds(&self, canvas: &mut Canvas, offset: Offset) {
+        let mut pending: Option<(Rect, Color)> = None;
+        for segment in &self.segments {
+            let Some(color) = style_at(&self.styles, segment.style).background_color else {
+                continue;
+            };
+            let rect = Rect::from_ltrb(segment.x0, segment.line_top, segment.x1, segment.line_bottom);
+            if let Some((open, open_color)) = &mut pending
+                && *open_color == color
+                && open.top == rect.top
+                && (open.right - rect.left).abs() <= EPSILON
+            {
+                open.right = rect.right;
+                continue;
+            }
+            if let Some((open, open_color)) = pending.take() {
+                canvas.draw_rect(open.shift(offset), &Paint::fill(open_color));
+            }
+            pending = Some((rect, color));
+        }
+        if let Some((open, open_color)) = pending {
+            canvas.draw_rect(open.shift(offset), &Paint::fill(open_color));
+        }
+    }
+}
+
+/// Where a glyph run sits: its line and the ellipsis cut on it, if any.
+#[derive(Clone, Copy)]
+struct RunPlace<'a> {
+    line_index: usize,
+    line_top: f64,
+    line_bottom: f64,
+    cut: Option<&'a EllipsisPlan>,
+}
+
+/// Where the last line is cut for an ellipsis.
+#[derive(Clone, Debug)]
+struct EllipsisPlan {
+    line: usize,
+    rtl: bool,
+    /// Left to right: glyphs ending after this are dropped. Right to left:
+    /// glyphs starting before it.
+    edge: f64,
+    /// How far the kept glyphs move to realign the shortened line.
+    dx: f64,
+    /// Where the ellipsis starts, after realigning.
+    ellipsis_x: f64,
+    /// Byte offset just past the last kept character.
+    cut_byte: usize,
+    ellipsis: ShapedEllipsis,
+    /// New left edge and width of the line, ellipsis included.
+    left: f64,
+    width: f64,
+}
+
+impl EllipsisPlan {
+    /// Whether a glyph whose pen starts at `start` stays.
+    fn keeps(&self, start: f32, advance: f32) -> bool {
+        if self.rtl {
+            to_f64(start) >= self.edge - EPSILON
+        } else {
+            to_f64(start + advance) <= self.edge + EPSILON
+        }
+    }
+
+    /// The part of `x0..x1` that stays, before realigning.
+    fn clip(&self, x0: f64, x1: f64) -> (f64, f64) {
+        if self.rtl {
+            (x0.max(self.edge), x1)
+        } else {
+            (x0, x1.min(self.edge))
+        }
+    }
+}
+
+/// One grapheme cluster of a line, in visual order.
+#[derive(Clone, Copy, Debug)]
+struct ClusterBox {
+    x0: f64,
+    x1: f64,
+    /// Byte offset just past the cluster.
+    end: usize,
+    /// Whitespace or a line break, dropped before an ellipsis.
+    trimmable: bool,
+    /// Continues a ligature started by the logically previous cluster, so
+    /// the line cannot be cut just before it.
+    continues: bool,
+    style: usize,
+}
+
+/// The clusters of `line` in visual order, starting at `line_left`.
+fn line_clusters(line: &parley::Line<'_, u32>, line_left: f64) -> Vec<ClusterBox> {
+    let mut x = line_left;
+    let mut clusters = Vec::new();
+    for run in line.runs() {
+        for cluster in run.visual_clusters() {
+            let advance = to_f64(cluster.advance());
+            clusters.push(ClusterBox {
+                x0: x,
+                x1: x + advance,
+                end: cluster.text_range().end,
+                trimmable: cluster.is_space_or_nbsp() || cluster.is_hard_line_break(),
+                continues: cluster.is_ligature_continuation(),
+                style: usize::try_from(cluster.style().brush).unwrap_or(0),
+            });
+            x += advance;
+        }
+    }
+    clusters
+}
+
+/// The clusters to keep, as a range of indices into `clusters`: the longest
+/// run from the line's start edge (left for LTR, right for RTL) that leaves
+/// room for an ellipsis `ellipsis_width` wide within `width`, never ending
+/// inside a ligature, with whitespace at the cut dropped.
+fn choose_cut(clusters: &[ClusterBox], rtl: bool, width: f64, ellipsis_width: f64) -> Range<usize> {
+    let n = clusters.len();
+    if rtl {
+        let line_right = clusters.last().map_or(0.0, |c| c.x1);
+        let mut start = n;
+        for i in (0..n).rev() {
+            if line_right - clusters[i].x0 + ellipsis_width > width + EPSILON {
+                break;
+            }
+            if i == 0 || !clusters[i - 1].continues {
+                start = i;
+            }
+        }
+        while start < n && clusters[start].trimmable {
+            start += 1;
+        }
+        start..n
+    } else {
+        let line_left = clusters.first().map_or(0.0, |c| c.x0);
+        let mut end = 0;
+        for i in 0..n {
+            if clusters[i].x1 - line_left + ellipsis_width > width + EPSILON {
+                break;
+            }
+            if i + 1 == n || !clusters[i + 1].continues {
+                end = i + 1;
+            }
+        }
+        while end > 0 && clusters[end - 1].trimmable {
+            end -= 1;
+        }
+        0..end
+    }
+}
+
+/// Where a line `width` wide starts in `available` space.
+fn align_offset(align: TextAlign, rtl: bool, available: f64, width: f64) -> f64 {
+    let free = available - width;
+    match (align, rtl) {
+        (TextAlign::Left, _) | (TextAlign::Start | TextAlign::Justify, false) | (TextAlign::End, true) => 0.0,
+        (TextAlign::Right, _) | (TextAlign::End, false) | (TextAlign::Start | TextAlign::Justify, true) => {
+            free
+        }
+        (TextAlign::Center, _) => free / 2.0,
+    }
+}
+
+/// An ellipsis string, shaped on its own.
+#[derive(Clone, Debug)]
+struct ShapedEllipsis {
+    runs: Vec<EllipsisRun>,
+    advance: f64,
+    style: usize,
+}
+
+/// One glyph run of a shaped ellipsis. Glyphs are relative to its origin on
+/// the baseline, `offset` from the ellipsis start.
+#[derive(Clone, Debug)]
+struct EllipsisRun {
+    run: GlyphRun,
+    offset: f64,
+    advance: f64,
+    metrics: RunMetrics,
+    synthetic_embolden: bool,
+}
+
+/// Shapes `text` alone with the style at `style_index`.
+fn shape_ellipsis(
+    fonts: &mut FontCollection,
+    styles: &[ResolvedStyle],
+    direction: BaseDirection,
+    text: &str,
+    style_index: usize,
+) -> ShapedEllipsis {
+    let style = style_at(styles, style_index);
+    let default_family = fonts.default_family().map(str::to_owned);
+    let families = family_list(style, default_family.as_deref());
+    let brush = u32::try_from(style_index).unwrap_or(0);
+    let mut layout: Layout<u32> = Layout::new();
+    {
+        let mut builder = fonts
+            .layout_cx
+            .ranged_builder(&mut fonts.font_cx, text, 1.0, false);
+        builder.set_base_direction(direction);
+        for property in properties(style, &families, brush) {
+            builder.push_default(property);
+        }
+        builder.build_into(&mut layout, text);
+    }
+    layout.break_all_lines(None);
+    let mut runs = Vec::new();
+    let mut advance = 0.0;
+    if let Some(line) = layout.lines().next() {
+        for item in line.items() {
+            let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
+                continue;
+            };
+            let run = glyph_run.run();
+            let origin_x = glyph_run.offset();
+            let run_advance = glyph_run.advance();
+            let mut min_x = 0.0_f32;
+            let mut max_x = run_advance;
+            let glyphs: Arc<[Glyph]> = glyph_run
+                .positioned_glyphs()
+                .map(|g| {
+                    let x = g.x - origin_x;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x + g.advance);
+                    Glyph {
+                        id: g.id,
+                        x,
+                        y: g.y - glyph_run.baseline(),
+                    }
+                })
+                .collect();
+            advance += to_f64(run_advance);
+            if glyphs.is_empty() {
+                continue;
+            }
+            let synthesis = run.synthesis();
+            let synthetic_skew = synthesis.skew().map(f32::to_radians);
+            runs.push(EllipsisRun {
+                run: GlyphRun {
+                    font: fonts.font_blob(run.font()),
+                    font_size: run.font_size(),
+                    glyphs,
+                    normalized_coords: run.normalized_coords().iter().map(|c| c.to_bits()).collect(),
+                    synthetic_skew,
+                    hint: false,
+                    bounds: run_bounds(min_x, max_x, run.font_metrics(), synthetic_skew),
+                },
+                offset: to_f64(origin_x),
+                advance: to_f64(run_advance),
+                metrics: RunMetrics::new(run.font_metrics()),
+                synthetic_embolden: synthesis.embolden(),
+            });
+        }
+    }
+    ShapedEllipsis {
+        runs,
+        advance,
+        style: style_index,
+    }
+}
+
+/// The style at `index`, or the root style for an index out of range.
+fn style_at(styles: &[ResolvedStyle], index: usize) -> &ResolvedStyle {
+    styles.get(index).unwrap_or(&styles[0])
+}
+
+/// Negative and NaN widths count as zero.
+fn sanitize_width(width: f64) -> f64 {
+    if width.is_nan() { 0.0 } else { width.max(0.0) }
+}
+
+fn base_direction(direction: TextDirection) -> BaseDirection {
+    match direction {
+        TextDirection::Ltr => BaseDirection::Ltr,
+        TextDirection::Rtl => BaseDirection::Rtl,
+    }
+}
+
+fn parley_alignment(align: TextAlign) -> Alignment {
+    match align {
+        TextAlign::Left => Alignment::Left,
+        TextAlign::Right => Alignment::Right,
+        TextAlign::Center => Alignment::Center,
+        TextAlign::Justify => Alignment::Justify,
+        TextAlign::Start => Alignment::Start,
+        TextAlign::End => Alignment::End,
+    }
+}
+
+/// Records the decoration lines of `style` along `segment`.
+fn paint_decorations(canvas: &mut Canvas, style: &ResolvedStyle, segment: &Segment, offset: Offset) {
+    if style.decoration.is_none() || segment.x1 <= segment.x0 {
+        return;
+    }
+    let paint = Paint::fill(style.decoration_color);
+    for kind in [
+        TextDecoration::UNDERLINE,
+        TextDecoration::OVERLINE,
+        TextDecoration::LINE_THROUGH,
+    ] {
+        if !style.decoration.contains(kind) {
+            continue;
+        }
+        let Some(line) = decoration_line(kind, style, segment) else {
+            continue;
+        };
+        let x0 = segment.x0 + offset.dx;
+        let x1 = segment.x1 + offset.dx;
+        let top = line.top + offset.dy;
+        let t = line.thickness;
+        match style.decoration_style {
+            TextDecorationStyle::Solid => canvas.draw_rect(Rect::from_ltrb(x0, top, x1, top + t), &paint),
+            TextDecorationStyle::Double => {
+                let second = top + line.double_step;
+                canvas.draw_rect(Rect::from_ltrb(x0, top, x1, top + t), &paint);
+                canvas.draw_rect(Rect::from_ltrb(x0, second, x1, second + t), &paint);
+            }
+            TextDecorationStyle::Dotted => dashes(canvas, &paint, x0, x1, top, t, t, t),
+            TextDecorationStyle::Dashed => dashes(canvas, &paint, x0, x1, top, t, 3.0 * t, 2.0 * t),
+            TextDecorationStyle::Wavy => {
+                let stroke = Paint::stroke(style.decoration_color, t);
+                canvas.draw_path(&wave(x0, x1, top + t / 2.0, t), &stroke);
+            }
+        }
+    }
+}
+
+/// Where one decoration line goes, relative to the paragraph.
+struct DecorationLine {
+    top: f64,
+    thickness: f64,
+    /// From the first line of a double decoration to the second.
+    double_step: f64,
+}
+
+/// The line for `kind` over `segment`. Font offsets are measured upward
+/// from the baseline; layout y grows downward. A thickness multiplier keeps
+/// an underline's top, an overline's bottom and a line-through's center in
+/// place.
+fn decoration_line(kind: TextDecoration, style: &ResolvedStyle, segment: &Segment) -> Option<DecorationLine> {
+    let m = &segment.metrics;
+    let baseline = segment.baseline;
+    let scale = style.decoration_thickness;
+    let (top, base) = if kind == TextDecoration::UNDERLINE {
+        (baseline - m.underline_offset, m.underline_size)
+    } else if kind == TextDecoration::OVERLINE {
+        (baseline - m.ascent, m.underline_size)
+    } else {
+        (baseline - m.strikethrough_offset, m.strikethrough_size)
+    };
+    let thickness = base * scale;
+    if !(thickness > 0.0 && thickness.is_finite()) {
+        return None;
+    }
+    let (top, double_step) = if kind == TextDecoration::UNDERLINE {
+        (top, 2.0 * thickness)
+    } else if kind == TextDecoration::OVERLINE {
+        (top - (thickness - base), -2.0 * thickness)
+    } else {
+        (top + (base - thickness) / 2.0, 2.0 * thickness)
+    };
+    Some(DecorationLine {
+        top,
+        thickness,
+        double_step,
+    })
+}
+
+/// A row of rectangles `dash` long with `gap` between them, from `x0` to
+/// `x1`. Lengths are at least half a pixel, which bounds the count.
+#[allow(clippy::too_many_arguments, reason = "plain geometry, all f64")]
+fn dashes(
+    canvas: &mut Canvas,
+    paint: &Paint,
+    x0: f64,
+    x1: f64,
+    top: f64,
+    thickness: f64,
+    dash: f64,
+    gap: f64,
+) {
+    let dash = dash.max(0.5);
+    let gap = gap.max(0.5);
+    let mut x = x0;
+    while x < x1 {
+        let end = (x + dash).min(x1);
+        canvas.draw_rect(Rect::from_ltrb(x, top, end, top + thickness), paint);
+        x += dash + gap;
+    }
+}
+
+/// A wave centered on `center_y` from `x0` to `x1`, with crests one
+/// `thickness` above and below the center, two thicknesses per half wave.
+fn wave(x0: f64, x1: f64, center_y: f64, thickness: f64) -> Path {
+    let half = (2.0 * thickness).max(1.0);
+    let amplitude = thickness;
+    let mut path = Path::new();
+    path.move_to(Offset::new(x0, center_y));
+    let mut x = x0;
+    let mut up = true;
+    while x < x1 {
+        let end = (x + half).min(x1);
+        let peak = if up { -2.0 * amplitude } else { 2.0 * amplitude } * ((end - x) / half);
+        path.quad_to(
+            Offset::new(x.midpoint(end), center_y + peak),
+            Offset::new(end, center_y),
+        );
+        x = end;
+        up = !up;
+    }
+    path
 }
 
 /// The family fallback list for a style: its own family, then the default
@@ -615,33 +1395,6 @@ fn run_bounds(min_x: f32, max_x: f32, metrics: &parley::FontMetrics, skew: Optio
         to_f64(max_x) + top_shift.max(bottom_shift).max(0.0),
         descent,
     )
-}
-
-/// The rectangle of a decoration line under, over or through a run that
-/// spans `x0..x1` on `baseline`.
-fn decoration_rect(
-    decoration: TextDecoration,
-    metrics: &parley::FontMetrics,
-    x0: f64,
-    x1: f64,
-    baseline: f32,
-) -> Option<Rect> {
-    // Font offsets are measured upward from the baseline to the top of the
-    // line; layout y grows downward.
-    let (top, thickness) = match decoration {
-        TextDecoration::None => return None,
-        TextDecoration::Underline => (baseline - metrics.underline_offset, metrics.underline_size),
-        TextDecoration::Overline => (baseline - metrics.ascent, metrics.underline_size),
-        TextDecoration::LineThrough => (
-            baseline - metrics.strikethrough_offset,
-            metrics.strikethrough_size,
-        ),
-    };
-    if x1 <= x0 || thickness <= 0.0 {
-        return None;
-    }
-    let top = to_f64(top);
-    Some(Rect::from_ltrb(x0, top, x1, top + to_f64(thickness)))
 }
 
 fn bounding_box_to_rect(b: BoundingBox) -> Rect {

@@ -74,3 +74,45 @@ pub(crate) fn shifted_baseline(ctx: &BaselineCtx<'_>, baseline: TextBaseline) ->
     let child = ctx.child()?;
     Some(ctx.child_baseline(child, baseline)? + ctx.child_offset(child).dy)
 }
+
+/// Expands, inside an `impl RenderObject` block, to the intrinsic sizes,
+/// dry layout and baseline of Flutter's `RenderProxyBoxMixin`: all of them
+/// the first child's, through the helpers above. For objects whose layout is
+/// [`proxy_layout`].
+macro_rules! proxy_protocol {
+    () => {
+        fn compute_min_intrinsic_width(&self, ctx: &mut $crate::IntrinsicCtx<'_>, height: f64) -> f64 {
+            $crate::objects::proxy::proxy_min_intrinsic_width(ctx, height)
+        }
+
+        fn compute_max_intrinsic_width(&self, ctx: &mut $crate::IntrinsicCtx<'_>, height: f64) -> f64 {
+            $crate::objects::proxy::proxy_max_intrinsic_width(ctx, height)
+        }
+
+        fn compute_min_intrinsic_height(&self, ctx: &mut $crate::IntrinsicCtx<'_>, width: f64) -> f64 {
+            $crate::objects::proxy::proxy_min_intrinsic_height(ctx, width)
+        }
+
+        fn compute_max_intrinsic_height(&self, ctx: &mut $crate::IntrinsicCtx<'_>, width: f64) -> f64 {
+            $crate::objects::proxy::proxy_max_intrinsic_height(ctx, width)
+        }
+
+        fn compute_dry_layout(
+            &self,
+            ctx: &mut $crate::IntrinsicCtx<'_>,
+            constraints: molt_core::BoxConstraints,
+        ) -> molt_core::Size {
+            $crate::objects::proxy::proxy_dry_layout(ctx, constraints)
+        }
+
+        fn compute_distance_to_actual_baseline(
+            &self,
+            ctx: &$crate::BaselineCtx<'_>,
+            baseline: $crate::TextBaseline,
+        ) -> Option<f64> {
+            $crate::objects::proxy::proxy_baseline(ctx, baseline)
+        }
+    };
+}
+
+pub(crate) use proxy_protocol;

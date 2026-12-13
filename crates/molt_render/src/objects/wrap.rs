@@ -2,8 +2,11 @@
 
 use molt_core::{Axis, BoxConstraints, Clip, Offset, Rect, Size, TextDirection, VerticalDirection};
 
+use crate::baseline::{BaselineCtx, TextBaseline};
+use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
+use crate::objects::child_layout::ChildLayouter;
 use crate::objects::flex::{axis_offset, count};
 use crate::paint::PaintCtx;
 
@@ -84,6 +87,13 @@ pub enum WrapCrossAlignment {
 /// Paint and hit testing are the defaults: children at their offsets, the
 /// last child on top. When the children overflow the wrap and
 /// `clip_behavior` clips, they are clipped to its bounds.
+///
+/// Intrinsic sizes follow Flutter: along the main axis the min is the
+/// widest child's min and the max is the sum of the children's max (without
+/// the spacing, as in Flutter); across it, the extent of a dry layout with
+/// the given main extent. Dry layout runs the same run-breaking code as
+/// layout. The baseline is the highest of the children's, as Flutter's
+/// `RenderWrap` reports it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderWrap {
     /// The main axis, along which runs extend.
@@ -145,6 +155,67 @@ impl RenderWrap {
         }
     }
 
+    /// The constraints every child gets, and the main extent a run may not
+    /// exceed.
+    fn child_constraints(&self, constraints: BoxConstraints) -> BoxConstraints {
+        match self.direction {
+            Axis::Horizontal => BoxConstraints::new(0.0, constraints.max_width, 0.0, f64::INFINITY),
+            Axis::Vertical => BoxConstraints::new(0.0, f64::INFINITY, 0.0, constraints.max_height),
+        }
+    }
+
+    /// Sizes every child and breaks them into runs. Shared by layout and
+    /// dry layout, like Flutter's `_computeDryLayout` and `performLayout`.
+    fn measure(&self, layouter: &mut impl ChildLayouter, constraints: BoxConstraints) -> Measured {
+        let axis = self.direction;
+        let main_limit = constraints.max_along(axis);
+        let child_constraints = self.child_constraints(constraints);
+        let mut measured = Measured {
+            runs: Vec::new(),
+            child_sizes: Vec::new(),
+            main_extent: 0.0,
+            cross_extent: 0.0,
+        };
+        let mut run = Run::EMPTY;
+        for child in layouter.child_ids() {
+            let size = layouter.size_child(child, child_constraints);
+            let child_main = size.along(axis);
+            if run.child_count > 0 && run.main + self.spacing + child_main > main_limit {
+                measured.close_run(run, self.run_spacing);
+                run = Run::EMPTY;
+            }
+            run.main += child_main;
+            if run.child_count > 0 {
+                run.main += self.spacing;
+            }
+            run.cross = run.cross.max(size.along(axis.flip()));
+            run.child_count += 1;
+            measured.child_sizes.push(size);
+        }
+        measured.close_run(run, self.run_spacing);
+        measured
+    }
+
+    /// The wrap's size for `constraints`, from [`measure`](Self::measure).
+    fn size_for(&self, measured: &Measured, constraints: BoxConstraints) -> Size {
+        if measured.child_sizes.is_empty() {
+            return constraints.smallest();
+        }
+        constraints.constrain(Size::from_axes(
+            self.direction,
+            measured.main_extent,
+            measured.cross_extent,
+        ))
+    }
+
+    /// The dry size for `constraints`. Flutter's intrinsics ask
+    /// `getDryLayout`, which goes through the node's cache; asking the same
+    /// computation directly gives the same answer.
+    fn dry_size(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        let measured = self.measure(ctx, constraints);
+        self.size_for(&measured, constraints)
+    }
+
     fn child_cross_offset(&self, flip_cross: bool, run_cross: f64, child_cross: f64) -> f64 {
         let free = run_cross - child_cross;
         match (self.cross_axis_alignment, flip_cross) {
@@ -178,6 +249,28 @@ impl Run {
     };
 }
 
+/// Every child's size and the runs they form, from [`RenderWrap::measure`].
+#[derive(Clone, Debug)]
+struct Measured {
+    runs: Vec<Run>,
+    child_sizes: Vec<Size>,
+    /// The longest run.
+    main_extent: f64,
+    /// The runs' total cross extent, with the spacing between them.
+    cross_extent: f64,
+}
+
+impl Measured {
+    fn close_run(&mut self, run: Run, run_spacing: f64) {
+        self.main_extent = self.main_extent.max(run.main);
+        self.cross_extent += run.cross;
+        if !self.runs.is_empty() {
+            self.cross_extent += run_spacing;
+        }
+        self.runs.push(run);
+    }
+}
+
 impl RenderObject for RenderWrap {
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         self.has_visual_overflow = false;
@@ -186,43 +279,13 @@ impl RenderObject for RenderWrap {
             return constraints.smallest();
         }
         let axis = self.direction;
-        let main_limit = constraints.max_along(axis);
-        let child_constraints = match axis {
-            Axis::Horizontal => BoxConstraints::new(0.0, constraints.max_width, 0.0, f64::INFINITY),
-            Axis::Vertical => BoxConstraints::new(0.0, f64::INFINITY, 0.0, constraints.max_height),
-        };
         let (flip_main, flip_cross) = self.flips();
-
-        // Lay out every child and break them into runs.
-        let mut runs: Vec<Run> = Vec::new();
-        let mut main_extent: f64 = 0.0;
-        let mut cross_extent = 0.0;
-        let mut run = Run::EMPTY;
-        let mut close_run = |runs: &mut Vec<Run>, run: Run| {
-            main_extent = main_extent.max(run.main);
-            cross_extent += run.cross;
-            if !runs.is_empty() {
-                cross_extent += self.run_spacing;
-            }
-            runs.push(run);
-        };
-        let mut child_sizes = Vec::with_capacity(children.len());
-        for &child in &children {
-            let size = ctx.layout_child(child, child_constraints);
-            let child_main = size.along(axis);
-            if run.child_count > 0 && run.main + self.spacing + child_main > main_limit {
-                close_run(&mut runs, run);
-                run = Run::EMPTY;
-            }
-            run.main += child_main;
-            if run.child_count > 0 {
-                run.main += self.spacing;
-            }
-            run.cross = run.cross.max(size.along(axis.flip()));
-            run.child_count += 1;
-            child_sizes.push(size);
-        }
-        close_run(&mut runs, run);
+        let Measured {
+            runs,
+            child_sizes,
+            main_extent,
+            cross_extent,
+        } = self.measure(ctx, constraints);
 
         let size = constraints.constrain(Size::from_axes(axis, main_extent, cross_extent));
         let container_main = size.along(axis);
@@ -275,6 +338,70 @@ impl RenderObject for RenderWrap {
             }
         }
         size
+    }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        match self.direction {
+            Axis::Horizontal => ctx
+                .children()
+                .map(|c| ctx.child_min_intrinsic_width(c, f64::INFINITY))
+                .fold(0.0, f64::max),
+            Axis::Vertical => {
+                self.dry_size(ctx, BoxConstraints::new(0.0, f64::INFINITY, 0.0, height))
+                    .width
+            }
+        }
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        match self.direction {
+            Axis::Horizontal => ctx
+                .children()
+                .map(|c| ctx.child_max_intrinsic_width(c, f64::INFINITY))
+                .sum(),
+            Axis::Vertical => {
+                self.dry_size(ctx, BoxConstraints::new(0.0, f64::INFINITY, 0.0, height))
+                    .width
+            }
+        }
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        match self.direction {
+            Axis::Horizontal => {
+                self.dry_size(ctx, BoxConstraints::new(0.0, width, 0.0, f64::INFINITY))
+                    .height
+            }
+            Axis::Vertical => ctx
+                .children()
+                .map(|c| ctx.child_min_intrinsic_height(c, f64::INFINITY))
+                .fold(0.0, f64::max),
+        }
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        match self.direction {
+            Axis::Horizontal => {
+                self.dry_size(ctx, BoxConstraints::new(0.0, width, 0.0, f64::INFINITY))
+                    .height
+            }
+            Axis::Vertical => ctx
+                .children()
+                .map(|c| ctx.child_max_intrinsic_height(c, f64::INFINITY))
+                .sum(),
+        }
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        self.dry_size(ctx, constraints)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        ctx.default_distance_to_highest_actual_baseline(baseline)
     }
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {

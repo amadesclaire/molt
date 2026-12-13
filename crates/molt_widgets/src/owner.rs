@@ -428,13 +428,13 @@ impl BuildOwner {
         {
             if Widget::ptr_eq(&node.widget, new) {
                 self.update_slot(child, slot);
-                self.claim(new, child);
+                let _ = self.claim(new, child);
                 return Some(child);
             }
             if Widget::can_update(&node.widget, new) {
                 self.update_slot(child, slot);
-                self.claim(new, child);
-                self.update(child, new.clone());
+                let _ = self.claim(new, child);
+                self.update(child, new);
                 return Some(child);
             }
             self.deactivate_child(child);
@@ -457,24 +457,30 @@ impl BuildOwner {
 
     /// Records that `element` holds the global key of `widget` in this
     /// build. A second element claiming the same key is a duplicate.
-    fn claim(&mut self, widget: &Widget, element: ElementId) {
+    /// Returns false, recording the error, for a duplicate.
+    fn claim(&mut self, widget: &Widget, element: ElementId) -> bool {
         let Some(key) = widget.key().and_then(Key::as_global) else {
-            return;
+            return true;
         };
         match self.claimed.get(&key) {
-            Some(&other) if other != element => self.record(BuildError::DuplicateGlobalKey(key)),
+            Some(&other) if other != element => {
+                self.record(BuildError::DuplicateGlobalKey(key));
+                false
+            }
             _ => {
                 self.claimed.insert(key, element);
+                true
             }
         }
     }
 
     /// Flutter's `Element.update` for each element kind.
-    fn update(&mut self, element: ElementId, new: Widget) {
+    fn update(&mut self, element: ElementId, new: &Widget) {
         let Some(node) = self.elements.get_mut(element) else {
             return;
         };
         let old = std::mem::replace(&mut node.widget, new.clone());
+        let new = new.clone();
         match &mut node.kind {
             ElementKind::Stateless => self.rebuild(element, true),
             ElementKind::Stateful { state, .. } => {
@@ -679,7 +685,11 @@ impl BuildOwner {
                 if let Some(old_child) = ours(self, old[old_top]) {
                     match self.elements.get(old_child).and_then(|n| n.widget.key().cloned()) {
                         Some(key) => {
-                            keyed.insert(key, old_child);
+                            // Equal keys among the old children (reported as
+                            // an error last build): keep the last, drop the rest.
+                            if let Some(displaced) = keyed.insert(key, old_child) {
+                                self.deactivate_child(displaced);
+                            }
                         }
                         None => self.deactivate_child(old_child),
                     }
@@ -742,7 +752,12 @@ impl BuildOwner {
     /// Flutter's `inflateWidget`: reuse the element registered for the
     /// widget's global key if possible, otherwise create and mount a new
     /// element.
-    fn inflate(&mut self, parent: Option<ElementId>, widget: &Widget, slot: Option<ElementId>) -> Option<ElementId> {
+    fn inflate(
+        &mut self,
+        parent: Option<ElementId>,
+        widget: &Widget,
+        slot: Option<ElementId>,
+    ) -> Option<ElementId> {
         let mut register = true;
         if let Some(key) = widget.key().and_then(Key::as_global) {
             match self.retake_inactive(key, widget, parent) {
@@ -777,8 +792,10 @@ impl BuildOwner {
             return Retake::Duplicate;
         }
         if !Widget::can_update(&node.widget, widget) {
-            // A live element keeps the key; an inactive one is replaced.
-            return if active { Retake::Duplicate } else { Retake::None };
+            // As in Flutter, a new element is inflated and takes over the
+            // registration. If the old one stays in the tree this build, the
+            // claim check in `mount` reports the duplicate.
+            return Retake::None;
         }
         if let Some(parent) = parent
             && self.elements.is_ancestor_or_self(element, parent)
@@ -795,20 +812,26 @@ impl BuildOwner {
     /// Flutter's `_activateWithParent`: attaches an inactive element under
     /// `parent` after `slot`, activates its subtree and re-attaches its
     /// render object.
-    fn activate_with_parent(&mut self, element: ElementId, parent: Option<ElementId>, slot: Option<ElementId>) {
+    fn activate_with_parent(
+        &mut self,
+        element: ElementId,
+        parent: Option<ElementId>,
+        slot: Option<ElementId>,
+    ) {
         if let Some(parent) = parent
             && let Err(e) = self.elements.insert_child_after(parent, element, slot)
         {
             self.record(BuildError::ElementTree(e));
             return;
         }
-        let base = parent
-            .and_then(|p| self.elements.get(p))
-            .map_or(0, |n| n.depth + 1);
         let subtree: Vec<ElementId> = self.elements.descendants(element).collect();
+        // Pre-order, so each parent's depth is final before its children.
         for &e in &subtree {
-            let depth = base + self.elements.ancestors(e).take_while(|&a| a != element).count()
-                + usize::from(e != element);
+            let depth = self
+                .elements
+                .parent(e)
+                .and_then(|p| self.elements.get(p))
+                .map_or(0, |n| n.depth + 1);
             if let Some(node) = self.elements.get_mut(e) {
                 node.depth = depth;
             }
@@ -881,7 +904,10 @@ impl BuildOwner {
         let Some(node) = self.elements.get_mut(element) else {
             return;
         };
-        if let ElementKind::Stateful { state: Some(state), .. } = &mut node.kind {
+        if let ElementKind::Stateful {
+            state: Some(state), ..
+        } = &mut node.kind
+        {
             state.deactivate();
         }
         node.lifecycle = Lifecycle::Inactive;
@@ -920,7 +946,10 @@ impl BuildOwner {
             self.root = None;
         }
         match node.kind {
-            ElementKind::Stateful { state: Some(mut state), .. } => state.dispose(),
+            ElementKind::Stateful {
+                state: Some(mut state),
+                ..
+            } => state.dispose(),
             ElementKind::Render { render } if self.render.contains(render) => {
                 if let Err(e) = self.render.remove_subtree(render) {
                     self.record(BuildError::RenderTree(e));
@@ -956,7 +985,9 @@ impl BuildOwner {
         let depth = parent
             .and_then(|p| self.elements.get(p))
             .map_or(0, |n| n.depth + 1);
-        let element = self.elements.insert(ElementNode::new(widget.clone(), kind, depth));
+        let element = self
+            .elements
+            .insert(ElementNode::new(widget.clone(), kind, depth));
         if let Some(parent) = parent
             && let Err(e) = self.elements.insert_child_after(parent, element, slot)
         {
@@ -964,11 +995,11 @@ impl BuildOwner {
             let _ = self.elements.remove(element);
             return None;
         }
-        if register {
-            if let Some(key) = widget.key().and_then(Key::as_global) {
-                self.global_keys.insert(key, element);
-            }
-            self.claim(widget, element);
+        if register
+            && self.claim(widget, element)
+            && let Some(key) = widget.key().and_then(Key::as_global)
+        {
+            self.global_keys.insert(key, element);
         }
         self.update_inheritance(element);
 
@@ -1027,15 +1058,7 @@ impl BuildOwner {
 
     pub(crate) fn inherited_ancestor(&self, element: ElementId, type_id: TypeId) -> Option<ElementId> {
         let node = self.elements.get(element)?;
-        let found = node.inherited.as_ref()?.get(&type_id).copied()?;
-        // An inherited element finds itself in its own map; skip to the
-        // ancestor's entry in that case.
-        if found == element {
-            let parent = self.elements.parent(element)?;
-            let map = self.elements.get(parent)?.inherited.as_ref()?;
-            return map.get(&type_id).copied();
-        }
-        Some(found)
+        node.inherited.as_ref()?.get(&type_id).copied()
     }
 
     pub(crate) fn inherited_widget<T: InheritedWidget>(&self, element: ElementId) -> Option<Rc<T>> {

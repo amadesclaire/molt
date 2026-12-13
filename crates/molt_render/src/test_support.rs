@@ -322,7 +322,7 @@ pub(crate) fn flatten(list: &DisplayList) -> Vec<DrawOp> {
                 }
                 DrawOp::DrawRect { rect, paint } => out.push(DrawOp::DrawRect {
                     rect: rect.shift(current),
-                    paint: *paint,
+                    paint: paint.clone(),
                 }),
                 DrawOp::DrawDisplayList(inner) => walk(inner, current, out),
                 other => panic!("unexpected op {other:?}"),

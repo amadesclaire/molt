@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use molt_core::Color;
+use molt_core::{Color, TextDirection};
 
 /// The thickness of the glyphs used to draw text.
 ///
@@ -70,21 +70,107 @@ pub enum FontStyle {
     Italic,
 }
 
-/// A line drawn near the text.
+/// Lines drawn near the text: under it, over it, through it, or any mix.
 ///
-/// Mirrors Flutter's `TextDecoration`, without combining several decorations
-/// in one value.
+/// Mirrors Flutter's `TextDecoration`, a set of flags. Combine them with
+/// [`combine`](Self::combine) or `|`, and test with
+/// [`contains`](Self::contains).
+///
+/// The `PascalCase` constants ([`Underline`](Self::Underline) and friends) are
+/// aliases kept from when this was a plain enum.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum TextDecoration {
+pub struct TextDecoration(u8);
+
+impl TextDecoration {
     /// No decoration.
-    #[default]
-    None,
+    pub const NONE: Self = Self(0);
     /// A line below the text, at the font's underline position.
-    Underline,
+    pub const UNDERLINE: Self = Self(1);
     /// A line along the top of the text, at the font's ascent.
-    Overline,
+    pub const OVERLINE: Self = Self(2);
     /// A line through the middle of the text, at the font's strikeout position.
-    LineThrough,
+    pub const LINE_THROUGH: Self = Self(4);
+
+    /// Alias of [`NONE`](Self::NONE).
+    #[allow(
+        non_upper_case_globals,
+        reason = "source compatibility with the old enum variant"
+    )]
+    pub const None: Self = Self::NONE;
+    /// Alias of [`UNDERLINE`](Self::UNDERLINE).
+    #[allow(
+        non_upper_case_globals,
+        reason = "source compatibility with the old enum variant"
+    )]
+    pub const Underline: Self = Self::UNDERLINE;
+    /// Alias of [`OVERLINE`](Self::OVERLINE).
+    #[allow(
+        non_upper_case_globals,
+        reason = "source compatibility with the old enum variant"
+    )]
+    pub const Overline: Self = Self::OVERLINE;
+    /// Alias of [`LINE_THROUGH`](Self::LINE_THROUGH).
+    #[allow(
+        non_upper_case_globals,
+        reason = "source compatibility with the old enum variant"
+    )]
+    pub const LineThrough: Self = Self::LINE_THROUGH;
+
+    /// Every decoration in `decorations` at once, like Flutter's
+    /// `TextDecoration.combine`.
+    pub fn combine(decorations: impl IntoIterator<Item = Self>) -> Self {
+        decorations.into_iter().fold(Self::NONE, Self::union)
+    }
+
+    /// Both sets of decorations.
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether every decoration in `other` is also in `self`. Everything
+    /// contains [`NONE`](Self::NONE).
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 | other.0 == self.0
+    }
+
+    /// Whether there is no decoration at all.
+    pub const fn is_none(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl std::ops::BitOr for TextDecoration {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        self.union(rhs)
+    }
+}
+
+impl std::ops::BitOrAssign for TextDecoration {
+    fn bitor_assign(&mut self, rhs: Self) {
+        *self = self.union(rhs);
+    }
+}
+
+/// How decoration lines are drawn.
+///
+/// Mirrors Flutter's `TextDecorationStyle`. Dotted and dashed lines are drawn
+/// as rows of small rectangles and wavy lines as a stroked curve, so they do
+/// not need dash support in the paint layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextDecorationStyle {
+    /// One solid line.
+    #[default]
+    Solid,
+    /// Two solid lines, one line thickness apart.
+    Double,
+    /// Square dots, one line thickness apart.
+    Dotted,
+    /// Dashes three line thicknesses long, two apart.
+    Dashed,
+    /// A wave.
+    Wavy,
 }
 
 /// How lines are placed horizontally within the paragraph.
@@ -106,18 +192,6 @@ pub enum TextAlign {
     Start,
     /// Align to the trailing edge: right for LTR text, left for RTL text.
     End,
-}
-
-/// The base direction of a paragraph.
-///
-/// Mirrors Flutter's `TextDirection`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum TextDirection {
-    /// Left to right.
-    #[default]
-    Ltr,
-    /// Right to left.
-    Rtl,
 }
 
 /// The style of a run of text.
@@ -148,10 +222,20 @@ pub struct TextStyle {
     /// When unset, the line height comes from the font's ascent, descent and
     /// line gap.
     pub height: Option<f64>,
-    /// A line drawn near the text.
+    /// Lines drawn near the text. Several can be combined.
     pub decoration: Option<TextDecoration>,
-    /// Color of the decoration line. Defaults to the text color.
+    /// Color of the decoration lines. Defaults to the text color.
     pub decoration_color: Option<Color>,
+    /// How the decoration lines are drawn. Defaults to
+    /// [`TextDecorationStyle::Solid`].
+    pub decoration_style: Option<TextDecorationStyle>,
+    /// Thickness of the decoration lines as a multiple of the thickness
+    /// the font asks for. Defaults to 1.
+    pub decoration_thickness: Option<f64>,
+    /// Color painted behind the text, over the full height of its line.
+    ///
+    /// Flutter's `backgroundColor` (or a fill `background` paint).
+    pub background_color: Option<Color>,
 }
 
 impl TextStyle {
@@ -168,6 +252,9 @@ impl TextStyle {
             height: None,
             decoration: None,
             decoration_color: None,
+            decoration_style: None,
+            decoration_thickness: None,
+            background_color: None,
         }
     }
 
@@ -187,6 +274,9 @@ impl TextStyle {
             height: other.height.or(self.height),
             decoration: other.decoration.or(self.decoration),
             decoration_color: other.decoration_color.or(self.decoration_color),
+            decoration_style: other.decoration_style.or(self.decoration_style),
+            decoration_thickness: other.decoration_thickness.or(self.decoration_thickness),
+            background_color: other.background_color.or(self.background_color),
         }
     }
 
@@ -238,7 +328,8 @@ impl TextStyle {
         self
     }
 
-    /// Returns a copy with a different decoration.
+    /// Returns a copy with different decorations. Combine several with
+    /// [`TextDecoration::combine`] or `|`.
     pub fn with_decoration(mut self, decoration: TextDecoration) -> Self {
         self.decoration = Some(decoration);
         self
@@ -247,6 +338,24 @@ impl TextStyle {
     /// Returns a copy with a different decoration color.
     pub fn with_decoration_color(mut self, color: Color) -> Self {
         self.decoration_color = Some(color);
+        self
+    }
+
+    /// Returns a copy with a different decoration style.
+    pub fn with_decoration_style(mut self, style: TextDecorationStyle) -> Self {
+        self.decoration_style = Some(style);
+        self
+    }
+
+    /// Returns a copy with a different decoration thickness multiplier.
+    pub fn with_decoration_thickness(mut self, thickness: f64) -> Self {
+        self.decoration_thickness = Some(thickness);
+        self
+    }
+
+    /// Returns a copy with a background color.
+    pub fn with_background_color(mut self, color: Color) -> Self {
+        self.background_color = Some(color);
         self
     }
 }
@@ -265,17 +374,23 @@ pub(crate) struct ResolvedStyle {
     pub(crate) height: Option<f64>,
     pub(crate) decoration: TextDecoration,
     pub(crate) decoration_color: Color,
+    pub(crate) decoration_style: TextDecorationStyle,
+    pub(crate) decoration_thickness: f64,
+    pub(crate) background_color: Option<Color>,
 }
 
 /// Font size used when no style sets one, as in Flutter.
 pub(crate) const DEFAULT_FONT_SIZE: f64 = 14.0;
 
 impl ResolvedStyle {
-    pub(crate) fn resolve(style: &TextStyle) -> Self {
+    /// Fills in the defaults, with the font size multiplied by
+    /// `text_scale_factor` as Flutter's `TextStyle.getTextStyle` does.
+    /// Letter and word spacing are not scaled, as in Flutter.
+    pub(crate) fn resolve(style: &TextStyle, text_scale_factor: f64) -> Self {
         let color = style.color.unwrap_or(Color::BLACK);
         Self {
             color,
-            font_size: style.font_size.unwrap_or(DEFAULT_FONT_SIZE),
+            font_size: style.font_size.unwrap_or(DEFAULT_FONT_SIZE) * text_scale_factor,
             font_family: style.font_family.clone(),
             font_weight: style.font_weight.unwrap_or_default(),
             font_style: style.font_style.unwrap_or_default(),
@@ -284,14 +399,29 @@ impl ResolvedStyle {
             height: style.height,
             decoration: style.decoration.unwrap_or_default(),
             decoration_color: style.decoration_color.unwrap_or(color),
+            decoration_style: style.decoration_style.unwrap_or_default(),
+            decoration_thickness: style.decoration_thickness.unwrap_or(1.0),
+            background_color: style.background_color,
         }
+    }
+
+    /// Whether `self` and `other` shape and break the same way, so that
+    /// switching between them only needs a repaint.
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.font_size == other.font_size
+            && self.font_family == other.font_family
+            && self.font_weight == other.font_weight
+            && self.font_style == other.font_style
+            && self.letter_spacing == other.letter_spacing
+            && self.word_spacing == other.word_spacing
+            && self.height == other.height
     }
 }
 
 /// Paragraph-wide layout settings.
 ///
 /// Mirrors the paragraph-level part of Flutter's `ParagraphStyle`.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ParagraphStyle {
     /// How lines are placed horizontally.
     pub text_align: TextAlign,
@@ -300,13 +430,39 @@ pub struct ParagraphStyle {
     pub text_direction: TextDirection,
     /// The most lines to lay out. Text past the last line is dropped and
     /// [`Paragraph::did_exceed_max_lines`](crate::Paragraph::did_exceed_max_lines)
-    /// reports it. `None` means no limit.
+    /// reports it. `None` means no limit, unless an
+    /// [`ellipsis`](Self::ellipsis) is set.
     pub max_lines: Option<usize>,
-    /// String to show at the end of the last line when text is cut off.
+    /// String shown at the end of the last line when text is cut off, such
+    /// as `"\u{2026}"` (an ellipsis character).
     ///
-    /// Stored but not applied yet: the last line is cut at a line break
-    /// opportunity, without an ellipsis.
+    /// As in Flutter (`SkParagraph`), the last laid out line gets the ellipsis
+    /// when more text follows it, because of [`max_lines`](Self::max_lines),
+    /// or when the line itself is wider than the layout width (a word too
+    /// long to wrap). The line is cut at a grapheme cluster boundary, never
+    /// inside a ligature, so that what is left plus the ellipsis fits the
+    /// width. Whitespace before the cut is dropped. The ellipsis is shaped
+    /// with the style in effect at the cut and placed at the end of the
+    /// line, and the shortened line is aligned again.
+    ///
+    /// With an ellipsis and no `max_lines`, the paragraph is one line long,
+    /// as in Flutter.
+    ///
+    /// When even the ellipsis alone is wider than the layout width, only the
+    /// ellipsis is shown, overflowing. Hit testing and caret queries still
+    /// see the whole line.
     pub ellipsis: Option<String>,
+}
+
+impl Default for ParagraphStyle {
+    fn default() -> Self {
+        Self {
+            text_align: TextAlign::default(),
+            text_direction: TextDirection::Ltr,
+            max_lines: None,
+            ellipsis: None,
+        }
+    }
 }
 
 impl ParagraphStyle {
@@ -368,15 +524,53 @@ mod tests {
 
     #[test]
     fn resolve_defaults() {
-        let r = ResolvedStyle::resolve(&TextStyle::new());
+        let r = ResolvedStyle::resolve(&TextStyle::new(), 1.0);
         assert_eq!(r.font_size, 14.0);
         assert_eq!(r.color, Color::BLACK);
         assert_eq!(r.font_weight, FontWeight::NORMAL);
         assert_eq!(r.font_style, FontStyle::Normal);
-        assert_eq!(r.decoration, TextDecoration::None);
+        assert_eq!(r.decoration, TextDecoration::NONE);
         assert_eq!(r.decoration_color, Color::BLACK);
-        let blue = ResolvedStyle::resolve(&TextStyle::new().with_color(Color::BLUE));
+        assert_eq!(r.decoration_style, TextDecorationStyle::Solid);
+        assert_eq!(r.decoration_thickness, 1.0);
+        assert_eq!(r.background_color, None);
+        let blue = ResolvedStyle::resolve(&TextStyle::new().with_color(Color::BLUE), 1.0);
         assert_eq!(blue.decoration_color, Color::BLUE);
+        let scaled = ResolvedStyle::resolve(&TextStyle::new().with_letter_spacing(2.0), 1.5);
+        assert_eq!(scaled.font_size, 21.0);
+        assert_eq!(scaled.letter_spacing, 2.0);
+    }
+
+    #[test]
+    fn decorations_combine() {
+        let both = TextDecoration::combine([TextDecoration::UNDERLINE, TextDecoration::LINE_THROUGH]);
+        assert!(both.contains(TextDecoration::UNDERLINE));
+        assert!(both.contains(TextDecoration::LINE_THROUGH));
+        assert!(!both.contains(TextDecoration::OVERLINE));
+        assert!(both.contains(TextDecoration::NONE));
+        assert!(!both.is_none());
+        assert_eq!(both, TextDecoration::Underline | TextDecoration::LineThrough);
+        assert!(TextDecoration::combine([]).is_none());
+        assert_eq!(TextDecoration::default(), TextDecoration::None);
+        let mut d = TextDecoration::OVERLINE;
+        d |= TextDecoration::UNDERLINE;
+        assert!(d.contains(TextDecoration::combine([
+            TextDecoration::UNDERLINE,
+            TextDecoration::OVERLINE
+        ])));
+        assert!(!TextDecoration::UNDERLINE.contains(both));
+    }
+
+    #[test]
+    fn merge_new_fields() {
+        let base = TextStyle::new()
+            .with_decoration_style(TextDecorationStyle::Double)
+            .with_background_color(Color::RED);
+        let over = TextStyle::new().with_decoration_thickness(2.0);
+        let merged = base.merge(&over);
+        assert_eq!(merged.decoration_style, Some(TextDecorationStyle::Double));
+        assert_eq!(merged.decoration_thickness, Some(2.0));
+        assert_eq!(merged.background_color, Some(Color::RED));
     }
 
     #[test]

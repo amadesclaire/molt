@@ -63,6 +63,8 @@ impl RenderObject for RenderDecoratedBox {
         proxy_layout(ctx, constraints)
     }
 
+    crate::objects::proxy::proxy_protocol!();
+
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         let rect = Rect::from_origin_size(offset, ctx.size());
         if self.position == DecorationPosition::Background {

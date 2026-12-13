@@ -5,8 +5,11 @@ use molt_core::{
     Size, TextDirection, VerticalDirection,
 };
 
+use crate::baseline::{BaselineCtx, TextBaseline};
+use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
+use crate::objects::child_layout::ChildLayouter;
 use crate::paint::PaintCtx;
 use crate::tree::RenderId;
 
@@ -69,9 +72,29 @@ impl Default for FlexParentData {
 ///    gets exactly what remains, so rounding cannot leave a gap.
 /// 3. The flex takes the full main extent with [`MainAxisSize::Max`] (when it
 ///    is bounded) or the children's total with [`MainAxisSize::Min`], and the
-///    largest child cross extent, both clamped to the constraints.
+///    largest child cross extent, both clamped to the constraints. With
+///    baseline alignment the cross extent is at least the largest distance
+///    above the baseline plus the largest distance below it.
 /// 4. Leftover space is distributed by `main_axis_alignment`, and each child
 ///    is placed on the cross axis by `cross_axis_alignment`.
+///
+/// [`CrossAxisAlignment::Baseline`] only applies to a horizontal flex, as in
+/// Flutter. The children that report the `text_baseline` baseline
+/// (Alphabetic when `None`) are moved down so their baselines share one
+/// line, set by the child whose baseline is furthest from its top. A child
+/// without one, and every child of a vertical flex, is placed at cross
+/// offset zero (the top or left edge, whatever the directions), as in
+/// Flutter.
+///
+/// The flex's own baseline is the highest one of its children for a row
+/// and the first child's that has one for a column, as in Flutter.
+///
+/// Intrinsic sizes follow Flutter's `_getIntrinsicSize`, and dry layout runs
+/// the same sizing code as layout, with each child's dry size. There is no
+/// dry baseline yet (Flutter's `getDryBaseline`), so intrinsic sizes and dry
+/// layout treat baseline alignment as start alignment. Real layout of a
+/// baseline-aligned row whose children report baselines can therefore be
+/// taller than its dry layout.
 ///
 /// `text_direction` decides where a horizontal main axis or a vertical
 /// flex's cross axis starts, `vertical_direction` the same for a vertical
@@ -82,9 +105,8 @@ impl Default for FlexParentData {
 /// - Flexible children under an unbounded main axis are an error in
 ///   Flutter. Here their flex is treated as zero and they are laid out like
 ///   inflexible children.
-/// - [`CrossAxisAlignment::Baseline`] behaves like
-///   [`CrossAxisAlignment::Start`] until the render tree has a baseline
-///   protocol.
+/// - The last flexible child gets exactly the space the others left, so
+///   rounding cannot leave a gap. Flutter gives it `space per flex * flex`.
 /// - No debug overflow stripes are painted. The amount is available from
 ///   [`overflow`](Self::overflow).
 ///
@@ -112,13 +134,18 @@ pub struct RenderFlex {
     pub spacing: f64,
     /// Whether children that overflow are clipped. Only applied when they do.
     pub clip_behavior: Clip,
+    /// Which baseline [`CrossAxisAlignment::Baseline`] aligns. Flutter
+    /// requires it with baseline alignment. Here `None` means
+    /// [`TextBaseline::Alphabetic`].
+    pub text_baseline: Option<TextBaseline>,
     overflow: f64,
 }
 
 impl RenderFlex {
     /// Creates a flex along `direction` with the defaults of Flutter's `Row`
     /// and `Column`: start alignment, maximum main size, centered cross
-    /// axis, left to right, top to bottom, no spacing, no clipping.
+    /// axis, left to right, top to bottom, no spacing, no clipping, and no
+    /// text baseline.
     pub const fn new(direction: Axis) -> Self {
         Self {
             direction,
@@ -129,6 +156,7 @@ impl RenderFlex {
             vertical_direction: VerticalDirection::Down,
             spacing: 0.0,
             clip_behavior: Clip::None,
+            text_baseline: None,
             overflow: 0.0,
         }
     }
@@ -183,14 +211,11 @@ impl RenderFlex {
     fn cross_offset(&self, free: f64, flipped: bool) -> f64 {
         let start = |flipped: bool| if flipped { free } else { 0.0 };
         match self.cross_axis_alignment {
-            CrossAxisAlignment::Stretch => 0.0,
-            // TODO(baseline): port Flutter's baseline alignment. It needs a
-            // `text_baseline: Option<TextBaseline>` field, the children's
-            // baselines read with `LayoutCtx::child_baseline` after the
-            // layout passes (max ascent plus max descent feeds the cross
-            // extent), and `compute_distance_to_actual_baseline` for the flex
-            // itself. Until then baseline alignment is start alignment.
-            CrossAxisAlignment::Start | CrossAxisAlignment::Baseline => start(flipped),
+            // A baseline-aligned child is placed by its baseline before this
+            // is asked. One without a baseline, or in a vertical flex, goes
+            // to offset zero, as in Flutter.
+            CrossAxisAlignment::Stretch | CrossAxisAlignment::Baseline => 0.0,
+            CrossAxisAlignment::Start => start(flipped),
             CrossAxisAlignment::Center => free / 2.0,
             CrossAxisAlignment::End => start(!flipped),
         }
@@ -204,42 +229,105 @@ impl Default for RenderFlex {
     }
 }
 
-impl RenderObject for RenderFlex {
-    fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
+/// The sizes a flex computes before placing its children, Flutter's
+/// `_LayoutSizes`.
+#[derive(Clone, Copy, Debug)]
+struct LayoutSizes {
+    /// The flex's size, within the constraints.
+    size: Size,
+    /// The children's total main extent plus the spacing between them.
+    allocated_main: f64,
+    /// With baseline alignment, the largest distance from a child's top to
+    /// its baseline: where the shared baseline lies. `None` when no child
+    /// is baseline-aligned.
+    max_ascent: Option<f64>,
+}
+
+/// Running totals of [`RenderFlex::compute_sizes`]: Flutter's accumulated
+/// `_AxisSize` and `_AscentDescent`.
+#[derive(Clone, Copy, Debug)]
+struct Accumulated {
+    main: f64,
+    cross: f64,
+    /// Largest ascent and largest descent among baseline-aligned children.
+    ascent_descent: Option<(f64, f64)>,
+}
+
+impl Accumulated {
+    fn add(&mut self, axis: Axis, size: Size, baseline: Option<f64>) {
+        self.main += size.along(axis);
+        let cross = size.along(axis.flip());
+        self.cross = self.cross.max(cross);
+        if let Some(ascent) = baseline {
+            let descent = cross - ascent;
+            self.ascent_descent = Some(match self.ascent_descent {
+                Some((a, d)) => (a.max(ascent), d.max(descent)),
+                None => (ascent, descent),
+            });
+        }
+    }
+}
+
+impl RenderFlex {
+    /// The baseline children are aligned on, when they are: with
+    /// [`CrossAxisAlignment::Baseline`] in a horizontal flex only.
+    fn aligned_baseline(&self) -> Option<TextBaseline> {
+        (self.cross_axis_alignment == CrossAxisAlignment::Baseline && self.direction == Axis::Horizontal)
+            .then(|| self.text_baseline.unwrap_or(TextBaseline::Alphabetic))
+    }
+
+    /// The flex data of `child` if it is flexible, Flutter's `_getFlex`.
+    fn flex_data(layouter: &impl ChildLayouter, child: RenderId) -> Option<FlexParentData> {
+        layouter
+            .child_data::<FlexParentData>(child)
+            .copied()
+            .filter(|data| data.flex > 0.0 && data.flex.is_finite())
+    }
+
+    /// Flutter's `_computeSizes`: sizes every child (inflexible ones first,
+    /// then the flexible ones with their share of the free space) and
+    /// returns the flex's size. Shared by layout, dry layout and the
+    /// cross-axis intrinsic sizes, which differ only in how `layouter`
+    /// sizes a child.
+    fn compute_sizes(
+        &self,
+        layouter: &mut impl ChildLayouter,
+        constraints: BoxConstraints,
+        baseline: Option<TextBaseline>,
+    ) -> LayoutSizes {
         let axis = self.direction;
-        let children = ctx.children();
+        let children = layouter.child_ids();
         let max_main = constraints.max_along(axis);
         let can_flex = max_main.is_finite();
         let non_flex = self.non_flex_constraints(constraints);
-        let flex_of = |ctx: &LayoutCtx<'_>, child: RenderId| -> Option<FlexParentData> {
-            ctx.child_parent_data::<FlexParentData>(child)
-                .copied()
-                .filter(|data| can_flex && data.flex > 0.0 && data.flex.is_finite())
-        };
+        let flex_of = |layouter: &_, child| Self::flex_data(layouter, child).filter(|_| can_flex);
 
         // First pass: inflexible children, and the total flex.
-        let mut allocated_main = self.spacing * count(children.len().saturating_sub(1));
-        let mut cross_extent: f64 = 0.0;
+        let mut acc = Accumulated {
+            main: self.spacing * count(children.len().saturating_sub(1)),
+            cross: 0.0,
+            ascent_descent: None,
+        };
         let mut total_flex = 0.0;
         let mut last_flex_child = None;
         for &child in &children {
-            if let Some(data) = flex_of(ctx, child) {
+            if let Some(data) = flex_of(layouter, child) {
                 total_flex += data.flex;
                 last_flex_child = Some(child);
             } else {
-                let size = ctx.layout_child(child, non_flex);
-                allocated_main += size.along(axis);
-                cross_extent = cross_extent.max(size.along(axis.flip()));
+                let size = layouter.size_child(child, non_flex);
+                let child_baseline = baseline.and_then(|b| layouter.child_baseline_after_sizing(child, b));
+                acc.add(axis, size, child_baseline);
             }
         }
 
         // Second pass: divide the free space among the flexible children.
         if let Some(last) = last_flex_child {
-            let free = (max_main - allocated_main).max(0.0);
+            let free = (max_main - acc.main).max(0.0);
             let space_per_flex = free / total_flex;
             let mut allocated_flex = 0.0;
             for &child in &children {
-                let Some(data) = flex_of(ctx, child) else {
+                let Some(data) = flex_of(layouter, child) else {
                     continue;
                 };
                 let max_extent = if child == last {
@@ -248,20 +336,125 @@ impl RenderObject for RenderFlex {
                     space_per_flex * data.flex
                 };
                 allocated_flex += max_extent;
-                let size = ctx.layout_child(child, self.flex_constraints(data.fit, constraints, max_extent));
-                allocated_main += size.along(axis);
-                cross_extent = cross_extent.max(size.along(axis.flip()));
+                let size =
+                    layouter.size_child(child, self.flex_constraints(data.fit, constraints, max_extent));
+                let child_baseline = baseline.and_then(|b| layouter.child_baseline_after_sizing(child, b));
+                acc.add(axis, size, child_baseline);
             }
         }
 
+        // Baseline-aligned children need room above and below the baseline.
+        let cross = match acc.ascent_descent {
+            Some((ascent, descent)) => acc.cross.max(ascent + descent),
+            None => acc.cross,
+        };
         let ideal_main = match self.main_axis_size {
             MainAxisSize::Max if can_flex => max_main,
-            MainAxisSize::Max | MainAxisSize::Min => allocated_main,
+            MainAxisSize::Max | MainAxisSize::Min => acc.main,
         };
-        let size = constraints.constrain(Size::from_axes(axis, ideal_main, cross_extent));
+        LayoutSizes {
+            size: constraints.constrain(Size::from_axes(axis, ideal_main, cross)),
+            allocated_main: acc.main,
+            max_ascent: acc.ascent_descent.map(|(ascent, _)| ascent),
+        }
+    }
+
+    /// Flutter's `_getIntrinsicSize` for the main axis: the smallest main
+    /// extent at which every flexible child gets at least `child_extent` of
+    /// it in proportion to its flex, plus the inflexible children and the
+    /// spacing. `child_extent` answers for a child at cross extent `extent`.
+    fn intrinsic_main<'a>(
+        &self,
+        ctx: &mut IntrinsicCtx<'a>,
+        extent: f64,
+        child_extent: impl Fn(&mut IntrinsicCtx<'a>, RenderId, f64) -> f64,
+    ) -> f64 {
+        let children: Vec<RenderId> = ctx.children().collect();
+        let mut total_flex = 0.0;
+        let mut inflexible = self.spacing * count(children.len().saturating_sub(1));
+        let mut max_flex_fraction: f64 = 0.0;
+        for child in children {
+            let child_size = child_extent(ctx, child, extent);
+            match Self::flex_data(ctx, child) {
+                Some(data) => {
+                    total_flex += data.flex;
+                    max_flex_fraction = max_flex_fraction.max(child_size / data.flex);
+                }
+                None => inflexible += child_size,
+            }
+        }
+        max_flex_fraction * total_flex + inflexible
+    }
+
+    /// Flutter's `_getIntrinsicSize` for the cross axis: the cross extent of
+    /// a sizing pass with a main extent of at most `extent`, where each
+    /// child takes its max intrinsic main extent (a flexible one, its
+    /// share) and the cross extent `max` or min intrinsic at that.
+    fn intrinsic_cross(&self, ctx: &mut IntrinsicCtx<'_>, extent: f64, max: bool) -> f64 {
+        let axis = self.direction;
+        let constraints = axis_constraints(axis, 0.0, extent, 0.0, f64::INFINITY);
+        let mut layouter = IntrinsicCrossLayouter { ctx, axis, max };
+        // There is no dry baseline: baseline alignment is start alignment here.
+        self.compute_sizes(&mut layouter, constraints, None)
+            .size
+            .along(axis.flip())
+    }
+}
+
+/// Sizes each child from its intrinsic sizes, for
+/// [`RenderFlex::intrinsic_cross`]. Flutter's local `layoutChild` in
+/// `_getIntrinsicSize`.
+struct IntrinsicCrossLayouter<'c, 'a> {
+    ctx: &'c mut IntrinsicCtx<'a>,
+    axis: Axis,
+    max: bool,
+}
+
+impl ChildLayouter for IntrinsicCrossLayouter<'_, '_> {
+    fn child_ids(&self) -> Vec<RenderId> {
+        self.ctx.children().collect()
+    }
+
+    fn child_data<T: std::any::Any>(&self, child: RenderId) -> Option<&T> {
+        self.ctx.child_parent_data(child)
+    }
+
+    fn size_child(&mut self, child: RenderId, constraints: BoxConstraints) -> Size {
+        let ctx = &mut *self.ctx;
+        let from_constraints = constraints.max_along(self.axis);
+        // Only a flexible child gets a finite main extent.
+        let main = if from_constraints.is_finite() {
+            from_constraints
+        } else {
+            match self.axis {
+                Axis::Horizontal => ctx.child_max_intrinsic_width(child, f64::INFINITY),
+                Axis::Vertical => ctx.child_max_intrinsic_height(child, f64::INFINITY),
+            }
+        };
+        let cross = match (self.axis, self.max) {
+            (Axis::Horizontal, false) => ctx.child_min_intrinsic_height(child, main),
+            (Axis::Horizontal, true) => ctx.child_max_intrinsic_height(child, main),
+            (Axis::Vertical, false) => ctx.child_min_intrinsic_width(child, main),
+            (Axis::Vertical, true) => ctx.child_max_intrinsic_width(child, main),
+        };
+        Size::from_axes(self.axis, main, cross)
+    }
+
+    fn child_baseline_after_sizing(&mut self, _child: RenderId, _baseline: TextBaseline) -> Option<f64> {
+        None
+    }
+}
+
+impl RenderObject for RenderFlex {
+    fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
+        let axis = self.direction;
+        let baseline = self.aligned_baseline();
+        let sizes = self.compute_sizes(ctx, constraints, baseline);
+        let size = sizes.size;
+        let children = ctx.children();
         let main_extent = size.along(axis);
         let cross_extent = size.along(axis.flip());
-        let free_main = main_extent - allocated_main;
+        let free_main = main_extent - sizes.allocated_main;
         self.overflow = (-free_main).max(0.0);
 
         let flip_main = !children.is_empty() && self.flip_main_axis();
@@ -282,11 +475,62 @@ impl RenderObject for RenderFlex {
         }
         for child in visual_order {
             let child_size = ctx.child_size(child);
-            let cross = self.cross_offset(cross_extent - child_size.along(axis.flip()), flip_cross);
+            let aligned = match (sizes.max_ascent, baseline) {
+                (Some(max_ascent), Some(b)) => ctx.child_baseline(child, b).map(|ascent| max_ascent - ascent),
+                _ => None,
+            };
+            let cross = aligned.unwrap_or_else(|| {
+                self.cross_offset(cross_extent - child_size.along(axis.flip()), flip_cross)
+            });
             ctx.position_child(child, axis_offset(axis, main_position, cross));
             main_position += child_size.along(axis) + between;
         }
         size
+    }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        match self.direction {
+            Axis::Horizontal => self.intrinsic_main(ctx, height, IntrinsicCtx::child_min_intrinsic_width),
+            Axis::Vertical => self.intrinsic_cross(ctx, height, false),
+        }
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        match self.direction {
+            Axis::Horizontal => self.intrinsic_main(ctx, height, IntrinsicCtx::child_max_intrinsic_width),
+            Axis::Vertical => self.intrinsic_cross(ctx, height, true),
+        }
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        match self.direction {
+            Axis::Horizontal => self.intrinsic_cross(ctx, width, false),
+            Axis::Vertical => self.intrinsic_main(ctx, width, IntrinsicCtx::child_min_intrinsic_height),
+        }
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        match self.direction {
+            Axis::Horizontal => self.intrinsic_cross(ctx, width, true),
+            Axis::Vertical => self.intrinsic_main(ctx, width, IntrinsicCtx::child_max_intrinsic_height),
+        }
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        // The dry layouter reports no child baselines (there is no dry
+        // baseline yet), so baseline alignment sizes like start alignment.
+        self.compute_sizes(ctx, constraints, self.aligned_baseline()).size
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        match self.direction {
+            Axis::Horizontal => ctx.default_distance_to_highest_actual_baseline(baseline),
+            Axis::Vertical => ctx.default_distance_to_first_actual_baseline(baseline),
+        }
     }
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
@@ -538,7 +782,7 @@ mod tests {
             (CrossAxisAlignment::Start, [0.0, 0.0]),
             (CrossAxisAlignment::End, [20.0, 0.0]),
             (CrossAxisAlignment::Center, [10.0, 0.0]),
-            // Baseline falls back to start alignment for now.
+            // Children without a baseline go to the top.
             (CrossAxisAlignment::Baseline, [0.0, 0.0]),
         ];
         for (alignment, ys) in cases {

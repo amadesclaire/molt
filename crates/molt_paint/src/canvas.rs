@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use molt_core::{Affine, Offset, RRect, Rect};
+use molt_core::{Affine, Color, Offset, RRect, Rect};
 
-use crate::{DisplayList, DrawOp, GlyphRun, Paint, Path};
+use crate::{BlendMode, DisplayList, DrawOp, GlyphRun, Image, Paint, Path};
 
 /// Records drawing commands into a [`DisplayList`].
 ///
@@ -48,8 +48,25 @@ impl Canvas {
     /// `bounds` optionally tells the backend how large the layer needs to be,
     /// in local coordinates.
     pub fn save_layer(&mut self, bounds: Option<Rect>, opacity: f32) {
-        self.ops.push(DrawOp::SaveLayer { bounds, opacity });
+        self.save_layer_with_blend(bounds, opacity, BlendMode::SrcOver);
+    }
+
+    /// Like [`save_layer`](Self::save_layer), but the layer is combined
+    /// with what is below it using `blend_mode`.
+    pub fn save_layer_with_blend(&mut self, bounds: Option<Rect>, opacity: f32, blend_mode: BlendMode) {
+        self.ops.push(DrawOp::SaveLayer {
+            bounds,
+            opacity,
+            blend_mode,
+        });
         self.open_saves += 1;
+    }
+
+    /// Flutter's `saveLayer(bounds, paint)`: the layer is composited with
+    /// the paint's color alpha as opacity and the paint's blend mode. The
+    /// rest of the paint is ignored.
+    pub fn save_layer_with_paint(&mut self, bounds: Option<Rect>, paint: &Paint) {
+        self.save_layer_with_blend(bounds, paint.color.a, paint.blend_mode);
     }
 
     /// Restores the state saved by the most recent unmatched
@@ -120,17 +137,17 @@ impl Canvas {
 
     /// Draws `rect`.
     pub fn draw_rect(&mut self, rect: Rect, paint: &Paint) {
-        self.ops.push(DrawOp::DrawRect { rect, paint: *paint });
+        self.ops.push(DrawOp::DrawRect { rect, paint: paint.clone() });
     }
 
     /// Draws `rrect`.
     pub fn draw_rrect(&mut self, rrect: RRect, paint: &Paint) {
-        self.ops.push(DrawOp::DrawRRect { rrect, paint: *paint });
+        self.ops.push(DrawOp::DrawRRect { rrect, paint: paint.clone() });
     }
 
     /// Draws the ellipse inscribed in `rect`.
     pub fn draw_oval(&mut self, rect: Rect, paint: &Paint) {
-        self.ops.push(DrawOp::DrawOval { rect, paint: *paint });
+        self.ops.push(DrawOp::DrawOval { rect, paint: paint.clone() });
     }
 
     /// Draws a circle. Recorded as a [`DrawOp::DrawOval`] of its bounding square.
@@ -143,7 +160,7 @@ impl Canvas {
         self.ops.push(DrawOp::DrawLine {
             p1,
             p2,
-            paint: *paint,
+            paint: paint.clone(),
         });
     }
 
@@ -151,7 +168,7 @@ impl Canvas {
     pub fn draw_path(&mut self, path: &Path, paint: &Paint) {
         self.ops.push(DrawOp::DrawPath {
             path: path.clone(),
-            paint: *paint,
+            paint: paint.clone(),
         });
     }
 
@@ -160,7 +177,73 @@ impl Canvas {
         self.ops.push(DrawOp::DrawGlyphRun {
             run: run.clone(),
             origin,
-            paint: *paint,
+            paint: paint.clone(),
+        });
+    }
+
+    /// Fills the whole current clip with `paint`, Flutter's `drawPaint`.
+    pub fn draw_paint(&mut self, paint: &Paint) {
+        self.ops.push(DrawOp::DrawPaint { paint: paint.clone() });
+    }
+
+    /// Fills the whole current clip with `color` combined by `blend_mode`,
+    /// Flutter's `drawColor`. Recorded as a [`DrawOp::DrawPaint`].
+    pub fn draw_color(&mut self, color: Color, blend_mode: BlendMode) {
+        self.ops.push(DrawOp::DrawPaint {
+            paint: Paint::fill(color).with_blend_mode(blend_mode),
+        });
+    }
+
+    /// Draws the area between `outer` and `inner`, Flutter's `drawDRRect`.
+    pub fn draw_drrect(&mut self, outer: RRect, inner: RRect, paint: &Paint) {
+        self.ops.push(DrawOp::DrawDRRect {
+            outer,
+            inner,
+            paint: paint.clone(),
+        });
+    }
+
+    /// Draws an arc of the ellipse inscribed in `rect`, Flutter's `drawArc`.
+    /// See [`DrawOp::DrawArc`].
+    pub fn draw_arc(&mut self, rect: Rect, start_angle: f64, sweep_angle: f64, use_center: bool, paint: &Paint) {
+        self.ops.push(DrawOp::DrawArc {
+            rect,
+            start_angle,
+            sweep_angle,
+            use_center,
+            paint: paint.clone(),
+        });
+    }
+
+    /// Draws the shadow of `path` lifted to `elevation`, Flutter's
+    /// `drawShadow`. See [`shadow_layers`](crate::shadow_layers) for the
+    /// model.
+    pub fn draw_shadow(&mut self, path: &Path, color: Color, elevation: f64, transparent_occluder: bool) {
+        self.ops.push(DrawOp::DrawShadow {
+            path: path.clone(),
+            color,
+            elevation,
+            transparent_occluder,
+        });
+    }
+
+    /// Draws `image` at its natural size with its top-left corner at
+    /// `offset`.
+    pub fn draw_image(&mut self, image: &Image, offset: Offset, paint: &Paint) {
+        self.ops.push(DrawOp::DrawImage {
+            image: image.clone(),
+            offset,
+            paint: paint.clone(),
+        });
+    }
+
+    /// Draws the `src` part of `image`, in image pixels, scaled into `dst`.
+    pub fn draw_image_rect(&mut self, image: &Image, src: Rect, dst: Rect, paint: &Paint) {
+        self.ops.push(DrawOp::DrawImageRect {
+            image: image.clone(),
+            src,
+            dst,
+            paint: paint.clone(),
         });
     }
 
@@ -324,6 +407,7 @@ mod tests {
                 DrawOp::SaveLayer {
                     bounds: Some(Rect::from_ltwh(0.0, 0.0, 10.0, 10.0)),
                     opacity: 0.25,
+                    blend_mode: BlendMode::SrcOver,
                 },
                 DrawOp::DrawRect {
                     rect: Rect::from_ltwh(0.0, 0.0, 1.0, 1.0),
@@ -395,6 +479,95 @@ mod tests {
         );
         let list = c.finish();
         assert_eq!(list.bounds(), Rect::from_ltrb(-1.0, -1.0, 70.0, 70.0));
+    }
+
+    #[test]
+    fn layer_variants_record_blend_modes() {
+        let mut c = Canvas::new();
+        c.save_layer_with_blend(None, 0.5, BlendMode::Multiply);
+        c.save_layer_with_paint(
+            Some(unit()),
+            &Paint::fill(Color::RED.with_alpha(0.25)).with_blend_mode(BlendMode::Screen),
+        );
+        assert_eq!(c.save_count(), 3);
+        assert_eq!(
+            c.finish().ops(),
+            &[
+                DrawOp::SaveLayer {
+                    bounds: None,
+                    opacity: 0.5,
+                    blend_mode: BlendMode::Multiply,
+                },
+                DrawOp::SaveLayer {
+                    bounds: Some(unit()),
+                    opacity: 0.25,
+                    blend_mode: BlendMode::Screen,
+                },
+                DrawOp::Restore,
+                DrawOp::Restore,
+            ]
+        );
+    }
+
+    fn unit() -> Rect {
+        Rect::from_ltwh(0.0, 0.0, 10.0, 10.0)
+    }
+
+    #[test]
+    fn records_new_ops() {
+        let outer = RRect::from_rect_and_radius(unit(), Radius::circular(3.0));
+        let inner = RRect::from_rect_and_radius(Rect::from_ltwh(2.0, 2.0, 6.0, 6.0), Radius::circular(1.0));
+        let image = Image::new(1, 1, vec![255u8; 4]).unwrap();
+        let mut path = Path::new();
+        path.add_rect(unit());
+        let blurred = red().with_mask_blur(2.0);
+
+        let mut c = Canvas::new();
+        c.draw_paint(&blurred);
+        c.draw_color(Color::BLUE, BlendMode::Multiply);
+        c.draw_drrect(outer, inner, &red());
+        c.draw_arc(unit(), 0.5, 1.0, true, &red());
+        c.draw_shadow(&path, Color::BLACK, 4.0, false);
+        c.draw_image(&image, Offset::new(3.0, 4.0), &red());
+        c.draw_image_rect(&image, Rect::from_ltwh(0.0, 0.0, 1.0, 1.0), unit(), &red());
+        assert_eq!(
+            c.finish().ops(),
+            &[
+                DrawOp::DrawPaint { paint: blurred },
+                DrawOp::DrawPaint {
+                    paint: Paint::fill(Color::BLUE).with_blend_mode(BlendMode::Multiply),
+                },
+                DrawOp::DrawDRRect {
+                    outer,
+                    inner,
+                    paint: red(),
+                },
+                DrawOp::DrawArc {
+                    rect: unit(),
+                    start_angle: 0.5,
+                    sweep_angle: 1.0,
+                    use_center: true,
+                    paint: red(),
+                },
+                DrawOp::DrawShadow {
+                    path,
+                    color: Color::BLACK,
+                    elevation: 4.0,
+                    transparent_occluder: false,
+                },
+                DrawOp::DrawImage {
+                    image: image.clone(),
+                    offset: Offset::new(3.0, 4.0),
+                    paint: red(),
+                },
+                DrawOp::DrawImageRect {
+                    image,
+                    src: Rect::from_ltwh(0.0, 0.0, 1.0, 1.0),
+                    dst: unit(),
+                    paint: red(),
+                },
+            ]
+        );
     }
 
     #[test]

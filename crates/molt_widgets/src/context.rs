@@ -76,7 +76,9 @@ impl<'a> BuildCx<'a> {
 
 impl fmt::Debug for BuildCx<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("BuildCx").field("element", &self.element).finish_non_exhaustive()
+        f.debug_struct("BuildCx")
+            .field("element", &self.element)
+            .finish_non_exhaustive()
     }
 }
 
@@ -266,7 +268,10 @@ impl<S: 'static> StateHandle<S> {
     pub fn read<R>(&self, cx: &impl OwnerContext, f: impl FnOnce(&S) -> R) -> Option<R> {
         let owner = owner_of(cx);
         let node = owner.elements.get(self.element)?;
-        let ElementKind::Stateful { state: Some(state), .. } = &node.kind else {
+        let ElementKind::Stateful {
+            state: Some(state), ..
+        } = &node.kind
+        else {
             return None;
         };
         state.as_any().downcast_ref::<S>().map(f)

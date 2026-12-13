@@ -5,7 +5,13 @@
 //! paint output can be asserted in unit tests with no GPU. A backend such as
 //! `molt_vello` plays it back.
 //!
-//! - [`Paint`], [`PaintStyle`]: how shapes are filled or stroked
+//! - [`Paint`], [`PaintStyle`], [`StrokeCap`], [`StrokeJoin`], [`BlendMode`],
+//!   [`FilterQuality`]: how shapes are filled or stroked
+//! - [`Shader`], [`Gradient`], [`GradientSpec`], [`ColorStop`], [`TileMode`]:
+//!   gradients, in local coordinates or relative to a box
+//! - [`Image`]: decoded RGBA8 pixels
+//! - [`shadow_layers`], [`ShadowLayer`]: the model behind `draw_shadow`
+//! - [`PaintError`]: why a paint value could not be built
 //! - [`Path`], [`PathEl`]: vector paths
 //! - [`Canvas`]: the recorder, mirroring Flutter's `Canvas`
 //! - [`BoxDecoration`], [`Border`], [`BorderSide`], [`BorderStyle`],
@@ -16,13 +22,21 @@
 mod canvas;
 mod decoration;
 mod display_list;
+mod error;
+mod gradient;
+mod image;
 mod paint;
 mod path;
+mod shadow;
 mod text;
 
 pub use canvas::Canvas;
 pub use decoration::{Border, BorderSide, BorderStyle, BoxDecoration, BoxShadow, BoxShape};
 pub use display_list::{DisplayList, DrawOp};
-pub use paint::{Paint, PaintStyle};
+pub use error::PaintError;
+pub use gradient::{ColorStop, Gradient, GradientSpec, Shader, TileMode};
+pub use image::Image;
+pub use paint::{BlendMode, FilterQuality, Paint, PaintStyle, StrokeCap, StrokeJoin};
+pub use shadow::{AMBIENT_ALPHA, SPOT_ALPHA, ShadowLayer, shadow_layers};
 pub use path::{Path, PathEl};
 pub use text::{FontBlob, Glyph, GlyphRun};

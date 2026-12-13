@@ -188,6 +188,44 @@ impl BoxConstraints {
         )
     }
 
+    /// The size closest to `size` that the constraints allow, keeping the
+    /// aspect ratio of `size` where they permit, like Flutter's
+    /// `constrainSizeAndAttemptToPreserveAspectRatio`.
+    ///
+    /// Tight constraints return their one size. An empty `size` (zero width
+    /// or height) is constrained as it is, since it has no aspect ratio.
+    /// Otherwise the size is scaled down to the maximums, then up to the
+    /// minimums, keeping its ratio at each step, and finally clamped, so the
+    /// ratio is lost only when no size with that ratio fits.
+    pub fn constrain_size_and_attempt_to_preserve_aspect_ratio(self, size: Size) -> Size {
+        if self.is_tight() {
+            return self.smallest();
+        }
+        if size.is_empty() {
+            return self.constrain(size);
+        }
+        let mut width = size.width;
+        let mut height = size.height;
+        let aspect_ratio = width / height;
+        if width > self.max_width {
+            width = self.max_width;
+            height = width / aspect_ratio;
+        }
+        if height > self.max_height {
+            height = self.max_height;
+            width = height * aspect_ratio;
+        }
+        if width < self.min_width {
+            width = self.min_width;
+            height = width / aspect_ratio;
+        }
+        if height < self.min_height {
+            height = self.min_height;
+            width = height * aspect_ratio;
+        }
+        Size::new(self.constrain_width(width), self.constrain_height(height))
+    }
+
     /// The minimum extent along `axis`.
     pub fn min_along(self, axis: Axis) -> f64 {
         match axis {
@@ -297,6 +335,29 @@ mod tests {
         let size = reversed.constrain(Size::new(20.0, 20.0));
         assert_eq!(size.width, 50.0);
         assert_eq!(size.height, 20.0);
+    }
+
+    #[test]
+    fn constrain_size_and_attempt_to_preserve_aspect_ratio_matches_flutter() {
+        let c = BoxConstraints::loose(Size::new(100.0, 100.0));
+        let f = BoxConstraints::constrain_size_and_attempt_to_preserve_aspect_ratio;
+        assert_eq!(f(c, Size::new(40.0, 20.0)), Size::new(40.0, 20.0));
+        assert_eq!(f(c, Size::new(200.0, 100.0)), Size::new(100.0, 50.0));
+        assert_eq!(f(c, Size::new(100.0, 400.0)), Size::new(25.0, 100.0));
+        let tight = BoxConstraints::tight(Size::new(100.0, 100.0));
+        assert_eq!(f(tight, Size::new(1.0, 2.0)), Size::new(100.0, 100.0));
+        let min = BoxConstraints::new(50.0, 100.0, 80.0, 100.0);
+        // Grown to the minimum width, then to the minimum height, then clamped.
+        assert_eq!(f(min, Size::new(40.0, 20.0)), Size::new(100.0, 80.0));
+        assert_eq!(
+            f(min, Size::new(0.0, 20.0)),
+            Size::new(50.0, 80.0),
+            "empty sizes are just constrained"
+        );
+        assert_eq!(
+            f(BoxConstraints::UNBOUNDED, Size::new(3.0, 4.0)),
+            Size::new(3.0, 4.0)
+        );
     }
 
     #[test]
