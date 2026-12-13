@@ -184,9 +184,12 @@ impl RenderFlex {
         let start = |flipped: bool| if flipped { free } else { 0.0 };
         match self.cross_axis_alignment {
             CrossAxisAlignment::Stretch => 0.0,
-            // TODO(baseline): align children by their first baseline once
-            // `RenderObject` can report a distance to baseline. Until then
-            // baseline alignment is start alignment.
+            // TODO(baseline): port Flutter's baseline alignment. It needs a
+            // `text_baseline: Option<TextBaseline>` field, the children's
+            // baselines read with `LayoutCtx::child_baseline` after the
+            // layout passes (max ascent plus max descent feeds the cross
+            // extent), and `compute_distance_to_actual_baseline` for the flex
+            // itself. Until then baseline alignment is start alignment.
             CrossAxisAlignment::Start | CrossAxisAlignment::Baseline => start(flipped),
             CrossAxisAlignment::Center => free / 2.0,
             CrossAxisAlignment::End => start(!flipped),
@@ -273,16 +276,15 @@ impl RenderObject for RenderFlex {
 
         // Place the children in visual order, from the one nearest the origin.
         let mut main_position = leading;
-        let mut place = |ctx: &mut LayoutCtx<'_>, child: RenderId| {
+        let mut visual_order = children;
+        if flip_main {
+            visual_order.reverse();
+        }
+        for child in visual_order {
             let child_size = ctx.child_size(child);
             let cross = self.cross_offset(cross_extent - child_size.along(axis.flip()), flip_cross);
             ctx.position_child(child, axis_offset(axis, main_position, cross));
             main_position += child_size.along(axis) + between;
-        };
-        if flip_main {
-            children.iter().rev().for_each(|&c| place(ctx, c));
-        } else {
-            children.iter().for_each(|&c| place(ctx, c));
         }
         size
     }

@@ -40,7 +40,10 @@ fn constrain_size_and_attempt_to_preserve_aspect_ratio(constraints: BoxConstrain
         height = constraints.min_height;
         width = height * aspect_ratio;
     }
-    Size::new(constraints.constrain_width(width), constraints.constrain_height(height))
+    Size::new(
+        constraints.constrain_width(width),
+        constraints.constrain_height(height),
+    )
 }
 
 /// Scales and positions its child within itself according to `fit`, like
@@ -231,8 +234,15 @@ mod tests {
         let min = BoxConstraints::new(50.0, 100.0, 80.0, 100.0);
         // Grown to the minimum width, then to the minimum height, then clamped.
         assert_eq!(f(min, Size::new(40.0, 20.0)), Size::new(100.0, 80.0));
-        assert_eq!(f(min, Size::new(0.0, 20.0)), Size::new(50.0, 80.0), "empty sizes are just constrained");
-        assert_eq!(f(BoxConstraints::UNBOUNDED, Size::new(3.0, 4.0)), Size::new(3.0, 4.0));
+        assert_eq!(
+            f(min, Size::new(0.0, 20.0)),
+            Size::new(50.0, 80.0),
+            "empty sizes are just constrained"
+        );
+        assert_eq!(
+            f(BoxConstraints::UNBOUNDED, Size::new(3.0, 4.0)),
+            Size::new(3.0, 4.0)
+        );
     }
 
     #[test]
@@ -271,10 +281,26 @@ mod tests {
                 let (t, f, _) = fitted(fit, Clip::None, child, constraints);
                 t.size(f).unwrap()
             };
-            assert_eq!(size(Size::new(40.0, 20.0), loose), Size::new(40.0, 20.0), "{fit:?}");
-            assert_eq!(size(Size::new(200.0, 100.0), loose), Size::new(100.0, 50.0), "{fit:?}");
-            assert_eq!(size(Size::new(40.0, 20.0), min), Size::new(100.0, 80.0), "{fit:?}");
-            assert_eq!(size(Size::new(40.0, 20.0), TIGHT_100), Size::new(100.0, 100.0), "{fit:?}");
+            assert_eq!(
+                size(Size::new(40.0, 20.0), loose),
+                Size::new(40.0, 20.0),
+                "{fit:?}"
+            );
+            assert_eq!(
+                size(Size::new(200.0, 100.0), loose),
+                Size::new(100.0, 50.0),
+                "{fit:?}"
+            );
+            assert_eq!(
+                size(Size::new(40.0, 20.0), min),
+                Size::new(100.0, 80.0),
+                "{fit:?}"
+            );
+            assert_eq!(
+                size(Size::new(40.0, 20.0), TIGHT_100),
+                Size::new(100.0, 100.0),
+                "{fit:?}"
+            );
         }
         // Scale down never grows past the child, but respects the minimums.
         let size = |child, constraints| {
@@ -314,7 +340,11 @@ mod tests {
                 true,
             ),
             (BoxFit::None, Affine::translate(Offset::new(30.0, 40.0)), false),
-            (BoxFit::ScaleDown, Affine::translate(Offset::new(30.0, 40.0)), false),
+            (
+                BoxFit::ScaleDown,
+                Affine::translate(Offset::new(30.0, 40.0)),
+                false,
+            ),
         ];
         for (fit, expected, overflow) in cases {
             let (t, f, _) = fitted(fit, Clip::None, child, TIGHT_100);
@@ -324,7 +354,10 @@ mod tests {
         }
         // A child larger than the box with no fit overflows.
         let (t, f, _) = fitted(BoxFit::None, Clip::None, Size::new(300.0, 300.0), TIGHT_100);
-        assert_eq!(transform_of(&t, f), Affine::translate(Offset::new(-100.0, -100.0)));
+        assert_eq!(
+            transform_of(&t, f),
+            Affine::translate(Offset::new(-100.0, -100.0))
+        );
         assert!(t.object::<RenderFittedBox>(f).unwrap().has_visual_overflow());
     }
 
@@ -360,7 +393,8 @@ mod tests {
         let c = t.insert(Probe::new(Size::new(40.0, 20.0), Color::RED, counter()));
         t.append_child(pad, f).unwrap();
         t.append_child(f, c).unwrap();
-        t.layout(pad, BoxConstraints::tight(Size::new(105.0, 106.0))).unwrap();
+        t.layout(pad, BoxConstraints::tight(Size::new(105.0, 106.0)))
+            .unwrap();
         (t.paint(pad).unwrap().ops().to_vec(), transform_of(&t, f))
     }
 
@@ -397,7 +431,13 @@ mod tests {
         let (ops, transform) = paint_ops(BoxFit::Cover, Clip::None);
         assert_eq!(
             ops,
-            [DrawOp::Save, at, DrawOp::Transform(transform), child, DrawOp::Restore]
+            [
+                DrawOp::Save,
+                at,
+                DrawOp::Transform(transform),
+                child,
+                DrawOp::Restore
+            ]
         );
         // A pure translation moves the child with no transform op.
         let (ops, _) = paint_ops(BoxFit::None, Clip::HardEdge);

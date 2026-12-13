@@ -37,11 +37,10 @@ impl WrapAlignment {
     fn distribute(self, free: f64, item_count: usize) -> (f64, f64) {
         let n = count(item_count);
         match self {
-            Self::Start => (0.0, 0.0),
+            Self::SpaceBetween if item_count > 1 => (0.0, free / (n - 1.0)),
+            Self::Start | Self::SpaceBetween => (0.0, 0.0),
             Self::End => (free, 0.0),
             Self::Center => (free / 2.0, 0.0),
-            Self::SpaceBetween if item_count > 1 => (0.0, free / (n - 1.0)),
-            Self::SpaceBetween => (0.0, 0.0),
             Self::SpaceAround => (free / n / 2.0, free / n),
             Self::SpaceEvenly => (free / (n + 1.0), free / (n + 1.0)),
         }
@@ -135,6 +134,17 @@ impl RenderWrap {
         self.has_visual_overflow
     }
 
+    /// Whether the main and the cross axis run against their natural
+    /// direction (right to left, or bottom to top).
+    fn flips(&self) -> (bool, bool) {
+        let rtl = self.text_direction == TextDirection::Rtl;
+        let up = self.vertical_direction == VerticalDirection::Up;
+        match self.direction {
+            Axis::Horizontal => (rtl, up),
+            Axis::Vertical => (up, rtl),
+        }
+    }
+
     fn child_cross_offset(&self, flip_cross: bool, run_cross: f64, child_cross: f64) -> f64 {
         let free = run_cross - child_cross;
         match (self.cross_axis_alignment, flip_cross) {
@@ -160,6 +170,14 @@ struct Run {
     child_count: usize,
 }
 
+impl Run {
+    const EMPTY: Self = Self {
+        main: 0.0,
+        cross: 0.0,
+        child_count: 0,
+    };
+}
+
 impl RenderObject for RenderWrap {
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
         self.has_visual_overflow = false;
@@ -173,26 +191,13 @@ impl RenderObject for RenderWrap {
             Axis::Horizontal => BoxConstraints::new(0.0, constraints.max_width, 0.0, f64::INFINITY),
             Axis::Vertical => BoxConstraints::new(0.0, f64::INFINITY, 0.0, constraints.max_height),
         };
-        let (flip_main, flip_cross) = match axis {
-            Axis::Horizontal => (
-                self.text_direction == TextDirection::Rtl,
-                self.vertical_direction == VerticalDirection::Up,
-            ),
-            Axis::Vertical => (
-                self.vertical_direction == VerticalDirection::Up,
-                self.text_direction == TextDirection::Rtl,
-            ),
-        };
+        let (flip_main, flip_cross) = self.flips();
 
         // Lay out every child and break them into runs.
         let mut runs: Vec<Run> = Vec::new();
         let mut main_extent: f64 = 0.0;
         let mut cross_extent = 0.0;
-        let mut run = Run {
-            main: 0.0,
-            cross: 0.0,
-            child_count: 0,
-        };
+        let mut run = Run::EMPTY;
         let mut close_run = |runs: &mut Vec<Run>, run: Run| {
             main_extent = main_extent.max(run.main);
             cross_extent += run.cross;
@@ -207,11 +212,7 @@ impl RenderObject for RenderWrap {
             let child_main = size.along(axis);
             if run.child_count > 0 && run.main + self.spacing + child_main > main_limit {
                 close_run(&mut runs, run);
-                run = Run {
-                    main: 0.0,
-                    cross: 0.0,
-                    child_count: 0,
-                };
+                run = Run::EMPTY;
             }
             run.main += child_main;
             if run.child_count > 0 {

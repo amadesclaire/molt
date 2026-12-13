@@ -150,11 +150,11 @@ mod tests {
             .with_border_radius(BorderRadius::circular(4.0));
         let rect = Rect::from_ltwh(0.0, 0.0, 40.0, 40.0);
         let child = fill(rect, Color::BLUE);
-        let rrect = DrawOp::DrawRRect {
+        let background = DrawOp::DrawRRect {
             rrect: BorderRadius::circular(4.0).to_rrect(rect),
             paint: Paint::fill(Color::RED),
         };
-        assert_eq!(decoration_ops(&deco, rect), [rrect.clone()]);
+        assert_eq!(decoration_ops(&deco, rect), std::slice::from_ref(&background));
 
         let mut t = RenderTree::new();
         let (back, _) = decorated(
@@ -164,11 +164,11 @@ mod tests {
             Some(Size::ZERO),
         );
         t.layout(back, TIGHT_40).unwrap();
-        assert_eq!(t.paint(back).unwrap().ops(), &[rrect.clone(), child.clone()]);
+        assert_eq!(t.paint(back).unwrap().ops(), &[background.clone(), child.clone()]);
 
         let (front, _) = decorated(&mut t, deco, DecorationPosition::Foreground, Some(Size::ZERO));
         t.layout(front, TIGHT_40).unwrap();
-        assert_eq!(t.paint(front).unwrap().ops(), &[child, rrect]);
+        assert_eq!(t.paint(front).unwrap().ops(), &[child, background]);
     }
 
     #[test]
