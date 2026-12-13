@@ -440,13 +440,19 @@ impl TestPointer {
             scale,
             rotation,
         };
-        PointerEvent::new(kind, self.pointer, self.location, time_stamp).with_device(PointerDeviceKind::Trackpad)
+        PointerEvent::new(kind, self.pointer, self.location, time_stamp)
+            .with_device(PointerDeviceKind::Trackpad)
     }
 
     /// A pan-zoom end.
     pub fn pan_zoom_end(&mut self, time_stamp: Duration) -> PointerEvent {
-        PointerEvent::new(PointerEventKind::PanZoomEnd, self.pointer, self.location, time_stamp)
-            .with_device(PointerDeviceKind::Trackpad)
+        PointerEvent::new(
+            PointerEventKind::PanZoomEnd,
+            self.pointer,
+            self.location,
+            time_stamp,
+        )
+        .with_device(PointerDeviceKind::Trackpad)
     }
 }
 
@@ -460,7 +466,12 @@ mod tests {
 
     #[test]
     fn transformed_computes_local_fields_from_global() {
-        let event = PointerEvent::moved(PointerId(1), Offset::new(30.0, 40.0), Offset::new(10.0, 0.0), ms(5));
+        let event = PointerEvent::moved(
+            PointerId(1),
+            Offset::new(30.0, 40.0),
+            Offset::new(10.0, 0.0),
+            ms(5),
+        );
         let t = Affine::translate(Offset::new(-10.0, -20.0)).then(Affine::scale(2.0, 2.0));
         let local = event.transformed(Some(t));
         assert_eq!(local.position, Offset::new(30.0, 40.0));

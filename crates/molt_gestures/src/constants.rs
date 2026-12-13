@@ -120,7 +120,9 @@ pub fn compute_pan_slop(kind: PointerDeviceKind, settings: Option<DeviceGestureS
         | PointerDeviceKind::InvertedStylus
         | PointerDeviceKind::Unknown
         | PointerDeviceKind::Touch
-        | PointerDeviceKind::Trackpad => settings.and_then(DeviceGestureSettings::pan_slop).unwrap_or(PAN_SLOP),
+        | PointerDeviceKind::Trackpad => settings
+            .and_then(DeviceGestureSettings::pan_slop)
+            .unwrap_or(PAN_SLOP),
     }
 }
 
@@ -153,7 +155,9 @@ mod tests {
 
     #[test]
     fn device_settings_override_touch_slops_only() {
-        let settings = Some(DeviceGestureSettings { touch_slop: Some(10.0) });
+        let settings = Some(DeviceGestureSettings {
+            touch_slop: Some(10.0),
+        });
         assert_eq!(compute_hit_slop(PointerDeviceKind::Touch, settings), 10.0);
         assert_eq!(compute_pan_slop(PointerDeviceKind::Trackpad, settings), 20.0);
         assert_eq!(compute_hit_slop(PointerDeviceKind::Mouse, settings), 1.0);

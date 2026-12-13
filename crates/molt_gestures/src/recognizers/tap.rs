@@ -147,7 +147,9 @@ impl TapGestureRecognizer {
     }
 
     fn check_cancel(&mut self, cx: &mut RecognizerCx<'_>) {
-        cx.emit(GestureEvent::TapCancel { button: self.button() });
+        cx.emit(GestureEvent::TapCancel {
+            button: self.button(),
+        });
     }
 
     fn reset(&mut self) {
@@ -276,9 +278,7 @@ mod tests {
 
     use super::*;
     use crate::test_util::{ms, names, of};
-    use crate::{
-        GestureSystem, PointerDeviceKind, RecognizerId, TestPointer, VerticalDragGestureRecognizer,
-    };
+    use crate::{GestureSystem, PointerDeviceKind, RecognizerId, TestPointer, VerticalDragGestureRecognizer};
 
     fn tap_system() -> (GestureSystem, RecognizerId) {
         let mut system = GestureSystem::new();
@@ -310,7 +310,11 @@ mod tests {
             }
         );
         // Moving within the slop changes nothing.
-        assert!(system.pointer_event(&p.move_to(Offset::new(20.0, 30.0), ms(10))).is_empty());
+        assert!(
+            system
+                .pointer_event(&p.move_to(Offset::new(20.0, 30.0), ms(10)))
+                .is_empty()
+        );
         let out = system.pointer_event(&p.up(ms(20)));
         assert_eq!(names(&out), vec![(tap, "TapUp"), (tap, "Tap")]);
         assert_eq!(
@@ -333,7 +337,11 @@ mod tests {
         let mut p = TestPointer::new(1);
         system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap]);
         // Exactly the slop is still a tap.
-        assert!(system.pointer_event(&p.move_to(Offset::new(18.0, 0.0), ms(10))).is_empty());
+        assert!(
+            system
+                .pointer_event(&p.move_to(Offset::new(18.0, 0.0), ms(10)))
+                .is_empty()
+        );
         let out = system.pointer_event(&p.move_to(Offset::new(18.5, 0.0), ms(20)));
         assert_eq!(names(&out), vec![(tap, "TapCancel")]);
         assert!(system.pointer_event(&p.up(ms(30))).is_empty());
@@ -358,7 +366,10 @@ mod tests {
         let out = system.advance_time(ms(100));
         assert_eq!(names(&out), vec![(tap, "TapDown")]);
         let out = system.pointer_event(&p.up(ms(150)));
-        assert_eq!(names(&out), vec![(drag, "DragCancel"), (tap, "TapUp"), (tap, "Tap")]);
+        assert_eq!(
+            names(&out),
+            vec![(drag, "DragCancel"), (tap, "TapUp"), (tap, "Tap")]
+        );
         assert_clean(&system);
     }
 
@@ -370,7 +381,12 @@ mod tests {
         let out = system.pointer_event(&p.up(ms(50)));
         assert_eq!(
             names(&out),
-            vec![(drag, "DragCancel"), (tap, "TapDown"), (tap, "TapUp"), (tap, "Tap")]
+            vec![
+                (drag, "DragCancel"),
+                (tap, "TapDown"),
+                (tap, "TapUp"),
+                (tap, "Tap")
+            ]
         );
         assert_clean(&system);
     }
@@ -392,7 +408,10 @@ mod tests {
         system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, drag]);
         // The move at 150 first fires the press timeout due at 100.
         let out = system.pointer_event(&p.move_to(Offset::new(0.0, 30.0), ms(150)));
-        assert_eq!(names(&out), vec![(tap, "TapDown"), (tap, "TapCancel"), (drag, "DragStart")]);
+        assert_eq!(
+            names(&out),
+            vec![(tap, "TapDown"), (tap, "TapCancel"), (drag, "DragStart")]
+        );
     }
 
     #[test]
@@ -406,7 +425,10 @@ mod tests {
         let mut out = system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap]);
         out.extend(system.pointer_event(&p.up(ms(10))));
         assert_eq!(names(&out), vec![(tap, "TapDown"), (tap, "TapUp"), (tap, "Tap")]);
-        assert!(out.iter().all(|(_, e)| e.button() == Some(GestureButton::Secondary)));
+        assert!(
+            out.iter()
+                .all(|(_, e)| e.button() == Some(GestureButton::Secondary))
+        );
 
         let mut p = TestPointer::new(2)
             .with_device(PointerDeviceKind::Mouse)
@@ -415,7 +437,10 @@ mod tests {
         out.extend(system.pointer_event(&p.up(ms(30))));
         // Flutter has no tertiary tap callback: no `Tap`.
         assert_eq!(names(&out), vec![(tap, "TapDown"), (tap, "TapUp")]);
-        assert!(out.iter().all(|(_, e)| e.button() == Some(GestureButton::Tertiary)));
+        assert!(
+            out.iter()
+                .all(|(_, e)| e.button() == Some(GestureButton::Tertiary))
+        );
         assert_clean(&system);
     }
 
@@ -484,9 +509,16 @@ mod tests {
         let parent = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
         let child = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
         let mut p = TestPointer::new(1);
-        assert!(system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[child, parent]).is_empty());
+        assert!(
+            system
+                .pointer_down(&p.down(Offset::ZERO, ms(0)), &[child, parent])
+                .is_empty()
+        );
         let out = system.pointer_event(&p.up(ms(50)));
-        assert_eq!(names(&out), vec![(child, "TapDown"), (child, "TapUp"), (child, "Tap")]);
+        assert_eq!(
+            names(&out),
+            vec![(child, "TapDown"), (child, "TapUp"), (child, "Tap")]
+        );
         assert_clean(&system);
 
         // Held past the press timeout both report down (in the order their
@@ -496,7 +528,10 @@ mod tests {
         let out = system.advance_time(ms(200));
         assert_eq!(names(&out), vec![(child, "TapDown"), (parent, "TapDown")]);
         let out = system.pointer_event(&p.up(ms(250)));
-        assert_eq!(names(&out), vec![(child, "TapUp"), (child, "Tap"), (parent, "TapCancel")]);
+        assert_eq!(
+            names(&out),
+            vec![(child, "TapUp"), (child, "Tap"), (parent, "TapCancel")]
+        );
         assert_clean(&system);
     }
 
@@ -505,7 +540,8 @@ mod tests {
         let (mut system, tap) = tap_system();
         let mut p = TestPointer::new(1);
         let to_local = Some(Affine::translate(Offset::new(-50.0, -10.0)));
-        let out = system.pointer_down_transformed(&p.down(Offset::new(60.0, 20.0), ms(0)), &[(tap, to_local)]);
+        let out =
+            system.pointer_down_transformed(&p.down(Offset::new(60.0, 20.0), ms(0)), &[(tap, to_local)]);
         let GestureEvent::TapDown { details, .. } = out[0].1 else {
             panic!("expected tap down, got {out:?}");
         };
@@ -524,7 +560,11 @@ mod tests {
         let mut p1 = TestPointer::new(1);
         let mut p2 = TestPointer::new(2);
         system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &[tap]);
-        assert!(system.pointer_down(&p2.down(Offset::new(5.0, 5.0), ms(10)), &[tap]).is_empty());
+        assert!(
+            system
+                .pointer_down(&p2.down(Offset::new(5.0, 5.0), ms(10)), &[tap])
+                .is_empty()
+        );
         assert!(system.pointer_event(&p2.up(ms(20))).is_empty());
         let out = system.pointer_event(&p1.up(ms(30)));
         assert_eq!(names(&out), vec![(tap, "TapUp"), (tap, "Tap")]);

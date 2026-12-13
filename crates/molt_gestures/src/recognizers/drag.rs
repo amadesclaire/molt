@@ -159,7 +159,14 @@ impl DragAxis for VerticalAxis {
         config: &FlingConfig,
         final_position: OffsetPair,
     ) -> Option<DragEndDetails> {
-        one_axis_fling(estimate, kind, config, final_position, |o| o.dy, |v| Offset::new(0.0, v))
+        one_axis_fling(
+            estimate,
+            kind,
+            config,
+            final_position,
+            |o| o.dy,
+            |v| Offset::new(0.0, v),
+        )
     }
 }
 
@@ -191,7 +198,14 @@ impl DragAxis for HorizontalAxis {
         config: &FlingConfig,
         final_position: OffsetPair,
     ) -> Option<DragEndDetails> {
-        one_axis_fling(estimate, kind, config, final_position, |o| o.dx, |v| Offset::new(v, 0.0))
+        one_axis_fling(
+            estimate,
+            kind,
+            config,
+            final_position,
+            |o| o.dx,
+            |v| Offset::new(v, 0.0),
+        )
     }
 }
 
@@ -388,7 +402,12 @@ impl<A: DragAxis> DragGestureRecognizer<A> {
     }
 
     /// The shared part of `addAllowedPointer` and `addAllowedPointerPanZoom`.
-    fn add_pointer_common(&mut self, event: &PointerEvent, buttons: PointerButtons, cx: &mut RecognizerCx<'_>) {
+    fn add_pointer_common(
+        &mut self,
+        event: &PointerEvent,
+        buttons: PointerButtons,
+        cx: &mut RecognizerCx<'_>,
+    ) {
         self.last_event_time = event.time_stamp;
         start_tracking_pointer(self, event.pointer, event.transform, cx);
         self.velocity_trackers
@@ -431,7 +450,12 @@ impl<A: DragAxis> DragGestureRecognizer<A> {
                 event.position + pan,
                 event.local_position + local_pan,
             ),
-            _ => (event.delta, event.local_delta, event.position, event.local_position),
+            _ => (
+                event.delta,
+                event.local_delta,
+                event.position,
+                event.local_position,
+            ),
         };
         self.final_position = OffsetPair::new(local_position, position);
         // `_resolveLocalDeltaForMultitouch` is the identity for both strategies.
@@ -516,8 +540,12 @@ impl<A: DragAxis> DragGestureRecognizer<A> {
         if local_update_delta != Offset::ZERO {
             let local_to_global = transform.and_then(molt_core::Affine::inverse);
             let corrected_local_position = self.initial_position.local + local_update_delta;
-            let global_update_delta =
-                transform_delta_via_positions(local_to_global, corrected_local_position, local_update_delta, None);
+            let global_update_delta = transform_delta_via_positions(
+                local_to_global,
+                corrected_local_position,
+                local_update_delta,
+                None,
+            );
             let update_delta = OffsetPair::new(local_update_delta, global_update_delta);
             // Only adds the delta for the down behavior.
             let corrected_position = self.initial_position + update_delta;
@@ -586,7 +614,9 @@ impl<A: DragAxis> GestureRecognizer for DragGestureRecognizer<A> {
                 PointerEventKind::PanZoomUpdate { pan, .. } => Some(pan),
                 _ => None,
             };
-            if let (Some(position), Some(tracker)) = (position, self.velocity_trackers.get_mut(&event.pointer)) {
+            if let (Some(position), Some(tracker)) =
+                (position, self.velocity_trackers.get_mut(&event.pointer))
+            {
                 tracker.add_position(event.time_stamp, position);
             }
         }
@@ -700,11 +730,20 @@ mod tests {
         let mut p = TestPointer::new(1);
         let out = system.pointer_down(&p.down(Offset::new(100.0, 100.0), ms(0)), &[tap, drag]);
         assert_eq!(names(&out), vec![(drag, "DragDown")]);
-        assert!(system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(20))).is_empty());
+        assert!(
+            system
+                .pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(20)))
+                .is_empty()
+        );
         let out = system.pointer_event(&p.up(ms(40)));
         assert_eq!(
             names(&out),
-            vec![(drag, "DragCancel"), (tap, "TapDown"), (tap, "TapUp"), (tap, "Tap")]
+            vec![
+                (drag, "DragCancel"),
+                (tap, "TapDown"),
+                (tap, "TapUp"),
+                (tap, "Tap")
+            ]
         );
         assert_clean(&system);
     }
@@ -715,7 +754,11 @@ mod tests {
         let mut p = TestPointer::new(1);
         system.pointer_down(&p.down(Offset::new(100.0, 100.0), ms(0)), &[tap, drag]);
         assert_eq!(names(&system.advance_time(ms(100))), vec![(tap, "TapDown")]);
-        assert!(system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(110))).is_empty());
+        assert!(
+            system
+                .pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(110)))
+                .is_empty()
+        );
         let out = system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(120)));
         assert_eq!(names(&out), vec![(tap, "TapCancel"), (drag, "DragStart")]);
         assert_eq!(
@@ -831,10 +874,16 @@ mod tests {
         let horizontal = system.add_recognizer(Box::new(HorizontalDragGestureRecognizer::new()));
         let mut p = TestPointer::new(1);
         let out = system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[vertical, horizontal]);
-        assert_eq!(names(&out), vec![(vertical, "DragDown"), (horizontal, "DragDown")]);
+        assert_eq!(
+            names(&out),
+            vec![(vertical, "DragDown"), (horizontal, "DragDown")]
+        );
         let out = system.pointer_event(&p.move_by(Offset::new(20.0, 5.0), ms(10)));
         // The loser only reports the cancel of its pending drag.
-        assert_eq!(names(&out), vec![(vertical, "DragCancel"), (horizontal, "DragStart")]);
+        assert_eq!(
+            names(&out),
+            vec![(vertical, "DragCancel"), (horizontal, "DragStart")]
+        );
         let out = system.pointer_event(&p.move_by(Offset::new(7.0, 30.0), ms(20)));
         assert_eq!(names(&out), vec![(horizontal, "DragUpdate")]);
         assert_eq!(update(&out[0].1).delta, Offset::new(7.0, 0.0));
@@ -845,7 +894,10 @@ mod tests {
         let mut p = TestPointer::new(2);
         system.pointer_down(&p.down(Offset::ZERO, ms(100)), &[vertical, horizontal]);
         let out = system.pointer_event(&p.move_by(Offset::new(5.0, -20.0), ms(110)));
-        assert_eq!(names(&out), vec![(horizontal, "DragCancel"), (vertical, "DragStart")]);
+        assert_eq!(
+            names(&out),
+            vec![(horizontal, "DragCancel"), (vertical, "DragStart")]
+        );
         let mut out = system.pointer_event(&p.move_by(Offset::new(5.0, -5.0), ms(120)));
         assert_eq!(update(&out[0].1).primary_delta, Some(-5.0));
         out.extend(system.pointer_event(&p.up(ms(130))));
@@ -866,7 +918,11 @@ mod tests {
         // it does not either.
         for (i, dy) in [15.0, -15.0, 15.0].iter().enumerate() {
             let t = ms(10 * (u64::try_from(i).unwrap() + 1));
-            assert!(system.pointer_event(&p.move_by(Offset::new(0.0, *dy), t)).is_empty());
+            assert!(
+                system
+                    .pointer_event(&p.move_by(Offset::new(0.0, *dy), t))
+                    .is_empty()
+            );
         }
         let out = system.pointer_event(&p.up(ms(50)));
         assert_eq!(names(&out)[0], (drag, "DragCancel"));
@@ -960,7 +1016,12 @@ mod tests {
         // slop and loses only because the drag claims the arena.
         let out = system.pointer_event(&p.move_by(Offset::new(0.0, 1.5), ms(10)));
         assert_eq!(names(&out), vec![(vertical, "DragStart")]);
-        assert!(system.pointer_event(&p.up(ms(20))).iter().all(|(id, _)| *id == vertical));
+        assert!(
+            system
+                .pointer_event(&p.up(ms(20)))
+                .iter()
+                .all(|(id, _)| *id == vertical)
+        );
         let _ = tap;
     }
 
@@ -973,9 +1034,17 @@ mod tests {
         system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &[drag]);
         let out = system.pointer_event(&p1.move_by(Offset::new(0.0, 10.0), ms(10)));
         assert_eq!(update(&out[0].1).delta, Offset::new(0.0, 10.0));
-        assert!(system.pointer_down(&p2.down(Offset::new(50.0, 0.0), ms(20)), &[drag]).is_empty());
+        assert!(
+            system
+                .pointer_down(&p2.down(Offset::new(50.0, 0.0), ms(20)), &[drag])
+                .is_empty()
+        );
         // The first pointer no longer moves the drag.
-        assert!(system.pointer_event(&p1.move_by(Offset::new(0.0, 10.0), ms(30))).is_empty());
+        assert!(
+            system
+                .pointer_event(&p1.move_by(Offset::new(0.0, 10.0), ms(30)))
+                .is_empty()
+        );
         let out = system.pointer_event(&p2.move_by(Offset::new(0.0, 5.0), ms(40)));
         assert_eq!(update(&out[0].1).delta, Offset::new(0.0, 5.0));
         assert!(system.pointer_event(&p2.up(ms(50))).is_empty());
@@ -1047,7 +1116,11 @@ mod tests {
         let mut p = TestPointer::new(1);
         let out = system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[pan]);
         assert_eq!(names(&out), vec![(pan, "DragDown")]);
-        assert!(system.pointer_event(&p.move_by(Offset::new(30.0, 0.0), ms(10))).is_empty());
+        assert!(
+            system
+                .pointer_event(&p.move_by(Offset::new(30.0, 0.0), ms(10)))
+                .is_empty()
+        );
         let out = system.pointer_event(&p.move_by(Offset::new(10.0, 0.0), ms(20)));
         assert_eq!(names(&out), vec![(pan, "DragStart")]);
     }
@@ -1062,7 +1135,11 @@ mod tests {
         let t = Some(Affine::scale(2.0, 2.0));
         let mut p = TestPointer::new(1);
         system.pointer_down_transformed(&p.down(Offset::ZERO, ms(0)), &[(tap, t), (drag, t)]);
-        assert!(system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(10))).is_empty());
+        assert!(
+            system
+                .pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(10)))
+                .is_empty()
+        );
         let out = system.pointer_event(&p.move_by(Offset::new(0.0, 10.0), ms(20)));
         assert_eq!(names(&out), vec![(drag, "DragStart")]);
         let GestureEvent::DragStart(start) = out[0].1 else {
@@ -1084,7 +1161,13 @@ mod tests {
         let mut p = TestPointer::new(1);
         let out = system.pointer_down(&p.pan_zoom_start(Offset::new(10.0, 10.0), ms(0)), &[pan]);
         assert_eq!(names(&out), vec![(pan, "DragDown"), (pan, "DragStart")]);
-        let out = system.pointer_event(&p.pan_zoom_update(Offset::new(5.0, 0.0), Offset::new(5.0, 0.0), 1.0, 0.0, ms(10)));
+        let out = system.pointer_event(&p.pan_zoom_update(
+            Offset::new(5.0, 0.0),
+            Offset::new(5.0, 0.0),
+            1.0,
+            0.0,
+            ms(10),
+        ));
         let u = update(&out[0].1);
         assert_eq!(u.delta, Offset::new(5.0, 0.0));
         assert_eq!(u.global_position, Offset::new(15.0, 10.0));

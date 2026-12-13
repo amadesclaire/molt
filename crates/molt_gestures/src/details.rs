@@ -362,7 +362,11 @@ mod tests {
 
     #[test]
     fn buttons_round_trip() {
-        for b in [GestureButton::Primary, GestureButton::Secondary, GestureButton::Tertiary] {
+        for b in [
+            GestureButton::Primary,
+            GestureButton::Secondary,
+            GestureButton::Tertiary,
+        ] {
             assert_eq!(GestureButton::from_buttons(b.buttons()), Some(b));
         }
         assert_eq!(

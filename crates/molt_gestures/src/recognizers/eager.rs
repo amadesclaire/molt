@@ -54,3 +54,33 @@ impl OneSequence for EagerGestureRecognizer {
 
     fn did_stop_tracking_last_pointer(&mut self, _pointer: PointerId, _cx: &mut RecognizerCx<'_>) {}
 }
+
+#[cfg(test)]
+mod tests {
+    use molt_core::Offset;
+
+    use super::*;
+    use crate::test_util::{ms, names};
+    use crate::{GestureSystem, TapGestureRecognizer, TestPointer, VerticalDragGestureRecognizer};
+
+    #[test]
+    fn eager_wins_every_pointer_at_once() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let eager = system.add_recognizer(Box::new(EagerGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        // The drag reports down, then loses when the arena closes.
+        let out = system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, drag, eager]);
+        assert_eq!(names(&out), vec![(drag, "DragDown"), (drag, "DragCancel")]);
+        assert!(system.arena().is_empty());
+        assert!(
+            system
+                .pointer_event(&p.move_to(Offset::new(0.0, 50.0), ms(10)))
+                .is_empty()
+        );
+        assert!(system.pointer_event(&p.up(ms(20))).is_empty());
+        assert!(!system.has_routes());
+        assert_eq!(system.next_deadline(), None);
+    }
+}

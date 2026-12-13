@@ -198,16 +198,30 @@ mod tests {
     #[test]
     fn too_little_data_has_no_solution() {
         let w = [1.0; 2];
-        assert!(LeastSquaresSolver::new(&[0.0, 1.0], &[0.0, 1.0], &w).solve(3).is_none());
+        assert!(
+            LeastSquaresSolver::new(&[0.0, 1.0], &[0.0, 1.0], &w)
+                .solve(3)
+                .is_none()
+        );
         // Degree 2 through two points is underdetermined: linearly dependent.
-        assert!(LeastSquaresSolver::new(&[0.0, 1.0], &[0.0, 1.0], &w).solve(2).is_none());
+        assert!(
+            LeastSquaresSolver::new(&[0.0, 1.0], &[0.0, 1.0], &w)
+                .solve(2)
+                .is_none()
+        );
         // Identical x values cannot determine a slope.
-        assert!(LeastSquaresSolver::new(&[1.0, 1.0], &[0.0, 1.0], &w).solve(1).is_none());
+        assert!(
+            LeastSquaresSolver::new(&[1.0, 1.0], &[0.0, 1.0], &w)
+                .solve(1)
+                .is_none()
+        );
     }
 
     #[test]
     fn constant_data_is_fully_confident() {
-        let fit = LeastSquaresSolver::new(&[0.0, 1.0, 2.0], &[5.0; 3], &[1.0; 3]).solve(1).unwrap();
+        let fit = LeastSquaresSolver::new(&[0.0, 1.0, 2.0], &[5.0; 3], &[1.0; 3])
+            .solve(1)
+            .unwrap();
         assert!(close(fit.coefficients[0], 5.0));
         assert!(close(fit.coefficients[1], 0.0));
         assert_eq!(fit.confidence, 1.0);

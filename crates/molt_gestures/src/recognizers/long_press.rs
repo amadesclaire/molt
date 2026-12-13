@@ -147,7 +147,9 @@ impl LongPressGestureRecognizer {
             .velocity_tracker
             .take()
             .and_then(|tracker| tracker.velocity_estimate_at(event.time_stamp))
-            .map_or(Velocity::ZERO, |estimate| Velocity::new(estimate.pixels_per_second));
+            .map_or(Velocity::ZERO, |estimate| {
+                Velocity::new(estimate.pixels_per_second)
+            });
         let Some(button) = self.button() else {
             return;
         };
@@ -366,7 +368,10 @@ mod tests {
         system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, long]);
         assert_eq!(names(&system.advance_time(ms(100))), vec![(tap, "TapDown")]);
         let out = system.pointer_event(&p.up(ms(200)));
-        assert_eq!(names(&out), vec![(long, "LongPressCancel"), (tap, "TapUp"), (tap, "Tap")]);
+        assert_eq!(
+            names(&out),
+            vec![(long, "LongPressCancel"), (tap, "TapUp"), (tap, "Tap")]
+        );
         assert!(system.advance_time(ms(1000)).is_empty());
         assert_clean(&system);
     }
@@ -393,13 +398,18 @@ mod tests {
         system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[long]);
         system.advance_time(ms(500));
         for i in 1..=5_u32 {
-            system.pointer_event(&p.move_to(Offset::new(10.0 * f64::from(i), 0.0), ms(500 + u64::from(i) * 10)));
+            system.pointer_event(
+                &p.move_to(Offset::new(10.0 * f64::from(i), 0.0), ms(500 + u64::from(i) * 10)),
+            );
         }
         let out = system.pointer_event(&p.up(ms(550)));
         let GestureEvent::LongPressEnd { details, .. } = out[0].1 else {
             panic!("expected long press end, got {out:?}");
         };
-        assert!(close(details.velocity.pixels_per_second.dx, 1000.0, 1e-6), "{details:?}");
+        assert!(
+            close(details.velocity.pixels_per_second.dx, 1000.0, 1e-6),
+            "{details:?}"
+        );
         assert_eq!(details.global_position, Offset::new(50.0, 0.0));
         assert_clean(&system);
     }
@@ -441,7 +451,10 @@ mod tests {
         assert_eq!(system.next_deadline(), Some(ms(600)));
         let out = system.advance_time(ms(600));
         assert_eq!(names(&out), vec![(long, "LongPressStart"), (long, "LongPress")]);
-        assert!(out.iter().all(|(_, e)| e.button() == Some(GestureButton::Secondary)));
+        assert!(
+            out.iter()
+                .all(|(_, e)| e.button() == Some(GestureButton::Secondary))
+        );
         let out = system.pointer_event(&p.up(ms(650)));
         assert_eq!(names(&out), vec![(long, "LongPressEnd"), (long, "LongPressUp")]);
         assert_clean(&system);

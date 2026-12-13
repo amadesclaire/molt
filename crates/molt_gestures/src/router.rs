@@ -206,7 +206,8 @@ impl GestureSystem {
 
     /// The recognizer `id`, if it is a `T`, for changing its settings.
     pub fn recognizer_mut<T: GestureRecognizer>(&mut self, id: RecognizerId) -> Option<&mut T> {
-        let recognizer: &mut dyn GestureRecognizer = self.core.slots.get_mut(id)?.recognizer.as_deref_mut()?;
+        let recognizer: &mut dyn GestureRecognizer =
+            self.core.slots.get_mut(id)?.recognizer.as_deref_mut()?;
         (recognizer as &mut dyn std::any::Any).downcast_mut::<T>()
     }
 
@@ -346,15 +347,24 @@ impl GestureSystem {
                     let deadline = slot.recognizer.as_ref()?.next_deadline()?;
                     // A deadline changed outside a call (through
                     // `recognizer_mut`) sorts as the newest.
-                    let seq = if slot.deadline == Some(deadline) { slot.deadline_seq } else { u64::MAX };
+                    let seq = if slot.deadline == Some(deadline) {
+                        slot.deadline_seq
+                    } else {
+                        u64::MAX
+                    };
                     (deadline <= now).then_some((deadline, seq, id))
                 })
                 .min_by_key(|&(deadline, seq, _)| (deadline, seq));
             let Some((deadline, _, id)) = next else {
                 break;
             };
-            self.core.with_recognizer(id, |recognizer, cx| recognizer.handle_timeout(now, cx));
-            let after = self.core.slots.get(id).and_then(|s| s.recognizer.as_ref()?.next_deadline());
+            self.core
+                .with_recognizer(id, |recognizer, cx| recognizer.handle_timeout(now, cx));
+            let after = self
+                .core
+                .slots
+                .get(id)
+                .and_then(|s| s.recognizer.as_ref()?.next_deadline());
             if after == Some(deadline) {
                 // The recognizer did not clear its deadline. Skip it rather
                 // than loop forever.
@@ -367,5 +377,354 @@ impl GestureSystem {
     fn finish(&mut self) -> GestureEvents {
         self.core.flush();
         std::mem::take(&mut self.core.output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use molt_core::Offset;
+
+    use super::*;
+    use crate::arena::GestureDisposition;
+    use crate::details::GestureButton;
+    use crate::recognizer::dispatch_outcomes;
+    use crate::test_util::{ms, names};
+    use crate::{
+        ArenaEntry, DoubleTapGestureRecognizer, EagerGestureRecognizer, HorizontalDragGestureRecognizer,
+        LongPressGestureRecognizer, PanGestureRecognizer, ScaleGestureRecognizer, TapGestureRecognizer,
+        TestPointer, VerticalDragGestureRecognizer,
+    };
+
+    fn assert_clean(system: &GestureSystem) {
+        assert!(system.arena().is_empty(), "arena leak: {:?}", system.arena());
+        assert!(!system.has_routes());
+        assert_eq!(system.next_deadline(), None);
+    }
+
+    #[test]
+    fn events_for_unknown_pointers_and_recognizers_are_ignored() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let mut p = TestPointer::new(9);
+        assert!(
+            system
+                .pointer_event(&p.move_to(Offset::new(1.0, 1.0), ms(0)))
+                .is_empty()
+        );
+        assert!(system.pointer_event(&p.up(ms(1))).is_empty());
+        assert!(system.pointer_event(&p.cancel(ms(2))).is_empty());
+        let hover = PointerEvent::new(PointerEventKind::Hover, PointerId(3), Offset::ZERO, ms(3));
+        assert!(system.pointer_event(&hover).is_empty());
+        // A removed recognizer in the targets is skipped.
+        system.remove_recognizer(tap);
+        assert!(!system.contains(tap));
+        assert!(
+            system
+                .pointer_down(&p.down(Offset::ZERO, ms(4)), &[tap])
+                .is_empty()
+        );
+        assert!(system.pointer_event(&p.up(ms(5))).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn down_through_pointer_event_and_other_kinds_through_pointer_down() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        // A down with no targets reaches nobody.
+        assert!(system.pointer_event(&p.down(Offset::ZERO, ms(0))).is_empty());
+        assert!(system.pointer_down(&p.up(ms(1)), &[tap]).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn removing_a_competitor_mid_gesture_lets_the_other_win() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, drag]);
+        let out = system.remove_recognizer(drag);
+        assert_eq!(names(&out), vec![(drag, "DragCancel"), (tap, "TapDown")]);
+        assert_eq!(system.routes(p.pointer), vec![tap]);
+        let out = system.pointer_event(&p.up(ms(10)));
+        assert_eq!(names(&out), vec![(tap, "TapUp"), (tap, "Tap")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn removing_a_winning_tap_cancels_it() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap]);
+        let out = system.remove_recognizer(tap);
+        assert_eq!(names(&out), vec![(tap, "TapCancel")]);
+        assert!(system.pointer_event(&p.up(ms(10))).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn removing_a_double_tap_releases_its_held_arena() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let double = system.add_recognizer(Box::new(DoubleTapGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, double]);
+        system.pointer_event(&p.up(ms(10)));
+        assert!(system.arena().is_held(p.pointer));
+        let out = system.remove_recognizer(double);
+        assert_eq!(names(&out), vec![(tap, "TapDown"), (tap, "TapUp"), (tap, "Tap")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn removing_recognizers_mid_gesture_never_leaks() {
+        for victim in 0..7 {
+            let mut system = GestureSystem::new();
+            let ids = all_recognizers(&mut system);
+            let mut p1 = TestPointer::new(1);
+            let mut p2 = TestPointer::new(2);
+            system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &ids);
+            system.pointer_down(&p2.down(Offset::new(30.0, 0.0), ms(5)), &ids);
+            system.pointer_event(&p1.move_by(Offset::new(3.0, 3.0), ms(10)));
+            system.remove_recognizer(ids[victim]);
+            for &id in &ids {
+                if id != ids[victim] {
+                    system.remove_recognizer(id);
+                }
+            }
+            system.pointer_event(&p1.up(ms(20)));
+            system.pointer_event(&p2.up(ms(30)));
+            system.advance_time(ms(10_000));
+            assert_clean(&system);
+        }
+    }
+
+    fn all_recognizers(system: &mut GestureSystem) -> Vec<RecognizerId> {
+        vec![
+            system.add_recognizer(Box::new(TapGestureRecognizer::new())),
+            system.add_recognizer(Box::new(DoubleTapGestureRecognizer::new())),
+            system.add_recognizer(Box::new(LongPressGestureRecognizer::new())),
+            system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new())),
+            system.add_recognizer(Box::new(HorizontalDragGestureRecognizer::new())),
+            system.add_recognizer(Box::new(PanGestureRecognizer::new())),
+            system.add_recognizer(Box::new(ScaleGestureRecognizer::new())),
+        ]
+    }
+
+    fn single(index: usize) -> Box<dyn GestureRecognizer> {
+        match index {
+            0 => Box::new(TapGestureRecognizer::new()),
+            1 => Box::new(DoubleTapGestureRecognizer::new()),
+            2 => Box::new(LongPressGestureRecognizer::new()),
+            3 => Box::new(VerticalDragGestureRecognizer::new()),
+            4 => Box::new(HorizontalDragGestureRecognizer::new()),
+            5 => Box::new(PanGestureRecognizer::new()),
+            6 => Box::new(ScaleGestureRecognizer::new()),
+            _ => Box::new(EagerGestureRecognizer::new()),
+        }
+    }
+
+    #[test]
+    fn cancel_mid_gesture_cleans_up_every_recognizer() {
+        // Each recognizer alone, at several points of a gesture.
+        for index in 0..8 {
+            for cancel_at in [5_u64, 50, 150, 600] {
+                let mut system = GestureSystem::new();
+                let id = system.add_recognizer(single(index));
+                let mut p = TestPointer::new(1);
+                system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[id]);
+                system.pointer_event(&p.move_by(Offset::new(0.0, 4.0), ms(1)));
+                if cancel_at > 100 {
+                    system.pointer_event(&p.move_by(Offset::new(0.0, 40.0), ms(100)));
+                }
+                system.pointer_event(&p.cancel(ms(cancel_at)));
+                system.advance_time(ms(5_000));
+                assert_clean(&system);
+            }
+        }
+        // All of them competing, with a second pointer.
+        for cancel_at in [5_u64, 50, 150, 600] {
+            let mut system = GestureSystem::new();
+            let ids = all_recognizers(&mut system);
+            let mut p1 = TestPointer::new(1);
+            let mut p2 = TestPointer::new(2);
+            system.pointer_down(&p1.down(Offset::ZERO, ms(0)), &ids);
+            system.pointer_down(&p2.down(Offset::new(10.0, 0.0), ms(1)), &ids);
+            system.pointer_event(&p1.move_by(Offset::new(0.0, 4.0), ms(2)));
+            system.pointer_event(&p1.cancel(ms(cancel_at)));
+            system.pointer_event(&p2.cancel(ms(cancel_at + 1)));
+            system.advance_time(ms(5_000));
+            assert_clean(&system);
+        }
+    }
+
+    #[test]
+    fn complete_gestures_leave_nothing_behind() {
+        for index in 0..8 {
+            let mut system = GestureSystem::new();
+            let id = system.add_recognizer(single(index));
+            let mut p = TestPointer::new(1);
+            system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[id]);
+            for i in 1..=10_u64 {
+                system.pointer_event(&p.move_by(Offset::new(5.0, 5.0), ms(i * 70)));
+            }
+            system.pointer_event(&p.up(ms(800)));
+            system.advance_time(ms(5_000));
+            assert_clean(&system);
+        }
+    }
+
+    #[test]
+    fn deadlines_fire_in_order_and_time_never_goes_back() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let long = system.add_recognizer(Box::new(LongPressGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(1000)), &[tap, long]);
+        assert_eq!(system.next_deadline(), Some(ms(1100)));
+        assert!(system.advance_time(ms(1050)).is_empty());
+        assert_eq!(system.now(), ms(1050));
+        assert_eq!(system.next_deadline(), Some(ms(1100)));
+        // Both deadlines at once: they fire earliest first.
+        let out = system.advance_time(ms(2000));
+        assert_eq!(
+            names(&out),
+            vec![
+                (tap, "TapDown"),
+                (tap, "TapCancel"),
+                (long, "LongPressStart"),
+                (long, "LongPress")
+            ]
+        );
+        assert_eq!(system.next_deadline(), None);
+        // Going back in time does nothing.
+        assert!(system.advance_time(ms(10)).is_empty());
+        assert_eq!(system.now(), ms(2000));
+    }
+
+    #[test]
+    fn earlier_advance_does_not_fire_a_pending_deadline() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.advance_time(ms(500));
+        system.pointer_down(&p.down(Offset::ZERO, ms(500)), &[tap, drag]);
+        assert!(system.advance_time(ms(100)).is_empty());
+        assert!(system.advance_time(ms(599)).is_empty());
+        assert_eq!(names(&system.advance_time(ms(600))), vec![(tap, "TapDown")]);
+    }
+
+    #[test]
+    fn downcast_and_configure() {
+        let mut system = GestureSystem::new();
+        let drag = system.add_recognizer(Box::new(VerticalDragGestureRecognizer::new()));
+        assert!(system.recognizer::<TapGestureRecognizer>(drag).is_none());
+        let r = system
+            .recognizer_mut::<VerticalDragGestureRecognizer>(drag)
+            .unwrap();
+        r.drag_start_behavior = crate::DragStartBehavior::Down;
+        assert_eq!(
+            system
+                .recognizer::<VerticalDragGestureRecognizer>(drag)
+                .unwrap()
+                .drag_start_behavior,
+            crate::DragStartBehavior::Down
+        );
+    }
+
+    /// Never clears its deadline.
+    #[derive(Debug)]
+    struct Stuck;
+
+    impl GestureRecognizer for Stuck {
+        fn add_pointer(&mut self, _: &PointerEvent, _: &mut RecognizerCx<'_>) {}
+        fn handle_event(&mut self, _: &PointerEvent, _: &mut RecognizerCx<'_>) {}
+        fn accept_gesture(&mut self, _: PointerId, _: &mut RecognizerCx<'_>) {}
+        fn reject_gesture(&mut self, _: PointerId, _: &mut RecognizerCx<'_>) {}
+        fn next_deadline(&self) -> Option<Duration> {
+            Some(ms(10))
+        }
+        fn dispose(&mut self, _: &mut RecognizerCx<'_>) {}
+    }
+
+    #[test]
+    fn a_recognizer_that_keeps_its_deadline_does_not_hang() {
+        let mut system = GestureSystem::new();
+        system.add_recognizer(Box::new(Stuck));
+        assert!(system.advance_time(ms(100)).is_empty());
+        assert_eq!(system.next_deadline(), Some(ms(10)));
+    }
+
+    /// Joins arenas on down; on a move, accepts every entry when `accept_on_move` is
+    /// set; on rejection, accepts every remaining entry. Emits `Tap` on
+    /// acceptance and `TapCancel` on rejection.
+    #[derive(Debug, Default)]
+    struct Probe {
+        accept_on_move: bool,
+        entries: Vec<ArenaEntry>,
+    }
+
+    impl Probe {
+        fn accept_all(&mut self, cx: &mut RecognizerCx<'_>) {
+            for entry in std::mem::take(&mut self.entries) {
+                let outcomes = cx.resolve(entry, GestureDisposition::Accepted);
+                dispatch_outcomes(self, outcomes, cx);
+            }
+        }
+    }
+
+    impl GestureRecognizer for Probe {
+        fn add_pointer(&mut self, event: &PointerEvent, cx: &mut RecognizerCx<'_>) {
+            cx.add_route(event.pointer, event.transform);
+            self.entries.push(cx.add_to_arena(event.pointer));
+        }
+        fn handle_event(&mut self, event: &PointerEvent, cx: &mut RecognizerCx<'_>) {
+            if event.kind == PointerEventKind::Move && self.accept_on_move {
+                self.accept_all(cx);
+            }
+            if event.is_end() {
+                cx.remove_route(event.pointer);
+            }
+        }
+        fn accept_gesture(&mut self, _: PointerId, cx: &mut RecognizerCx<'_>) {
+            cx.emit(GestureEvent::Tap {
+                button: GestureButton::Primary,
+            });
+        }
+        fn reject_gesture(&mut self, _: PointerId, cx: &mut RecognizerCx<'_>) {
+            cx.emit(GestureEvent::TapCancel {
+                button: GestureButton::Primary,
+            });
+            self.accept_all(cx);
+        }
+        fn dispose(&mut self, _: &mut RecognizerCx<'_>) {}
+    }
+
+    #[test]
+    fn outcomes_for_a_busy_recognizer_are_delivered_when_it_returns() {
+        let mut system = GestureSystem::new();
+        let a = system.add_recognizer(Box::new(Probe {
+            accept_on_move: true,
+            entries: Vec::new(),
+        }));
+        let b = system.add_recognizer(Box::new(Probe::default()));
+        let mut p = TestPointer::new(1);
+        let mut q = TestPointer::new(2);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[b, a]);
+        system.pointer_down(&q.down(Offset::ZERO, ms(1)), &[a, b]);
+        let out = system.pointer_event(&p.move_by(Offset::new(1.0, 0.0), ms(2)));
+        // A accepts p: B loses p and, in its rejection, accepts q, which
+        // rejects A while A is still on the stack. Flutter would call A
+        // re-entrantly between B's cancel and B's tap; molt delivers it once
+        // A's call returns.
+        assert_eq!(
+            names(&out),
+            vec![(b, "TapCancel"), (b, "Tap"), (a, "Tap"), (a, "TapCancel")]
+        );
+        assert!(system.arena().is_empty());
     }
 }

@@ -85,7 +85,9 @@ pub struct RecognizerCx<'a> {
 
 impl Debug for RecognizerCx<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RecognizerCx").field("id", &self.id).finish_non_exhaustive()
+        f.debug_struct("RecognizerCx")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
     }
 }
 
@@ -217,7 +219,9 @@ impl RecognizerSettings {
     }
 
     fn is_device_supported(&self, kind: PointerDeviceKind) -> bool {
-        self.supported_devices.as_ref().is_none_or(|kinds| kinds.contains(&kind))
+        self.supported_devices
+            .as_ref()
+            .is_none_or(|kinds| kinds.contains(&kind))
     }
 }
 
@@ -285,7 +289,11 @@ pub(crate) trait OneSequence: GestureRecognizer + Sized {
 }
 
 /// `OneSequenceGestureRecognizer.resolve`: resolve and forget every entry.
-pub(crate) fn resolve_all<R: OneSequence>(r: &mut R, disposition: GestureDisposition, cx: &mut RecognizerCx<'_>) {
+pub(crate) fn resolve_all<R: OneSequence>(
+    r: &mut R,
+    disposition: GestureDisposition,
+    cx: &mut RecognizerCx<'_>,
+) {
     let entries = std::mem::take(&mut r.one_sequence().entries);
     for (_, entry) in entries {
         let outcomes = cx.resolve(entry, disposition);
@@ -331,7 +339,11 @@ pub(crate) fn start_tracking_pointer<R: OneSequence>(
 
 /// `stopTrackingPointer`: stop routing the pointer, and call
 /// `did_stop_tracking_last_pointer` when it was the last one.
-pub(crate) fn stop_tracking_pointer<R: OneSequence>(r: &mut R, pointer: PointerId, cx: &mut RecognizerCx<'_>) {
+pub(crate) fn stop_tracking_pointer<R: OneSequence>(
+    r: &mut R,
+    pointer: PointerId,
+    cx: &mut RecognizerCx<'_>,
+) {
     let state = r.one_sequence();
     let Some(index) = state.tracked.iter().position(|&p| p == pointer) else {
         return;
@@ -416,7 +428,11 @@ pub(crate) fn primary_add_allowed_pointer<R: PrimaryPointer>(
 }
 
 /// `PrimaryPointerGestureRecognizer.handleEvent`.
-pub(crate) fn primary_handle_event<R: PrimaryPointer>(r: &mut R, event: &PointerEvent, cx: &mut RecognizerCx<'_>) {
+pub(crate) fn primary_handle_event<R: PrimaryPointer>(
+    r: &mut R,
+    event: &PointerEvent,
+    cx: &mut RecognizerCx<'_>,
+) {
     let config = r.primary_config();
     let p = r.primary();
     if p.state == PrimaryState::Possible && p.primary_pointer == Some(event.pointer) {

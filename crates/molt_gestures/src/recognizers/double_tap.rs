@@ -283,7 +283,11 @@ mod tests {
     fn single_tap_waits_for_the_double_tap_timeout() {
         let (mut system, tap, double) = system();
         let mut p = TestPointer::new(1);
-        assert!(system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, double]).is_empty());
+        assert!(
+            system
+                .pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, double])
+                .is_empty()
+        );
         assert!(system.pointer_event(&p.up(ms(50))).is_empty());
         // The first tap's arena is held until the timeout.
         assert!(system.arena().is_held(p.pointer));
@@ -364,7 +368,11 @@ mod tests {
         system.pointer_event(&p1.up(ms(10)));
         // 30 ms after the first down: under the 40 ms minimum. No double tap
         // down; the second tap becomes a new first tap.
-        assert!(system.pointer_down(&p2.down(Offset::ZERO, ms(30)), &[tap, double]).is_empty());
+        assert!(
+            system
+                .pointer_down(&p2.down(Offset::ZERO, ms(30)), &[tap, double])
+                .is_empty()
+        );
         assert!(system.pointer_event(&p2.up(ms(40))).is_empty());
         assert_eq!(system.next_deadline(), Some(ms(340)));
         let out = system.advance_time(ms(340));

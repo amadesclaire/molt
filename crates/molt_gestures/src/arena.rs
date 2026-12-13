@@ -449,7 +449,10 @@ mod tests {
         arena.add(P, B);
         arena.add(P, C);
         assert!(arena.close(P).is_empty());
-        assert_eq!(arena.resolve(P, B, GestureDisposition::Accepted), vec![rej(A), rej(C), acc(B)]);
+        assert_eq!(
+            arena.resolve(P, B, GestureDisposition::Accepted),
+            vec![rej(A), rej(C), acc(B)]
+        );
         assert!(arena.resolve(P, A, GestureDisposition::Accepted).is_empty());
     }
 
@@ -548,7 +551,10 @@ mod tests {
         arena.add(P, B);
         arena.close(P);
         arena.hold(P);
-        assert_eq!(arena.resolve(P, B, GestureDisposition::Accepted), vec![rej(A), acc(B)]);
+        assert_eq!(
+            arena.resolve(P, B, GestureDisposition::Accepted),
+            vec![rej(A), acc(B)]
+        );
 
         let mut arena = GestureArenaManager::new();
         arena.add(P, A);

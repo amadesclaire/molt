@@ -13,7 +13,8 @@ use crate::events::{PointerDeviceKind, PointerEvent, PointerEventKind, PointerId
 use crate::lsq_solver::count_f64;
 use crate::recognizer::{
     DragStartBehavior, GestureRecognizer, OneSequence, OneSequenceState, RecognizerCx, RecognizerSettings,
-    dispose_one_sequence, start_tracking_pointer, stop_tracking_if_pointer_no_longer_down, stop_tracking_pointer,
+    dispose_one_sequence, start_tracking_pointer, stop_tracking_if_pointer_no_longer_down,
+    stop_tracking_pointer,
 };
 use crate::velocity_tracker::{Velocity, VelocityTracker};
 
@@ -144,7 +145,11 @@ impl ScaleGestureRecognizer {
     }
 
     fn pointer_scale_factor(&self) -> f64 {
-        if self.initial_span > 0.0 { self.current_span / self.initial_span } else { 1.0 }
+        if self.initial_span > 0.0 {
+            self.current_span / self.initial_span
+        } else {
+            1.0
+        }
     }
 
     fn pointer_horizontal_scale_factor(&self) -> f64 {
@@ -232,7 +237,8 @@ impl ScaleGestureRecognizer {
         } else {
             event.device
         };
-        self.velocity_trackers.insert(event.pointer, VelocityTracker::new(kind));
+        self.velocity_trackers
+            .insert(event.pointer, VelocityTracker::new(kind));
         self.initial_event_timestamp = Some(event.time_stamp);
         if self.state == ScaleState::Ready {
             self.state = ScaleState::Possible;
@@ -321,8 +327,16 @@ impl ScaleGestureRecognizer {
         }
         let n = count_f64(count);
         self.current_span = if count > 0 { total_deviation / n } else { 0.0 };
-        self.current_horizontal_span = if count > 0 { total_horizontal_deviation / n } else { 0.0 };
-        self.current_vertical_span = if count > 0 { total_vertical_deviation / n } else { 0.0 };
+        self.current_horizontal_span = if count > 0 {
+            total_horizontal_deviation / n
+        } else {
+            0.0
+        };
+        self.current_vertical_span = if count > 0 {
+            total_vertical_deviation / n
+        } else {
+            0.0
+        };
     }
 
     fn reset_initial_values(&mut self) {
@@ -335,8 +349,10 @@ impl ScaleGestureRecognizer {
             self.initial_pan_zoom_scale_factor = 1.0;
             self.initial_pan_zoom_rotation_factor = 0.0;
         } else {
-            self.initial_pan_zoom_scale_factor = self.pointer_pan_zooms.iter().map(|(_, p)| p.scale).product();
-            self.initial_pan_zoom_rotation_factor = self.pointer_pan_zooms.iter().map(|(_, p)| p.rotation).sum();
+            self.initial_pan_zoom_scale_factor =
+                self.pointer_pan_zooms.iter().map(|(_, p)| p.scale).product();
+            self.initial_pan_zoom_rotation_factor =
+                self.pointer_pan_zooms.iter().map(|(_, p)| p.rotation).sum();
         }
     }
 
@@ -375,7 +391,12 @@ impl ScaleGestureRecognizer {
         true
     }
 
-    fn advance_state_machine(&mut self, should_start_if_accepted: bool, event: &PointerEvent, cx: &mut RecognizerCx<'_>) {
+    fn advance_state_machine(
+        &mut self,
+        should_start_if_accepted: bool,
+        event: &PointerEvent,
+        cx: &mut RecognizerCx<'_>,
+    ) {
         if self.state == ScaleState::Ready {
             self.state = ScaleState::Possible;
         }
@@ -561,5 +582,246 @@ impl OneSequence for ScaleGestureRecognizer {
         // Flutter asserts the state is not ready or started here; in release
         // mode it resets either way, which molt does too.
         self.state = ScaleState::Ready;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::FRAC_PI_2;
+
+    use super::*;
+    use crate::test_util::{close, ms, names};
+    use crate::{GestureSystem, PanGestureRecognizer, RecognizerId, TapGestureRecognizer, TestPointer};
+
+    fn assert_clean(system: &GestureSystem) {
+        assert!(system.arena().is_empty(), "arena leak: {:?}", system.arena());
+        assert!(!system.has_routes());
+        assert_eq!(system.next_deadline(), None);
+    }
+
+    fn scale_system() -> (GestureSystem, RecognizerId) {
+        let mut system = GestureSystem::new();
+        let scale = system.add_recognizer(Box::new(ScaleGestureRecognizer::new()));
+        (system, scale)
+    }
+
+    fn upd(event: &GestureEvent) -> ScaleUpdateDetails {
+        match event {
+            GestureEvent::ScaleUpdate(d) => *d,
+            other => panic!("expected scale update, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn spreading_two_pointers_doubles_the_scale() {
+        let (mut system, scale) = scale_system();
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        // The sole recognizer wins at once and starts with one pointer.
+        let out = system.pointer_down(&p1.down(Offset::new(100.0, 100.0), ms(0)), &[scale]);
+        assert_eq!(
+            out,
+            vec![(
+                scale,
+                GestureEvent::ScaleStart(ScaleStartDetails {
+                    focal_point: Offset::new(100.0, 100.0),
+                    local_focal_point: Offset::new(100.0, 100.0),
+                    pointer_count: 1,
+                    source_time_stamp: Some(ms(0)),
+                })
+            )]
+        );
+        // A second pointer ends the one-pointer scale.
+        let out = system.pointer_down(&p2.down(Offset::new(200.0, 100.0), ms(10)), &[scale]);
+        assert_eq!(names(&out), vec![(scale, "ScaleEnd")]);
+        let GestureEvent::ScaleEnd(end) = out[0].1 else {
+            panic!("expected end");
+        };
+        assert_eq!(end.pointer_count, 2);
+        assert_eq!(end.velocity, Velocity::ZERO);
+        // The next move starts a two-pointer scale.
+        let out = system.pointer_event(&p1.move_to(Offset::new(50.0, 100.0), ms(20)));
+        assert_eq!(names(&out), vec![(scale, "ScaleStart"), (scale, "ScaleUpdate")]);
+        let GestureEvent::ScaleStart(start) = out[0].1 else {
+            panic!("expected start");
+        };
+        assert_eq!(start.pointer_count, 2);
+        assert_eq!(start.focal_point, Offset::new(125.0, 100.0));
+        assert_eq!(start.source_time_stamp, Some(ms(20)));
+        let u = upd(&out[1].1);
+        assert!(close(u.scale, 1.5, 1e-12));
+        assert_eq!(u.focal_point_delta, Offset::new(-25.0, 0.0));
+        let out = system.pointer_event(&p2.move_to(Offset::new(250.0, 100.0), ms(30)));
+        let u = upd(&out[0].1);
+        assert!(close(u.scale, 2.0, 1e-12), "{u:?}");
+        assert!(close(u.horizontal_scale, 2.0, 1e-12));
+        assert_eq!(u.vertical_scale, 1.0);
+        assert!(close(u.rotation, 0.0, 1e-12));
+        assert_eq!(u.focal_point, Offset::new(150.0, 100.0));
+        assert_eq!(u.pointer_count, 2);
+        assert_eq!(u.source_time_stamp, Some(ms(30)));
+        // Lifting one pointer ends; moving the other starts again at scale 1.
+        let out = system.pointer_event(&p2.up(ms(40)));
+        assert_eq!(names(&out), vec![(scale, "ScaleEnd")]);
+        let out = system.pointer_event(&p1.move_to(Offset::new(60.0, 100.0), ms(50)));
+        assert_eq!(names(&out), vec![(scale, "ScaleStart"), (scale, "ScaleUpdate")]);
+        let u = upd(&out[1].1);
+        assert_eq!(u.scale, 1.0);
+        assert_eq!(u.pointer_count, 1);
+        assert_eq!(u.focal_point, Offset::new(60.0, 100.0));
+        let out = system.pointer_event(&p1.up(ms(60)));
+        assert_eq!(names(&out), vec![(scale, "ScaleEnd")]);
+        let GestureEvent::ScaleEnd(end) = out[0].1 else {
+            panic!("expected end");
+        };
+        assert_eq!(end.pointer_count, 0);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn rotating_two_pointers_by_a_quarter_turn() {
+        let (mut system, scale) = scale_system();
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::new(100.0, 50.0), ms(0)), &[scale]);
+        system.pointer_down(&p2.down(Offset::new(0.0, 50.0), ms(10)), &[scale]);
+        let out = system.pointer_event(&p1.move_to(Offset::new(50.0, 100.0), ms(20)));
+        let u = upd(&out[1].1);
+        assert!(close(u.rotation, FRAC_PI_2 / 2.0, 1e-12), "{u:?}");
+        let out = system.pointer_event(&p2.move_to(Offset::new(50.0, 0.0), ms(30)));
+        let u = upd(&out[0].1);
+        assert!(close(u.rotation, FRAC_PI_2, 1e-12), "{u:?}");
+        assert!(close(u.scale, 1.0, 1e-12), "{u:?}");
+        assert_eq!(u.focal_point, Offset::new(50.0, 50.0));
+    }
+
+    #[test]
+    fn focal_point_is_the_centroid() {
+        let (mut system, scale) = scale_system();
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        let mut p3 = TestPointer::new(3);
+        system.pointer_down(&p1.down(Offset::new(0.0, 0.0), ms(0)), &[scale]);
+        system.pointer_down(&p2.down(Offset::new(90.0, 0.0), ms(1)), &[scale]);
+        // The second down ended the scale; a down while not started starts
+        // it again right away, as in Flutter.
+        let out = system.pointer_down(&p3.down(Offset::new(0.0, 60.0), ms(2)), &[scale]);
+        assert_eq!(names(&out), vec![(scale, "ScaleStart"), (scale, "ScaleUpdate")]);
+        let out = system.pointer_event(&p3.move_to(Offset::new(0.0, 90.0), ms(3)));
+        let u = upd(&out[0].1);
+        assert_eq!(u.focal_point, Offset::new(30.0, 30.0));
+        assert_eq!(u.pointer_count, 3);
+    }
+
+    #[test]
+    fn contested_scale_accepts_past_the_pan_slop() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let scale = system.add_recognizer(Box::new(ScaleGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        assert!(
+            system
+                .pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, scale])
+                .is_empty()
+        );
+        // 10 px: inside both slops.
+        assert!(
+            system
+                .pointer_event(&p.move_to(Offset::new(10.0, 0.0), ms(10)))
+                .is_empty()
+        );
+        // 40 px: past the tap slop (tap leaves) and the pan slop (scale claims).
+        let out = system.pointer_event(&p.move_to(Offset::new(40.0, 0.0), ms(20)));
+        assert_eq!(names(&out), vec![(scale, "ScaleStart"), (scale, "ScaleUpdate")]);
+        let GestureEvent::ScaleStart(start) = out[0].1 else {
+            panic!("expected start");
+        };
+        // Down behavior: the start is where the scale was accepted, the
+        // values are relative to the down position.
+        assert_eq!(start.focal_point, Offset::new(40.0, 0.0));
+        let out = system.pointer_event(&p.up(ms(30)));
+        assert_eq!(names(&out), vec![(scale, "ScaleEnd")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn scale_loses_to_a_pan_on_one_pointer() {
+        // Scale's pan slop is the same as the pan's, and the pan is first in
+        // the routes, so a one-finger drag goes to the pan.
+        let mut system = GestureSystem::new();
+        let pan = system.add_recognizer(Box::new(PanGestureRecognizer::new()));
+        let scale = system.add_recognizer(Box::new(ScaleGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        let out = system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[pan, scale]);
+        assert_eq!(names(&out), vec![(pan, "DragDown")]);
+        let out = system.pointer_event(&p.move_to(Offset::new(40.0, 0.0), ms(10)));
+        assert_eq!(names(&out), vec![(pan, "DragStart")]);
+        let out = system.pointer_event(&p.up(ms(20)));
+        assert_eq!(names(&out), vec![(pan, "DragEnd")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn cancel_ends_a_started_scale() {
+        let (mut system, scale) = scale_system();
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[scale]);
+        let out = system.pointer_event(&p.cancel(ms(10)));
+        assert_eq!(names(&out), vec![(scale, "ScaleEnd")]);
+        assert_clean(&system);
+
+        // Cancel while still possible says nothing.
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let scale = system.add_recognizer(Box::new(ScaleGestureRecognizer::new()));
+        let mut p = TestPointer::new(1);
+        system.pointer_down(&p.down(Offset::ZERO, ms(0)), &[tap, scale]);
+        assert!(system.pointer_event(&p.cancel(ms(10))).is_empty());
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn trackpad_pinch_scales() {
+        let (mut system, scale) = scale_system();
+        let mut p = TestPointer::new(1);
+        let out = system.pointer_down(&p.pan_zoom_start(Offset::new(10.0, 10.0), ms(0)), &[scale]);
+        assert_eq!(names(&out), vec![(scale, "ScaleStart")]);
+        let out = system.pointer_event(&p.pan_zoom_update(
+            Offset::new(4.0, 0.0),
+            Offset::new(4.0, 0.0),
+            2.0,
+            0.5,
+            ms(10),
+        ));
+        let u = upd(&out[0].1);
+        assert!(close(u.scale, 2.0, 1e-12));
+        assert!(close(u.rotation, 0.5, 1e-12));
+        assert_eq!(u.focal_point, Offset::new(14.0, 10.0));
+        assert_eq!(u.pointer_count, 1);
+        let out = system.pointer_event(&p.pan_zoom_end(ms(20)));
+        assert_eq!(names(&out), vec![(scale, "ScaleEnd")]);
+        assert_clean(&system);
+    }
+
+    #[test]
+    fn start_behavior_resets_the_reference_on_acceptance() {
+        let mut system = GestureSystem::new();
+        let tap = system.add_recognizer(Box::new(TapGestureRecognizer::new()));
+        let scale = system.add_recognizer(Box::new(
+            ScaleGestureRecognizer::new().with_drag_start_behavior(DragStartBehavior::Start),
+        ));
+        let mut p1 = TestPointer::new(1);
+        let mut p2 = TestPointer::new(2);
+        system.pointer_down(&p1.down(Offset::new(0.0, 0.0), ms(0)), &[tap, scale]);
+        system.pointer_down(&p2.down(Offset::new(100.0, 0.0), ms(1)), &[tap, scale]);
+        // Spread past the scale slop: the span goes from 50 to 70.
+        let out = system.pointer_event(&p2.move_to(Offset::new(140.0, 0.0), ms(10)));
+        let start = out.iter().position(|(_, e)| e.name() == "ScaleStart").unwrap();
+        let u = upd(&out[start + 1].1);
+        // Relative to the acceptance point, not the down point.
+        assert!(close(u.scale, 1.0, 1e-12), "{u:?}");
+        let out = system.pointer_event(&p2.move_to(Offset::new(280.0, 0.0), ms(20)));
+        let u = upd(&out[0].1);
+        assert!(close(u.scale, 2.0, 1e-12), "{u:?}");
     }
 }

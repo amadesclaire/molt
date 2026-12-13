@@ -137,7 +137,10 @@ impl VelocityTracker {
         if self.index == HISTORY_SIZE {
             self.index = 0;
         }
-        self.samples[self.index] = Some(PointAtTime { point: position, time });
+        self.samples[self.index] = Some(PointAtTime {
+            point: position,
+            time,
+        });
     }
 
     /// The time of the newest sample.
@@ -209,7 +212,10 @@ impl VelocityTracker {
         {
             // Convert from pixels per millisecond to pixels per second.
             return Some(VelocityEstimate {
-                pixels_per_second: Offset::new(x_fit.coefficients[1] * 1000.0, y_fit.coefficients[1] * 1000.0),
+                pixels_per_second: Offset::new(
+                    x_fit.coefficients[1] * 1000.0,
+                    y_fit.coefficients[1] * 1000.0,
+                ),
                 confidence: x_fit.confidence * y_fit.confidence,
                 duration,
                 offset,
@@ -290,7 +296,10 @@ mod tests {
         }
         for i in 1..=5_u64 {
             let tm = 200 + i * 20;
-            t.add_position(ms(tm), Offset::new(0.0, 40.0 * f64::from(u32::try_from(i).unwrap())));
+            t.add_position(
+                ms(tm),
+                Offset::new(0.0, 40.0 * f64::from(u32::try_from(i).unwrap())),
+            );
         }
         // Samples at 200..=300 are within the horizon; 200 is still flat.
         let e = t.velocity_estimate().unwrap();
@@ -362,9 +371,15 @@ mod tests {
     #[test]
     fn clamp_magnitude() {
         let v = Velocity::new(Offset::new(3000.0, 4000.0));
-        assert_eq!(v.clamp_magnitude(0.0, 1000.0).pixels_per_second, Offset::new(600.0, 800.0));
+        assert_eq!(
+            v.clamp_magnitude(0.0, 1000.0).pixels_per_second,
+            Offset::new(600.0, 800.0)
+        );
         let slow = Velocity::new(Offset::new(3.0, 4.0));
-        assert_eq!(slow.clamp_magnitude(50.0, 100.0).pixels_per_second, Offset::new(30.0, 40.0));
+        assert_eq!(
+            slow.clamp_magnitude(50.0, 100.0).pixels_per_second,
+            Offset::new(30.0, 40.0)
+        );
         assert_eq!(v.clamp_magnitude(0.0, 10_000.0), v);
         assert_eq!(Velocity::ZERO.clamp_magnitude(50.0, 100.0), Velocity::ZERO);
         assert_eq!((v - v), Velocity::ZERO);
