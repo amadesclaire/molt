@@ -16,12 +16,14 @@
 use molt_core::{
     Axis, AxisDirection, BoxConstraints, Clip, GrowthDirection, Offset, Rect, ScrollDirection, Size,
 };
+use molt_semantics::{SemanticsAction, SemanticsConfiguration};
 
 use crate::hit_test::HitTestCtx;
 use crate::intrinsics::IntrinsicCtx;
 use crate::layout::{LayoutCtx, LayoutError};
 use crate::object::RenderObject;
 use crate::paint::PaintCtx;
+use crate::semantics::SemanticsCtx;
 use crate::sliver::{SliverConstraints, clamp_f64};
 use crate::tree::{Dirty, RenderId, RenderTree};
 
@@ -213,6 +215,71 @@ fn hit_test_viewport(ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
     }
     ctx.add_self(position);
     true
+}
+
+/// Describes a scrollable at `pixels` within `[min, max]`, like Flutter's
+/// `_RenderScrollSemantics` with the actions of
+/// `ScrollPosition._updateSemanticActions`.
+///
+/// The viewport becomes its own node and keeps its children as separate
+/// nodes. It reports its position and extents, and offers the scroll
+/// action toward earlier content when `pixels > min` and toward later
+/// content when `pixels < max`. For a downward list, later content is
+/// revealed by `ScrollUp` (the content moves up), as in Flutter.
+pub(crate) fn describe_scroll_semantics(
+    config: &mut SemanticsConfiguration,
+    axis_direction: AxisDirection,
+    pixels: f64,
+    min: f64,
+    max: f64,
+) {
+    config.is_semantic_boundary = true;
+    config.explicit_child_nodes = true;
+    config.scroll_position = Some(pixels);
+    config.scroll_extent_min = Some(min);
+    config.scroll_extent_max = Some(max);
+    let (forward, backward) = match axis_direction {
+        AxisDirection::Up => (SemanticsAction::ScrollDown, SemanticsAction::ScrollUp),
+        AxisDirection::Down => (SemanticsAction::ScrollUp, SemanticsAction::ScrollDown),
+        AxisDirection::Left => (SemanticsAction::ScrollRight, SemanticsAction::ScrollLeft),
+        AxisDirection::Right => (SemanticsAction::ScrollLeft, SemanticsAction::ScrollRight),
+    };
+    if pixels > min {
+        config.actions.insert(backward);
+    }
+    if pixels < max {
+        config.actions.insert(forward);
+    }
+}
+
+/// `rect` grown by `before` on the leading and `after` on the trailing
+/// side of `axis`.
+pub(crate) fn grow_along(rect: Rect, axis: Axis, before: f64, after: f64) -> Rect {
+    match axis {
+        Axis::Horizontal => Rect::from_ltrb(rect.left - before, rect.top, rect.right + after, rect.bottom),
+        Axis::Vertical => Rect::from_ltrb(rect.left, rect.top - before, rect.right, rect.bottom + after),
+    }
+}
+
+/// Flutter's `RenderViewportBase.visitChildrenForSemantics`: the slivers in
+/// paint order (last first) that are visible or in the cache area.
+fn visit_viewport_children(ctx: &SemanticsCtx<'_>, visit: &mut dyn FnMut(RenderId)) {
+    for child in ctx.children().rev() {
+        if ctx
+            .child_sliver_geometry(child)
+            .is_some_and(|g| g.visible || g.cache_extent > 0.0)
+        {
+            visit(child);
+        }
+    }
+}
+
+/// Flutter's `RenderViewportBase.describeSemanticsClip`: the viewport
+/// grown by the cache extent along the main axis, so children in the cache
+/// area are kept (marked hidden by the paint clip).
+fn viewport_semantics_clip(size: Size, axis: Axis, cache_extent: f64) -> Rect {
+    let cache = finite_or(cache_extent, 0.0).max(0.0);
+    grow_along(Rect::from_origin_size(Offset::ZERO, size), axis, cache, cache)
 }
 
 /// A box that shows a window onto its sliver children, scrolled by
@@ -479,6 +546,36 @@ impl RenderObject for RenderViewport {
         );
     }
 
+    fn describe_semantics_configuration(&self, config: &mut SemanticsConfiguration) {
+        describe_scroll_semantics(
+            config,
+            self.axis_direction,
+            self.offset,
+            self.min_scroll_extent(),
+            self.max_scroll_extent,
+        );
+    }
+
+    /// Flutter's `RenderViewportBase.describeApproximatePaintClip`: the
+    /// viewport, unless `clip_behavior` does not clip.
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        self.clip_behavior
+            .clips()
+            .then(|| Rect::from_origin_size(Offset::ZERO, size))
+    }
+
+    fn semantics_clip(&self, size: Size) -> Option<Rect> {
+        Some(viewport_semantics_clip(
+            size,
+            self.axis_direction.axis(),
+            self.cache_extent,
+        ))
+    }
+
+    fn visit_children_for_semantics(&self, ctx: &SemanticsCtx<'_>, visit: &mut dyn FnMut(RenderId)) {
+        visit_viewport_children(ctx, visit);
+    }
+
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         hit_test_viewport(ctx, position)
     }
@@ -684,6 +781,36 @@ impl RenderObject for RenderShrinkWrappingViewport {
             offset,
             self.has_visual_overflow && self.clip_behavior.clips(),
         );
+    }
+
+    fn describe_semantics_configuration(&self, config: &mut SemanticsConfiguration) {
+        describe_scroll_semantics(
+            config,
+            self.axis_direction,
+            self.offset,
+            self.min_scroll_extent(),
+            self.max_scroll_extent,
+        );
+    }
+
+    /// Flutter's `RenderViewportBase.describeApproximatePaintClip`: the
+    /// viewport, unless `clip_behavior` does not clip.
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        self.clip_behavior
+            .clips()
+            .then(|| Rect::from_origin_size(Offset::ZERO, size))
+    }
+
+    fn semantics_clip(&self, size: Size) -> Option<Rect> {
+        Some(viewport_semantics_clip(
+            size,
+            self.axis_direction.axis(),
+            self.cache_extent,
+        ))
+    }
+
+    fn visit_children_for_semantics(&self, ctx: &SemanticsCtx<'_>, visit: &mut dyn FnMut(RenderId)) {
+        visit_viewport_children(ctx, visit);
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {

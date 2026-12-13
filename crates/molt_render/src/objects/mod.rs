@@ -18,6 +18,7 @@ pub mod proxy;
 mod repaint_boundary;
 #[cfg(test)]
 mod scroll_tests;
+mod semantics;
 mod single_child_viewport;
 mod sizing;
 mod sliver_adapter;
@@ -42,6 +43,10 @@ pub use intrinsic::{RenderIntrinsicHeight, RenderIntrinsicWidth};
 pub use opacity::RenderOpacity;
 pub use padding::RenderPadding;
 pub use repaint_boundary::RenderRepaintBoundary;
+pub use semantics::{
+    RenderBlockSemantics, RenderExcludeSemantics, RenderIndexedSemantics, RenderMergeSemantics,
+    RenderSemanticsAnnotations,
+};
 pub use single_child_viewport::RenderSingleChildViewport;
 pub use sizing::{
     RenderAspectRatio, RenderConstrainedOverflowBox, RenderFractionallySizedBox, RenderLimitedBox,

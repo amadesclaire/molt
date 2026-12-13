@@ -4,7 +4,7 @@ mod common;
 
 use common::{pixel, render_with};
 use molt_core::{Color, Offset, Rect};
-use molt_paint::Paint;
+use molt_paint::{Paint, Path, PathFillType};
 
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 const RED: [u8; 4] = [255, 0, 0, 255];
@@ -97,4 +97,35 @@ fn hairline_covers_one_pixel() {
     assert_eq!(pixel(&rgba, 80, 40), [0, 0, 0, 255]);
     assert_eq!(pixel(&rgba, 80, 39), WHITE);
     assert_eq!(pixel(&rgba, 80, 41), WHITE);
+}
+
+/// Two clockwise squares, one inside the other.
+fn nested_squares(fill_type: PathFillType) -> Path {
+    let mut path = Path::new();
+    path.add_rect(Rect::from_ltwh(20.0, 20.0, 160.0, 160.0));
+    path.add_rect(Rect::from_ltwh(60.0, 60.0, 80.0, 80.0));
+    path.with_fill_type(fill_type)
+}
+
+#[test]
+fn path_fill_type_decides_the_hole() {
+    for (fill_type, center) in [(PathFillType::NonZero, RED), (PathFillType::EvenOdd, WHITE)] {
+        let path = nested_squares(fill_type);
+        // The renderer and Path::contains agree.
+        assert_eq!(path.contains(Offset::new(100.0, 100.0)), center == RED);
+        let rgba = render_with(|c| c.draw_path(&path, &Paint::fill(Color::RED)));
+        assert_eq!(pixel(&rgba, 100, 100), center, "{fill_type:?}");
+        assert_eq!(pixel(&rgba, 40, 100), RED, "{fill_type:?}");
+        assert_eq!(pixel(&rgba, 10, 100), WHITE, "{fill_type:?}");
+
+        let clipped = render_with(|c| {
+            c.save();
+            c.clip_path(&path);
+            c.draw_rect(Rect::from_ltwh(0.0, 0.0, 200.0, 200.0), &Paint::fill(Color::RED));
+            c.restore();
+        });
+        assert_eq!(pixel(&clipped, 100, 100), center, "clip {fill_type:?}");
+        assert_eq!(pixel(&clipped, 40, 100), RED, "clip {fill_type:?}");
+        assert_eq!(pixel(&clipped, 10, 100), WHITE, "clip {fill_type:?}");
+    }
 }

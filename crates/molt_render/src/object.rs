@@ -3,14 +3,17 @@
 use std::any::Any;
 use std::fmt::Debug;
 
-use molt_core::{BoxConstraints, Offset, Size};
+use molt_core::{Affine, BoxConstraints, Offset, Rect, Size};
+use molt_semantics::SemanticsConfiguration;
 
 use crate::baseline::{BaselineCtx, TextBaseline};
 use crate::hit_test::HitTestCtx;
 use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::paint::PaintCtx;
+use crate::semantics::SemanticsCtx;
 use crate::sliver::{LayoutProtocol, SliverConstraints, SliverGeometry};
+use crate::tree::RenderId;
 
 /// A node of the render tree: something that can be laid out, painted and
 /// hit tested.
@@ -204,6 +207,66 @@ pub trait RenderObject: Any + Debug {
         _baseline: TextBaseline,
     ) -> Option<f64> {
         None
+    }
+
+    /// Describes what this object contributes to the semantics tree, like
+    /// Flutter's `describeSemanticsConfiguration`.
+    ///
+    /// Called by [`RenderTree::build_semantics`](crate::RenderTree::build_semantics)
+    /// on a fresh, empty configuration. The default says nothing, which
+    /// makes the object transparent: its children's semantics pass through.
+    fn describe_semantics_configuration(&self, _config: &mut SemanticsConfiguration) {}
+
+    /// The semantics clip for the children, in this object's coordinates,
+    /// for a box of `size`, like Flutter's `describeSemanticsClip`.
+    ///
+    /// Children outside the paint clip but inside this one are kept and
+    /// marked hidden; outside both they are dropped. Scrollables return
+    /// their cache area here, so content that scrolls in soon stays
+    /// reachable. A semantics clip replaces the inherited one. The default
+    /// is `None`: the paint clip is used for both.
+    fn semantics_clip(&self, _size: Size) -> Option<Rect> {
+        None
+    }
+
+    /// The approximate paint clip for the children, in this object's
+    /// coordinates, for a box of `size`, like Flutter's
+    /// `describeApproximatePaintClip`. Only needs to be conservative (a
+    /// rectangle containing everything that paints). The default is `None`.
+    fn paint_clip(&self, _size: Size) -> Option<Rect> {
+        None
+    }
+
+    /// Whether the semantics of every descendant are ignored, like
+    /// Flutter's `ExcludeSemantics`. The object's own configuration still
+    /// counts. The default is false.
+    fn excludes_semantics_of_descendants(&self) -> bool {
+        false
+    }
+
+    /// Calls `visit` with each child that takes part in semantics, in paint
+    /// order (back to front), like Flutter's `visitChildrenForSemantics`.
+    ///
+    /// Objects that do not paint some children leave them out here:
+    /// `Offstage` while offstage, an indexed stack's hidden children, a
+    /// viewport's slivers outside its cache area. Ids that are not direct
+    /// children of this object are ignored. The default visits every child
+    /// in order.
+    fn visit_children_for_semantics(&self, ctx: &SemanticsCtx<'_>, visit: &mut dyn FnMut(RenderId)) {
+        for child in ctx.children() {
+            visit(child);
+        }
+    }
+
+    /// The transform from `child`'s coordinates to this object's, as used
+    /// when painting it, like Flutter's `applyPaintTransform`.
+    ///
+    /// The default is a translation by the child's offset, which matches
+    /// the default `paint` (`ctx.paint_child(child, offset +
+    /// ctx.child_offset(child))`). Objects that paint a child through a
+    /// canvas transform return that transform here.
+    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+        Affine::translate(ctx.child_offset(child))
     }
 
     /// The name shown for this object by

@@ -651,6 +651,21 @@ impl RenderObject for RenderOffstage {
         }
     }
 
+    /// Flutter's `RenderOffstage.visitChildrenForSemantics`: an offstage
+    /// child is left out.
+    fn visit_children_for_semantics(
+        &self,
+        ctx: &crate::semantics::SemanticsCtx<'_>,
+        visit: &mut dyn FnMut(crate::tree::RenderId),
+    ) {
+        if self.offstage {
+            return;
+        }
+        for child in ctx.children() {
+            visit(child);
+        }
+    }
+
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         if self.offstage || !ctx.size().contains(position) {
             return false;

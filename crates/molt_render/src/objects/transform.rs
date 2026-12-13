@@ -18,6 +18,8 @@ use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
 use crate::objects::proxy::{self, proxy_layout};
 use crate::paint::PaintCtx;
+use crate::semantics::SemanticsCtx;
+use crate::tree::RenderId;
 
 /// Paints the children with `transform` applied on top of `offset`.
 ///
@@ -141,6 +143,10 @@ impl RenderObject for RenderTransform {
         paint_transformed(ctx, offset, self.effective_transform(ctx.size()));
     }
 
+    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+        self.effective_transform(ctx.size()) * Affine::translate(ctx.child_offset(child))
+    }
+
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         let child_position = if self.transform_hit_tests {
             match self.effective_transform(ctx.size()).inverse() {
@@ -207,6 +213,10 @@ impl RenderObject for RenderFractionalTranslation {
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         let shift = self.pixel_offset(ctx.size());
         ctx.paint_children(offset + shift);
+    }
+
+    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+        Affine::translate(self.pixel_offset(ctx.size()) + ctx.child_offset(child))
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
@@ -322,6 +332,10 @@ impl RenderObject for RenderRotatedBox {
         if let Some(transform) = self.paint_transform {
             paint_transformed(ctx, offset, transform);
         }
+    }
+
+    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+        self.paint_transform.unwrap_or(Affine::IDENTITY) * Affine::translate(ctx.child_offset(child))
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {

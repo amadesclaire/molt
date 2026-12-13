@@ -1,6 +1,7 @@
 //! [`RenderIgnorePointer`] and [`RenderAbsorbPointer`].
 
 use molt_core::{BoxConstraints, Offset, Size};
+use molt_semantics::SemanticsConfiguration;
 
 use crate::hit_test::HitTestCtx;
 use crate::layout::LayoutCtx;
@@ -34,6 +35,13 @@ impl RenderObject for RenderIgnorePointer {
     }
 
     crate::objects::proxy::proxy_protocol!();
+
+    /// Flutter's `RenderIgnorePointer`: while ignoring, the subtree offers
+    /// no actions (other than focus changes) to assistive technology
+    /// either.
+    fn describe_semantics_configuration(&self, config: &mut SemanticsConfiguration) {
+        config.is_blocking_user_actions = self.ignoring;
+    }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         if self.ignoring {
@@ -81,6 +89,13 @@ impl RenderObject for RenderAbsorbPointer {
     }
 
     crate::objects::proxy::proxy_protocol!();
+
+    /// Flutter's `RenderAbsorbPointer`: while absorbing, the subtree offers
+    /// no actions (other than focus changes) to assistive technology
+    /// either.
+    fn describe_semantics_configuration(&self, config: &mut SemanticsConfiguration) {
+        config.is_blocking_user_actions = self.absorbing;
+    }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         if !ctx.size().contains(position) {

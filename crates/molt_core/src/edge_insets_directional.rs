@@ -2,6 +2,7 @@
 
 use std::ops::Add;
 
+use crate::geometry::lerp;
 use crate::{EdgeInsets, TextDirection};
 
 /// Insets from the start, top, end and bottom edges of a box.
@@ -58,6 +59,18 @@ impl EdgeInsetsDirectional {
         self.top + self.bottom
     }
 
+    /// Linear interpolation between two sets of directional insets,
+    /// Flutter's `EdgeInsetsDirectional.lerp`. Each edge is interpolated on
+    /// its own, and values of `t` outside `0.0..=1.0` extrapolate.
+    pub fn lerp(a: Self, b: Self, t: f64) -> Self {
+        Self::from_steb(
+            lerp(a.start, b.start, t),
+            lerp(a.top, b.top, t),
+            lerp(a.end, b.end, t),
+            lerp(a.bottom, b.bottom, t),
+        )
+    }
+
     /// The [`EdgeInsets`] these name for text flowing in `direction`.
     pub fn resolve(self, direction: TextDirection) -> EdgeInsets {
         match direction {
@@ -93,6 +106,22 @@ mod tests {
         assert_eq!(
             e.resolve(TextDirection::Rtl),
             EdgeInsets::ltrb(3.0, 2.0, 1.0, 4.0)
+        );
+    }
+
+    #[test]
+    fn lerp() {
+        let a = EdgeInsetsDirectional::from_steb(0.0, 2.0, 4.0, 8.0);
+        let b = EdgeInsetsDirectional::from_steb(10.0, 4.0, 0.0, 16.0);
+        assert_eq!(EdgeInsetsDirectional::lerp(a, b, 0.0), a);
+        assert_eq!(
+            EdgeInsetsDirectional::lerp(a, b, 0.5),
+            EdgeInsetsDirectional::from_steb(5.0, 3.0, 2.0, 12.0)
+        );
+        assert_eq!(EdgeInsetsDirectional::lerp(a, b, 1.0), b);
+        assert_eq!(
+            EdgeInsetsDirectional::lerp(a, b, -0.5),
+            EdgeInsetsDirectional::from_steb(-5.0, 1.0, 6.0, 4.0)
         );
     }
 

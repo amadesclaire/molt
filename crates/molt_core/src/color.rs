@@ -75,16 +75,45 @@ impl Color {
         self.a >= 1.0
     }
 
-    /// Linear interpolation between two colors, component by component.
+    /// Linear interpolation between two colors, Flutter's `Color.lerp`.
+    ///
+    /// Each straight-alpha component is interpolated as
+    /// `x * (1 - t) + y * t`, so `t = 0` gives exactly `a` and `t = 1`
+    /// exactly `b`. As in Flutter, the alpha is clamped to `0.0..=1.0` and
+    /// the color components are not, so extrapolating can leave them out
+    /// of range until they are drawn.
     pub fn lerp(a: Self, b: Self, t: f32) -> Self {
-        let mix = |x: f32, y: f32| x + (y - x) * t;
-        Self::new(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a))
+        let mix = |x: f32, y: f32| x * (1.0 - t) + y * t;
+        Self::new(
+            mix(a.r, b.r),
+            mix(a.g, b.g),
+            mix(a.b, b.b),
+            clamp_unit(mix(a.a, b.a)),
+        )
+    }
+
+    /// Flutter's `Color.lerp(null, color, factor)`: `color` with its alpha
+    /// multiplied by `factor` and clamped to `0.0..=1.0`.
+    pub fn scale_alpha_clamped(self, factor: f32) -> Self {
+        self.with_alpha(clamp_unit(self.a * factor))
     }
 }
 
 impl Default for Color {
     fn default() -> Self {
         Self::BLACK
+    }
+}
+
+/// Clamps to `0.0..=1.0`, mapping NaN to `1.0` as Flutter's `clampDouble`
+/// does.
+fn clamp_unit(value: f32) -> f32 {
+    if value < 0.0 {
+        0.0
+    } else if value > 1.0 || value.is_nan() {
+        1.0
+    } else {
+        value
     }
 }
 
@@ -109,6 +138,35 @@ mod tests {
     fn lerp_midpoint() {
         let c = Color::lerp(Color::BLACK, Color::WHITE, 0.5);
         assert_eq!(c.to_rgba8(), [128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn lerp_matches_flutter() {
+        let a = Color::new(0.2, 0.4, 0.6, 0.8);
+        let b = Color::new(0.6, 0.0, 1.0, 0.4);
+        assert_eq!(Color::lerp(a, b, 0.0), a);
+        assert_eq!(Color::lerp(a, b, 1.0), b);
+        let mid = Color::lerp(a, b, 0.5);
+        for (got, want) in [(mid.r, 0.4), (mid.g, 0.2), (mid.b, 0.8), (mid.a, 0.6)] {
+            assert!((got - want).abs() < 1e-6, "{mid:?}");
+        }
+        // Extrapolating: alpha 0.8 -> 0.4 at t = 3 is -0.4, clamped to 0.
+        // Color components are not clamped: red 0.2 -> 0.6 gives 1.4.
+        let far = Color::lerp(a, b, 3.0);
+        assert!((far.r - 1.4).abs() < 1e-6, "{far:?}");
+        assert!((far.g - -0.8).abs() < 1e-6, "{far:?}");
+        assert_eq!(far.a, 0.0);
+        let back = Color::lerp(a, b, -1.0);
+        assert!((back.a - 1.0).abs() < 1e-6, "{back:?}");
+        assert_eq!(Color::lerp(a, b, -2.0).a, 1.0);
+    }
+
+    #[test]
+    fn scale_alpha_clamped() {
+        let c = Color::new(1.0, 0.5, 0.0, 0.5);
+        assert_eq!(c.scale_alpha_clamped(0.5), Color::new(1.0, 0.5, 0.0, 0.25));
+        assert_eq!(c.scale_alpha_clamped(4.0).a, 1.0);
+        assert_eq!(c.scale_alpha_clamped(-1.0).a, 0.0);
     }
 
     #[test]

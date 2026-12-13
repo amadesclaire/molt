@@ -12,7 +12,8 @@
 //! - [`Image`]: decoded RGBA8 pixels
 //! - [`shadow_layers`], [`ShadowLayer`]: the model behind `draw_shadow`
 //! - [`PaintError`]: why a paint value could not be built
-//! - [`Path`], [`PathEl`]: vector paths
+//! - [`Path`], [`PathEl`], [`PathFillType`]: vector paths, with hit testing
+//!   ([`Path::contains`]) and light measuring ([`Path::length`])
 //! - [`Canvas`]: the recorder, mirroring Flutter's `Canvas`
 //! - [`BoxDecoration`], [`Border`], [`BorderSide`], [`BorderStyle`],
 //!   [`BoxShadow`], [`BoxShape`]: Flutter's box decoration, painted through a [`Canvas`]
@@ -37,6 +38,6 @@ pub use error::PaintError;
 pub use gradient::{ColorStop, Gradient, GradientSpec, Shader, TileMode};
 pub use image::Image;
 pub use paint::{BlendMode, FilterQuality, Paint, PaintStyle, StrokeCap, StrokeJoin};
-pub use path::{Path, PathEl};
+pub use path::{FLATTEN_TOLERANCE, Path, PathEl, PathFillType};
 pub use shadow::{AMBIENT_ALPHA, SPOT_ALPHA, ShadowLayer, shadow_layers};
 pub use text::{FontBlob, Glyph, GlyphRun};

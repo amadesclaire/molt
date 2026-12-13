@@ -1,8 +1,8 @@
 //! Linear interpolation between values of the same type.
 
 use molt_core::{
-    Alignment, AlignmentDirectional, BorderRadius, BoxConstraints, Color, EdgeInsets, EdgeInsetsDirectional,
-    Offset, Radius, Rect, Size,
+    Affine, Alignment, AlignmentDirectional, BorderRadius, BoxConstraints, Color, EdgeInsets,
+    EdgeInsetsDirectional, Offset, RRect, Radius, Rect, Size,
 };
 
 use crate::util::lerp_double;
@@ -60,29 +60,35 @@ impl Lerp for Color {
 
 impl Lerp for EdgeInsets {
     fn lerp(a: &Self, b: &Self, t: f64) -> Self {
-        EdgeInsets::ltrb(
-            lerp_double(a.left, b.left, t),
-            lerp_double(a.top, b.top, t),
-            lerp_double(a.right, b.right, t),
-            lerp_double(a.bottom, b.bottom, t),
-        )
+        EdgeInsets::lerp(*a, *b, t)
     }
 }
 
 impl Lerp for EdgeInsetsDirectional {
     fn lerp(a: &Self, b: &Self, t: f64) -> Self {
-        EdgeInsetsDirectional::from_steb(
-            lerp_double(a.start, b.start, t),
-            lerp_double(a.top, b.top, t),
-            lerp_double(a.end, b.end, t),
-            lerp_double(a.bottom, b.bottom, t),
-        )
+        EdgeInsetsDirectional::lerp(*a, *b, t)
     }
 }
 
 impl Lerp for Radius {
     fn lerp(a: &Self, b: &Self, t: f64) -> Self {
-        Radius::elliptical(lerp_double(a.x, b.x, t), lerp_double(a.y, b.y, t))
+        Radius::lerp(*a, *b, t)
+    }
+}
+
+impl Lerp for RRect {
+    /// Flutter's `RRect.lerp`: radii below zero are clamped to zero.
+    fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        RRect::lerp(*a, *b, t)
+    }
+}
+
+impl Lerp for Affine {
+    /// Flutter's `Matrix4Tween`: translation, rotation and scale are
+    /// interpolated separately. See [`Affine::lerp`], and
+    /// [`Affine::lerp_coeffs`] for the plain coefficient blend.
+    fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        Affine::lerp(*a, *b, t)
     }
 }
 
@@ -107,19 +113,7 @@ impl Lerp for AlignmentDirectional {
 impl Lerp for BoxConstraints {
     /// Flutter's `BoxConstraints.lerp`: an infinite bound in `a` stays infinite.
     fn lerp(a: &Self, b: &Self, t: f64) -> Self {
-        let bound = |x: f64, y: f64| {
-            if x.is_finite() {
-                lerp_double(x, y, t)
-            } else {
-                f64::INFINITY
-            }
-        };
-        BoxConstraints::new(
-            bound(a.min_width, b.min_width),
-            bound(a.max_width, b.max_width),
-            bound(a.min_height, b.min_height),
-            bound(a.max_height, b.max_height),
-        )
+        BoxConstraints::lerp(*a, *b, t)
     }
 }
 
@@ -168,6 +162,40 @@ mod tests {
         assert_eq!(c.to_rgba8(), [128, 128, 128, 255]);
         let c = <Color as Lerp>::lerp(&Color::TRANSPARENT, &Color::RED, 1.0);
         assert_eq!(c, Color::RED);
+    }
+
+    #[test]
+    fn rrect_clamps_radii() {
+        let a = RRect::from_rect_and_radius(Rect::from_ltrb(0.0, 0.0, 10.0, 10.0), Radius::circular(4.0));
+        let b = RRect::from_rect_and_radius(Rect::from_ltrb(10.0, 10.0, 30.0, 30.0), Radius::circular(2.0));
+        assert_eq!(<RRect as Lerp>::lerp(&a, &b, 0.0), a);
+        assert_eq!(<RRect as Lerp>::lerp(&a, &b, 1.0), b);
+        assert_eq!(
+            <RRect as Lerp>::lerp(&a, &b, 0.5),
+            RRect::from_rect_and_radius(Rect::from_ltrb(5.0, 5.0, 20.0, 20.0), Radius::circular(3.0))
+        );
+        // t = 3: radius 4 - 2 * 3 = -2 clamps to zero, edges run on.
+        assert_eq!(
+            <RRect as Lerp>::lerp(&a, &b, 3.0),
+            RRect::from_rect_and_radius(Rect::from_ltrb(30.0, 30.0, 70.0, 70.0), Radius::ZERO)
+        );
+    }
+
+    #[test]
+    fn affine_decomposes() {
+        let a = Affine::IDENTITY;
+        let b = Affine::rotate(std::f64::consts::FRAC_PI_2);
+        let mid = <Affine as Lerp>::lerp(&a, &b, 0.5);
+        let h = 0.5_f64.sqrt();
+        for (got, want) in mid.coeffs().iter().zip([h, h, -h, h, 0.0, 0.0]) {
+            assert!((got - want).abs() < 1e-12, "{mid:?}");
+        }
+        assert_eq!(<Affine as Lerp>::lerp(&a, &b, 1.0), b);
+        let shift = Affine::translate(Offset::new(10.0, 0.0));
+        assert_eq!(
+            <Affine as Lerp>::lerp(&a, &shift, 2.0),
+            Affine::translate(Offset::new(20.0, 0.0))
+        );
     }
 
     #[test]

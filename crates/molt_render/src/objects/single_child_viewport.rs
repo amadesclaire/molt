@@ -3,10 +3,13 @@
 
 use molt_core::{Axis, AxisDirection, BoxConstraints, Clip, Offset, Rect, Size};
 
+use molt_semantics::SemanticsConfiguration;
+
 use crate::hit_test::HitTestCtx;
 use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
+use crate::objects::viewport::{describe_scroll_semantics, grow_along};
 use crate::paint::PaintCtx;
 use crate::tree::{Dirty, RenderId, RenderTree};
 
@@ -219,6 +222,39 @@ impl RenderObject for RenderSingleChildViewport {
         } else {
             ctx.paint_child(child, offset + paint_offset);
         }
+    }
+
+    fn describe_semantics_configuration(&self, config: &mut SemanticsConfiguration) {
+        describe_scroll_semantics(
+            config,
+            self.axis_direction,
+            self.offset,
+            0.0,
+            self.max_scroll_extent,
+        );
+    }
+
+    /// The viewport, unless `clip_behavior` does not clip. Flutter returns
+    /// it only while the child overflows; when it does not, the child is
+    /// inside the viewport anyway, so the answer is the same.
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        self.clip_behavior
+            .clips()
+            .then(|| Rect::from_origin_size(Offset::ZERO, size))
+    }
+
+    /// Flutter's `_RenderSingleChildViewport.describeSemanticsClip`: the
+    /// viewport grown to cover the whole child, so content scrolled out of
+    /// view is kept and marked hidden.
+    fn semantics_clip(&self, size: Size) -> Option<Rect> {
+        let pixels = if self.offset.is_finite() { self.offset } else { 0.0 };
+        let remaining = self.max_scroll_extent - pixels;
+        let rect = Rect::from_origin_size(Offset::ZERO, size);
+        let axis = self.axis_direction.axis();
+        Some(match self.axis_direction {
+            AxisDirection::Down | AxisDirection::Right => grow_along(rect, axis, pixels, remaining),
+            AxisDirection::Up | AxisDirection::Left => grow_along(rect, axis, remaining, pixels),
+        })
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {

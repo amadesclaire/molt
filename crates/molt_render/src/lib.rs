@@ -19,6 +19,10 @@
 //!   [`RenderObject`] trait ([`sliver`]), inside viewports such as
 //!   [`RenderViewport`]. Lazy slivers ask the widget layer for children
 //!   through [`SliverChildRequests`].
+//! - Semantics: [`RenderTree::build_semantics`] describes the tree to
+//!   `molt_semantics` and [`RenderTree::flush_semantics`] keeps a
+//!   [`molt_semantics::SemanticsOwner`] up to date, rebuilding only after
+//!   something changed.
 
 mod baseline;
 mod child_requests;
@@ -29,10 +33,13 @@ mod layout;
 mod object;
 pub mod objects;
 mod paint;
+mod semantics;
 mod services;
 pub mod sliver;
 mod tree;
 
+#[cfg(test)]
+mod semantics_tests;
 #[cfg(test)]
 mod test_support;
 
@@ -52,6 +59,10 @@ pub use objects::{
     RenderTransform, StackParentData,
 };
 pub use objects::{FlexParentData, RenderFlex, RenderWrap, WrapAlignment, WrapCrossAlignment};
+pub use objects::{
+    RenderBlockSemantics, RenderExcludeSemantics, RenderIndexedSemantics, RenderMergeSemantics,
+    RenderSemanticsAnnotations,
+};
 pub use objects::{RenderIntrinsicHeight, RenderIntrinsicWidth};
 pub use objects::{
     RenderShrinkWrappingViewport, RenderSingleChildViewport, RenderSliverFillRemaining,
@@ -60,5 +71,6 @@ pub use objects::{
     SliverGridLayout,
 };
 pub use paint::{PaintCtx, PaintError};
+pub use semantics::{SemanticsCtx, SemanticsError};
 pub use sliver::{LayoutProtocol, SliverConstraints, SliverGeometry, SliverMultiBoxParentData};
 pub use tree::{Dirty, RemovedNode, RenderId, RenderTree};

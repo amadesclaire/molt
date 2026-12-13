@@ -552,6 +552,13 @@ impl RenderObject for RenderFlex {
             ctx.paint_children(offset);
         }
     }
+
+    /// Flutter's `RenderFlex.describeApproximatePaintClip`: the box while
+    /// the children overflow and `clip_behavior` clips.
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        (self.overflow > 0.0 && self.clip_behavior.clips())
+            .then(|| Rect::from_origin_size(Offset::ZERO, size))
+    }
 }
 
 /// `n` as a float, for counts of children.

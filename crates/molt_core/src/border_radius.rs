@@ -105,7 +105,9 @@ impl BorderRadius {
         )
     }
 
-    /// Linear interpolation between two sets of radii, corner by corner.
+    /// Linear interpolation between two sets of radii, corner by corner,
+    /// Flutter's `BorderRadius.lerp`. Values of `t` outside `0.0..=1.0`
+    /// extrapolate and, as in Flutter, are not clamped.
     pub fn lerp(a: Self, b: Self, t: f64) -> Self {
         let mix = |x: Radius, y: Radius| Radius::elliptical(lerp(x.x, y.x, t), lerp(x.y, y.y, t));
         Self::only(
@@ -231,5 +233,10 @@ mod tests {
         );
         assert_eq!(BorderRadius::lerp(a, b, 0.0), a);
         assert_eq!(BorderRadius::lerp(a, b, 1.0), b);
+        // Flutter's BorderRadius.lerp does not clamp: t = -1 gives 2a - b.
+        assert_eq!(
+            BorderRadius::lerp(a, b, -1.0),
+            BorderRadius::vertical(Radius::circular(0.0), Radius::elliptical(-2.0, -4.0))
+        );
     }
 }

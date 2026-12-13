@@ -175,6 +175,18 @@ impl RenderObject for RenderSliverFixedExtentList {
         paint_placed(ctx, offset, &self.placed);
     }
 
+    /// The children placed in the last layout: those in the cache area,
+    /// as Flutter's `RenderSliverMultiBoxAdaptor` keeps.
+    fn visit_children_for_semantics(
+        &self,
+        _ctx: &crate::semantics::SemanticsCtx<'_>,
+        visit: &mut dyn FnMut(RenderId),
+    ) {
+        for &child in &self.placed {
+            visit(child);
+        }
+    }
+
     fn hit_test_sliver(
         &self,
         ctx: &mut HitTestCtx<'_>,
@@ -233,6 +245,18 @@ impl RenderObject for RenderSliverFillViewport {
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         paint_placed(ctx, offset, &self.placed);
+    }
+
+    /// The children placed in the last layout: those in the cache area,
+    /// as Flutter's `RenderSliverMultiBoxAdaptor` keeps.
+    fn visit_children_for_semantics(
+        &self,
+        _ctx: &crate::semantics::SemanticsCtx<'_>,
+        visit: &mut dyn FnMut(RenderId),
+    ) {
+        for &child in &self.placed {
+            visit(child);
+        }
     }
 
     fn hit_test_sliver(

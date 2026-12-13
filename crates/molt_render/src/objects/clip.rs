@@ -57,6 +57,15 @@ fn hit_test_clipped(ctx: &mut HitTestCtx<'_>, position: Offset, inside_clip: boo
     hit
 }
 
+/// The approximate paint clip of a clip object filling a box of `size`:
+/// the box, unless `clip_behavior` does not clip. Flutter's
+/// `describeApproximatePaintClip` with the default clippers.
+fn box_clip(clip_behavior: Clip, size: Size) -> Option<Rect> {
+    clip_behavior
+        .clips()
+        .then(|| Rect::from_origin_size(Offset::ZERO, size))
+}
+
 /// Clips its child to its own rectangle, like Flutter's `RenderClipRect`.
 ///
 /// Sizes itself to its child, laid out with the incoming constraints, or to
@@ -90,6 +99,10 @@ impl RenderObject for RenderClipRect {
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         paint_clipped(ctx, offset, self.clip_behavior, Canvas::clip_rect);
+    }
+
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        box_clip(self.clip_behavior, size)
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
@@ -135,6 +148,10 @@ impl RenderObject for RenderClipRRect {
         paint_clipped(ctx, offset, self.clip_behavior, |canvas, rect| {
             canvas.clip_rrect(radius.to_rrect(rect));
         });
+    }
+
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        box_clip(self.clip_behavior, size)
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
@@ -186,6 +203,10 @@ impl RenderObject for RenderClipOval {
         });
     }
 
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        box_clip(self.clip_behavior, size)
+    }
+
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         // Flutter's test: the position, relative to the center and divided
         // by the box size, must lie in the circle of radius 0.5.
@@ -212,11 +233,8 @@ pub type PathClipper = Box<dyn Fn(Size) -> Path>;
 /// Sizes itself to its child, laid out with the incoming constraints, or to
 /// the smallest allowed size without one.
 ///
-/// Hit testing is approximate: Flutter rejects positions outside the path
-/// itself, but `molt_paint` has no point-in-path test yet, so this rejects
-/// positions outside the path's bounding box ([`Path::bounds`]) instead. A
-/// position inside the bounds but outside a curved or concave path still
-/// reaches the child.
+/// Hit testing rejects positions outside the path, under the path's fill
+/// type, with [`Path::contains`], as Flutter does.
 pub struct RenderClipPath {
     /// Builds the clip path for a box size.
     pub clipper: PathClipper,
@@ -250,6 +268,7 @@ fn shift_path(path: &Path, offset: Offset) -> Path {
         return path.clone();
     }
     let mut shifted = Path::new();
+    shifted.set_fill_type(path.fill_type());
     for el in path.elements() {
         match *el {
             PathEl::MoveTo(p) => shifted.move_to(p + offset),
@@ -278,8 +297,22 @@ impl RenderObject for RenderClipPath {
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         let path = (self.clipper)(ctx.size());
-        let inside = !path.is_empty() && path.bounds().contains(position);
+        let inside = path.contains(position);
         hit_test_clipped(ctx, position, inside)
+    }
+
+    /// The path's bounds: everything painted is inside the path. Flutter
+    /// uses the box here; the bounds are tighter and still conservative.
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        if !self.clip_behavior.clips() {
+            return None;
+        }
+        let path = (self.clipper)(size);
+        Some(if path.is_empty() {
+            Rect::ZERO
+        } else {
+            path.bounds()
+        })
     }
 }
 
@@ -289,7 +322,7 @@ mod tests {
     use crate::test_support::{Probe, counter, fill};
     use crate::{RenderId, RenderPadding, RenderTree};
     use molt_core::{Color, EdgeInsets, Radius};
-    use molt_paint::DrawOp;
+    use molt_paint::{DrawOp, PathFillType};
 
     const TIGHT_40: BoxConstraints = BoxConstraints::tight(Size::new(40.0, 40.0));
 
@@ -457,6 +490,13 @@ mod tests {
             );
         assert_eq!(shift_path(&curve, Offset::new(1.0, 1.0)), moved);
         assert_eq!(shift_path(&curve, Offset::ZERO), curve);
+
+        // The fill type moves with the path.
+        curve.set_fill_type(PathFillType::EvenOdd);
+        assert_eq!(
+            shift_path(&curve, Offset::new(1.0, 1.0)).fill_type(),
+            PathFillType::EvenOdd
+        );
     }
 
     #[test]
@@ -523,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn clip_path_hit_test_uses_the_path_bounds() {
+    fn clip_path_hit_test_is_exact() {
         // A small square in the middle of the box.
         let square = |size: Size| {
             let mut p = Path::new();
@@ -532,18 +572,83 @@ mod tests {
         };
         let (t, clip, child) = clipped(RenderClipPath::new(square, Clip::AntiAlias));
         assert_eq!(t.hit_test(clip, Offset::new(20.0, 20.0)).path(), [child, clip]);
-        assert_eq!(t.hit_test(clip, Offset::new(10.0, 10.0)).path(), [child, clip]);
+        assert_eq!(t.hit_test(clip, Offset::new(11.0, 11.0)).path(), [child, clip]);
         assert!(t.hit_test(clip, Offset::new(5.0, 20.0)).is_empty());
         assert!(t.hit_test(clip, Offset::new(20.0, 35.0)).is_empty());
 
-        // Approximation: a point inside the triangle's bounds but outside
-        // the triangle still hits.
+        // A point inside the triangle's bounds but outside the triangle
+        // misses; one inside hits.
         let (t, clip, child) = clipped(RenderClipPath::new(triangle, Clip::AntiAlias));
-        assert_eq!(t.hit_test(clip, Offset::new(2.0, 2.0)).path(), [child, clip]);
+        assert!(t.hit_test(clip, Offset::new(2.0, 2.0)).is_empty());
+        assert!(t.hit_test(clip, Offset::new(38.0, 30.0)).is_empty());
+        assert_eq!(t.hit_test(clip, Offset::new(20.0, 30.0)).path(), [child, clip]);
+        assert_eq!(t.hit_test(clip, Offset::new(10.0, 38.0)).path(), [child, clip]);
 
         // An empty path hits nothing.
         let (t, clip, _) = clipped(RenderClipPath::new(|_| Path::new(), Clip::AntiAlias));
         assert!(t.hit_test(clip, Offset::new(20.0, 20.0)).is_empty());
+    }
+
+    #[test]
+    fn clip_path_hit_test_follows_curves_and_fill_type() {
+        // An oval path: the corner of its bounds is outside.
+        let oval = |size: Size| {
+            let mut p = Path::new();
+            p.add_oval(Rect::from_origin_size(Offset::ZERO, size));
+            p
+        };
+        let (t, clip, child) = clipped(RenderClipPath::new(oval, Clip::AntiAlias));
+        assert_eq!(t.hit_test(clip, Offset::new(20.0, 1.0)).path(), [child, clip]);
+        assert!(t.hit_test(clip, Offset::new(3.0, 3.0)).is_empty());
+
+        // Two nested squares wound the same way: filled under non-zero, a
+        // hole under even-odd.
+        let nested = |fill: PathFillType| {
+            move |size: Size| {
+                let mut p = Path::new();
+                p.add_rect(Rect::from_origin_size(Offset::ZERO, size));
+                p.add_rect(Rect::from_center(size.center(), 10.0, 10.0));
+                p.set_fill_type(fill);
+                p
+            }
+        };
+        let (t, clip, child) = clipped(RenderClipPath::new(
+            nested(PathFillType::NonZero),
+            Clip::AntiAlias,
+        ));
+        assert_eq!(t.hit_test(clip, Offset::new(20.0, 20.0)).path(), [child, clip]);
+        let (t, clip, child) = clipped(RenderClipPath::new(
+            nested(PathFillType::EvenOdd),
+            Clip::AntiAlias,
+        ));
+        assert!(t.hit_test(clip, Offset::new(20.0, 20.0)).is_empty());
+        assert_eq!(t.hit_test(clip, Offset::new(5.0, 20.0)).path(), [child, clip]);
+    }
+
+    #[test]
+    fn clips_report_semantics_paint_clips() {
+        let size = Size::new(40.0, 30.0);
+        let full = Some(Rect::from_ltwh(0.0, 0.0, 40.0, 30.0));
+        assert_eq!(RenderClipRect::default().paint_clip(size), full);
+        assert_eq!(RenderClipRect::new(Clip::None).paint_clip(size), None);
+        let rrect = RenderClipRRect::new(BorderRadius::circular(3.0), Clip::AntiAlias);
+        assert_eq!(rrect.paint_clip(size), full);
+        assert_eq!(RenderClipOval::default().paint_clip(size), full);
+        assert_eq!(RenderClipOval::new(Clip::None).paint_clip(size), None);
+        let square = |_: Size| {
+            let mut p = Path::new();
+            p.add_rect(Rect::from_ltwh(5.0, 5.0, 10.0, 10.0));
+            p
+        };
+        assert_eq!(
+            RenderClipPath::new(square, Clip::HardEdge).paint_clip(size),
+            Some(Rect::from_ltwh(5.0, 5.0, 10.0, 10.0))
+        );
+        assert_eq!(RenderClipPath::new(square, Clip::None).paint_clip(size), None);
+        assert_eq!(
+            RenderClipPath::new(|_| Path::new(), Clip::HardEdge).paint_clip(size),
+            Some(Rect::ZERO)
+        );
     }
 
     #[test]

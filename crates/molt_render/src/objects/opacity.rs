@@ -6,6 +6,8 @@ use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
 use crate::objects::proxy::proxy_layout;
 use crate::paint::PaintCtx;
+use crate::semantics::SemanticsCtx;
+use crate::tree::RenderId;
 
 /// Paints its child partially transparent, like Flutter's `RenderOpacity`.
 ///
@@ -20,16 +22,31 @@ use crate::paint::PaintCtx;
 ///
 /// The opacity only affects paint, so change it with
 /// [`RenderTree::update_paint_only`](crate::RenderTree::update_paint_only).
+///
+/// As in Flutter, a fully transparent child is left out of the semantics
+/// tree unless `always_include_semantics` is set.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderOpacity {
     /// How opaque the child is, from 0 (invisible) to 1 (unchanged).
     pub opacity: f64,
+    /// Whether the child's semantics are kept at opacity 0. Defaults to
+    /// false, as in Flutter.
+    pub always_include_semantics: bool,
 }
 
 impl RenderOpacity {
     /// Creates an opacity box.
     pub const fn new(opacity: f64) -> Self {
-        Self { opacity }
+        Self {
+            opacity,
+            always_include_semantics: false,
+        }
+    }
+
+    /// Returns a copy with `always_include_semantics` set.
+    pub const fn with_always_include_semantics(mut self, always_include_semantics: bool) -> Self {
+        self.always_include_semantics = always_include_semantics;
+        self
     }
 
     /// The opacity clamped to `0.0..=1.0`, with NaN treated as 0.
@@ -69,6 +86,15 @@ impl RenderObject for RenderOpacity {
         ctx.canvas().save_layer(Some(bounds), alpha);
         ctx.paint_children(offset);
         ctx.canvas().restore();
+    }
+
+    fn visit_children_for_semantics(&self, ctx: &SemanticsCtx<'_>, visit: &mut dyn FnMut(RenderId)) {
+        if self.effective_opacity() == 0.0 && !self.always_include_semantics {
+            return;
+        }
+        for child in ctx.children() {
+            visit(child);
+        }
     }
 }
 

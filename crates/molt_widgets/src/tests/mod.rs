@@ -14,6 +14,7 @@ use crate::{
 
 mod animation;
 mod custom;
+mod gestures;
 mod global_key;
 mod inherited;
 mod keyed;

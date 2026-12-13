@@ -1,10 +1,37 @@
 //! Vector paths made of lines and Bezier curves.
 
-use molt_core::{Offset, RRect, Radius, Rect};
+use std::f64::consts::{FRAC_PI_2, TAU};
+
+use molt_core::{Affine, Offset, RRect, Radius, Rect};
 
 /// Distance of the cubic control points from the ends of a quarter-circle
 /// arc, as a fraction of the radius. `4/3 * (sqrt(2) - 1)`.
 const KAPPA: f64 = 0.552_284_749_8;
+
+/// How a [`Path`] decides which points are inside it, for filling,
+/// clipping and [`Path::contains`].
+///
+/// Mirrors Flutter's `PathFillType`. Count how many times the path's
+/// outline winds around a point, adding one for each clockwise turn and
+/// subtracting one for each counterclockwise turn:
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PathFillType {
+    /// Inside when the count is not zero. Flutter's default.
+    #[default]
+    NonZero,
+    /// Inside when the count is odd.
+    EvenOdd,
+}
+
+/// How close the line segments a curve is flattened into stay to the curve,
+/// in logical pixels, for [`Path::contains`], [`Path::length`] and
+/// [`Path::point_at`].
+pub const FLATTEN_TOLERANCE: f64 = 0.01;
+
+/// The most line segments one curve is flattened into. Only curves
+/// thousands of pixels across reach it, and they are then flattened less
+/// finely than [`FLATTEN_TOLERANCE`].
+const MAX_CURVE_SEGMENTS: f64 = 4096.0;
 
 /// One element of a [`Path`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,15 +54,41 @@ pub enum PathEl {
 /// subpath starts with a [`PathEl::MoveTo`]: drawing with no current subpath
 /// starts one at the origin, and drawing after [`close`](Self::close) starts
 /// one at the start of the closed subpath, as in Flutter.
+///
+/// The [`fill_type`](Self::fill_type) says which points are inside. It is
+/// [`PathFillType::NonZero`] unless set otherwise.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Path {
     elements: Vec<PathEl>,
+    fill_type: PathFillType,
 }
 
 impl Path {
     /// An empty path.
     pub const fn new() -> Self {
-        Self { elements: Vec::new() }
+        Self {
+            elements: Vec::new(),
+            fill_type: PathFillType::NonZero,
+        }
+    }
+
+    /// Which points are inside the path. [`PathFillType::NonZero`] by
+    /// default.
+    pub fn fill_type(&self) -> PathFillType {
+        self.fill_type
+    }
+
+    /// Sets which points are inside the path.
+    pub fn set_fill_type(&mut self, fill_type: PathFillType) -> &mut Self {
+        self.fill_type = fill_type;
+        self
+    }
+
+    /// Returns a copy with a different fill type.
+    #[must_use]
+    pub fn with_fill_type(mut self, fill_type: PathFillType) -> Self {
+        self.fill_type = fill_type;
+        self
     }
 
     /// The elements of the path, in order.
@@ -162,6 +215,205 @@ impl Path {
         self.close()
     }
 
+    /// Adds an arc of the ellipse inscribed in `rect` as a new open subpath,
+    /// as Flutter's `Path.addArc` does.
+    ///
+    /// The arc starts at `start_angle` and turns through `sweep_angle`, in
+    /// radians clockwise on screen from the positive x axis. Sweeps beyond
+    /// a full turn either way are cut to a full turn. The arc is made of
+    /// cubic Bezier segments of at most a quarter turn each, which stay
+    /// within about 0.03% of the radius of the true ellipse. A sweep of
+    /// zero adds nothing.
+    pub fn add_arc(&mut self, rect: Rect, start_angle: f64, sweep_angle: f64) -> &mut Self {
+        if sweep_angle == 0.0 || !sweep_angle.is_finite() || !start_angle.is_finite() {
+            return self;
+        }
+        let sweep = sweep_angle.clamp(-TAU, TAU);
+        let c = rect.center();
+        let (rx, ry) = (rect.width() / 2.0, rect.height() / 2.0);
+        let at = |angle: f64| Offset::new(c.dx + rx * angle.cos(), c.dy + ry * angle.sin());
+        // The tangent direction at `angle`, scaled by the radii.
+        let tangent = |angle: f64| Offset::new(-rx * angle.sin(), ry * angle.cos());
+        let pieces = (sweep.abs() / FRAC_PI_2).ceil().max(1.0);
+        let step = sweep / pieces;
+        // Control point distance for a circular arc of `step` radians.
+        let k = 4.0 / 3.0 * (step / 4.0).tan();
+        self.move_to(at(start_angle));
+        let mut angle = start_angle;
+        // `pieces` is between 1 and 4.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let count = pieces as u32;
+        for i in 1..=count {
+            let next = if i == count {
+                start_angle + sweep
+            } else {
+                angle + step
+            };
+            self.cubic_to(
+                at(angle) + tangent(angle) * k,
+                at(next) - tangent(next) * k,
+                at(next),
+            );
+            angle = next;
+        }
+        self
+    }
+
+    /// A copy of the path with every point and control point mapped by
+    /// `transform`, Flutter's `Path.transform`. The fill type is kept.
+    #[must_use]
+    pub fn transform(&self, transform: &Affine) -> Self {
+        let map = |p: Offset| transform.transform_point(p);
+        let elements = self
+            .elements
+            .iter()
+            .map(|el| match *el {
+                PathEl::MoveTo(p) => PathEl::MoveTo(map(p)),
+                PathEl::LineTo(p) => PathEl::LineTo(map(p)),
+                PathEl::QuadTo(c, p) => PathEl::QuadTo(map(c), map(p)),
+                PathEl::CubicTo(c1, c2, p) => PathEl::CubicTo(map(c1), map(c2), map(p)),
+                PathEl::Close => PathEl::Close,
+            })
+            .collect();
+        Self {
+            elements,
+            fill_type: self.fill_type,
+        }
+    }
+
+    /// Whether `point` is inside the path, Flutter's `Path.contains`.
+    ///
+    /// Uses the path's [`fill_type`](Self::fill_type). Every subpath counts
+    /// as closed, as when filling. Curves (including the ones
+    /// [`add_oval`](Self::add_oval), [`add_rrect`](Self::add_rrect) and
+    /// [`add_arc`](Self::add_arc) make) are flattened into line segments
+    /// within [`FLATTEN_TOLERANCE`] of the curve, so the answer is exact
+    /// for points further than that from a curve. Points exactly on an
+    /// edge may land either way.
+    pub fn contains(&self, point: Offset) -> bool {
+        let winding = self.winding_number(point);
+        match self.fill_type {
+            PathFillType::NonZero => winding != 0,
+            PathFillType::EvenOdd => winding % 2 != 0,
+        }
+    }
+
+    /// How many times the outline winds around `point`, clockwise on screen
+    /// counting positive. Every subpath counts as closed.
+    pub fn winding_number(&self, point: Offset) -> i32 {
+        let mut winding = 0;
+        self.for_each_segment(true, |segment| winding += segment.winding(point));
+        winding
+    }
+
+    /// The total length of the path's outline: the length of every
+    /// subpath, one after the other. A subpath counts its closing line
+    /// only when it was [`close`](Self::close)d. Curves are measured along
+    /// line segments within [`FLATTEN_TOLERANCE`] of the curve, which is
+    /// slightly short of the true length (by well under 0.01% for curves
+    /// with radii of a few pixels or more).
+    ///
+    /// A light version of Flutter's `PathMetrics`, which measures each
+    /// contour separately.
+    pub fn length(&self) -> f64 {
+        let mut length = 0.0;
+        self.for_each_segment(false, |segment| {
+            segment.flatten(|a, b| length += (b - a).distance());
+        });
+        length
+    }
+
+    /// The point `distance` along the outline, measured as
+    /// [`length`](Self::length) measures, or `None` when `distance` is
+    /// negative, past the end, or not a number, or the path is empty.
+    ///
+    /// Subpaths follow one another with no gap between them: the end of
+    /// one subpath and the start of the next are at the same distance, and
+    /// the end wins. Flutter's `PathMetric.getTangentForOffset` measures one
+    /// contour at a time instead.
+    pub fn point_at(&self, distance: f64) -> Option<Offset> {
+        if distance.is_nan() || distance < 0.0 {
+            return None;
+        }
+        let mut travelled = 0.0;
+        let mut found = None;
+        let mut first = None;
+        self.for_each_segment(false, |segment| {
+            segment.flatten(|a, b| {
+                first.get_or_insert(a);
+                if found.is_some() {
+                    return;
+                }
+                let step = (b - a).distance();
+                if travelled + step >= distance {
+                    let t = if step > 0.0 {
+                        (distance - travelled) / step
+                    } else {
+                        0.0
+                    };
+                    found = Some(Offset::lerp(a, b, t));
+                }
+                travelled += step;
+            });
+        });
+        if found.is_none() && distance == 0.0 {
+            // A path with no length still has a start, if it has a point.
+            return first.or_else(|| match self.elements.first() {
+                Some(PathEl::MoveTo(p)) => Some(*p),
+                _ => None,
+            });
+        }
+        found
+    }
+
+    /// Calls `f` with every drawn segment of the path, in order.
+    ///
+    /// Each [`PathEl::Close`] adds the line back to the subpath's start.
+    /// With `close_open_subpaths`, subpaths that were left open get that
+    /// line too, as when filling.
+    fn for_each_segment(&self, close_open_subpaths: bool, mut f: impl FnMut(Segment)) {
+        // The start of the open subpath, if there is one.
+        let mut start: Option<Offset> = None;
+        let mut current = Offset::ZERO;
+        let close = |start: Offset, current: Offset, f: &mut dyn FnMut(Segment)| {
+            if current != start {
+                f(Segment::Line(current, start));
+            }
+        };
+        for el in &self.elements {
+            match *el {
+                PathEl::MoveTo(p) => {
+                    if let (true, Some(s)) = (close_open_subpaths, start) {
+                        close(s, current, &mut f);
+                    }
+                    start = Some(p);
+                    current = p;
+                }
+                PathEl::LineTo(p) => {
+                    f(Segment::Line(current, p));
+                    current = p;
+                }
+                PathEl::QuadTo(c, p) => {
+                    f(Segment::Quad(current, c, p));
+                    current = p;
+                }
+                PathEl::CubicTo(c1, c2, p) => {
+                    f(Segment::Cubic(current, c1, c2, p));
+                    current = p;
+                }
+                PathEl::Close => {
+                    if let Some(s) = start.take() {
+                        close(s, current, &mut f);
+                        current = s;
+                    }
+                }
+            }
+        }
+        if let (true, Some(s)) = (close_open_subpaths, start) {
+            close(s, current, &mut f);
+        }
+    }
+
     /// The bounding box of every point and control point in the path.
     ///
     /// Conservative: Bezier curves stay inside the hull of their control
@@ -211,6 +463,123 @@ impl Path {
             Some(_) => {}
         }
     }
+}
+
+/// One drawn piece of a path, with its start point.
+#[derive(Clone, Copy, Debug)]
+enum Segment {
+    Line(Offset, Offset),
+    Quad(Offset, Offset, Offset),
+    Cubic(Offset, Offset, Offset, Offset),
+}
+
+impl Segment {
+    /// The first and last points.
+    fn ends(self) -> (Offset, Offset) {
+        match self {
+            Self::Line(a, b) | Self::Quad(a, _, b) | Self::Cubic(a, _, _, b) => (a, b),
+        }
+    }
+
+    /// The bounding box of the points and control points, which contains
+    /// the curve.
+    fn hull(self) -> Rect {
+        let points: &[Offset] = match &self {
+            Self::Line(a, b) => &[*a, *b],
+            Self::Quad(a, c, b) => &[*a, *c, *b],
+            Self::Cubic(a, c1, c2, b) => &[*a, *c1, *c2, *b],
+        };
+        points
+            .iter()
+            .fold(Rect::from_points(points[0], points[0]), |r, &p| {
+                r.expand_to_include(Rect::from_points(p, p))
+            })
+    }
+
+    /// How many line segments keep within [`FLATTEN_TOLERANCE`] of the
+    /// curve, by the bound on the distance between a curve and its chords
+    /// for evenly spaced parameters: `max |B''| / (8 n^2)`.
+    fn pieces(self) -> u32 {
+        let bound = match self {
+            Self::Line(..) => return 1,
+            // B'' = 2 (p0 - 2 p1 + p2).
+            Self::Quad(a, c, b) => 2.0 * (a - c * 2.0 + b).distance(),
+            // |B''| <= 6 max(|p0 - 2 p1 + p2|, |p1 - 2 p2 + p3|).
+            Self::Cubic(a, c1, c2, b) => {
+                6.0 * (a - c1 * 2.0 + c2).distance().max((c1 - c2 * 2.0 + b).distance())
+            }
+        };
+        let n = (bound / (8.0 * FLATTEN_TOLERANCE)).sqrt().ceil();
+        if n.is_nan() {
+            return 1;
+        }
+        // Clamped to 1..=MAX_CURVE_SEGMENTS, so the cast is exact.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let n = n.clamp(1.0, MAX_CURVE_SEGMENTS) as u32;
+        n
+    }
+
+    /// The point at parameter `t`.
+    fn eval(self, t: f64) -> Offset {
+        let u = 1.0 - t;
+        match self {
+            Self::Line(a, b) => Offset::lerp(a, b, t),
+            Self::Quad(a, c, b) => a * (u * u) + c * (2.0 * u * t) + b * (t * t),
+            Self::Cubic(a, c1, c2, b) => {
+                a * (u * u * u) + c1 * (3.0 * u * u * t) + c2 * (3.0 * u * t * t) + b * (t * t * t)
+            }
+        }
+    }
+
+    /// Calls `f` with the line segments the curve is flattened into, in
+    /// order.
+    fn flatten(self, mut f: impl FnMut(Offset, Offset)) {
+        let (start, end) = self.ends();
+        let n = self.pieces();
+        let mut prev = start;
+        for i in 1..n {
+            let p = self.eval(f64::from(i) / f64::from(n));
+            f(prev, p);
+            prev = p;
+        }
+        f(prev, end);
+    }
+
+    /// How many times the segment crosses the horizontal ray from `point`
+    /// to the right, downward crossings counting +1 and upward ones -1.
+    fn winding(self, point: Offset) -> i32 {
+        let hull = self.hull();
+        // The crossing rule is half-open in y, so a segment that ends at
+        // or above `point`'s line, or starts below it, cannot cross.
+        if point.dy < hull.top || point.dy >= hull.bottom || point.dx > hull.right {
+            return 0;
+        }
+        let (start, end) = self.ends();
+        if point.dx < hull.left {
+            // Every crossing is to the right of the point, and the net
+            // count depends only on where the segment starts and ends.
+            return line_winding(start, end, point);
+        }
+        let mut winding = 0;
+        self.flatten(|a, b| winding += line_winding(a, b, point));
+        winding
+    }
+}
+
+/// The crossing count of the line from `a` to `b` with the ray from `point`
+/// to the right: Sunday's winding rule, half-open in y.
+fn line_winding(a: Offset, b: Offset, point: Offset) -> i32 {
+    // Positive when `point` is on the right of the line from `a` to `b`
+    // as seen on a y-down screen.
+    let side = (b.dx - a.dx) * (point.dy - a.dy) - (point.dx - a.dx) * (b.dy - a.dy);
+    if a.dy <= point.dy {
+        if b.dy > point.dy && side > 0.0 {
+            return 1;
+        }
+    } else if b.dy <= point.dy && side < 0.0 {
+        return -1;
+    }
+    0
 }
 
 /// The corner radii of `rrect` in the order top-left, top-right,
@@ -436,6 +805,280 @@ mod tests {
         assert_eq!(cubics, 1);
         assert_eq!(one.elements()[0], PathEl::MoveTo(Offset::ZERO));
         assert_eq!(one.elements().last(), Some(&PathEl::Close));
+    }
+
+    fn polygon(points: &[(f64, f64)]) -> Path {
+        let mut p = Path::new();
+        for (i, &(x, y)) in points.iter().enumerate() {
+            if i == 0 {
+                p.move_to(pt(x, y));
+            } else {
+                p.line_to(pt(x, y));
+            }
+        }
+        p.close();
+        p
+    }
+
+    #[test]
+    fn contains_triangle() {
+        let tri = polygon(&[(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]);
+        assert!(tri.contains(pt(2.0, 2.0)));
+        assert!(tri.contains(pt(4.9, 4.9)));
+        // x + y = 10.2 > 10: past the hypotenuse, inside the bounds.
+        assert!(!tri.contains(pt(5.1, 5.1)));
+        assert!(!tri.contains(pt(6.0, 6.0)));
+        assert!(!tri.contains(pt(-1.0, 5.0)));
+        assert!(!tri.contains(pt(5.0, -0.5)));
+        // The same triangle left open is filled as if closed.
+        let mut open = Path::new();
+        open.move_to(pt(0.0, 0.0))
+            .line_to(pt(10.0, 0.0))
+            .line_to(pt(0.0, 10.0));
+        assert!(open.contains(pt(2.0, 2.0)));
+        assert!(!open.contains(pt(6.0, 6.0)));
+        // Clockwise on screen winds +1, counterclockwise -1.
+        assert_eq!(tri.winding_number(pt(2.0, 2.0)), 1);
+        let ccw = polygon(&[(0.0, 0.0), (0.0, 10.0), (10.0, 0.0)]);
+        assert_eq!(ccw.winding_number(pt(2.0, 2.0)), -1);
+        assert!(ccw.contains(pt(2.0, 2.0)));
+        assert!(!Path::new().contains(Offset::ZERO));
+    }
+
+    #[test]
+    fn contains_rounded_rect_corners() {
+        let rect = Rect::from_ltrb(0.0, 0.0, 100.0, 50.0);
+        let mut p = Path::new();
+        p.add_rrect(RRect::from_rect_and_radius(rect, Radius::circular(20.0)));
+        assert!(p.contains(pt(50.0, 25.0)));
+        assert!(p.contains(pt(50.0, 0.5)));
+        // Inside the bounds but outside the corner arcs. The top-left arc
+        // is centered on (20, 20): (3, 3) is 24.0 from it.
+        assert!(!p.contains(pt(3.0, 3.0)));
+        assert!(!p.contains(pt(97.0, 47.0)));
+        assert!(!p.contains(pt(1.0, 49.0)));
+        // Just inside the arc: (6, 6) is 19.80 from (20, 20), 0.2 inside.
+        assert!(p.contains(pt(6.0, 6.0)));
+        assert!(p.contains(pt(94.0, 44.0)));
+        // Just outside: (5.8, 5.8) is 20.08 from it.
+        assert!(!p.contains(pt(5.8, 5.8)));
+        // An elliptical corner, 40 by 10, on the top right: centered on
+        // (60, 10). (90, 3): ((90-60)/40)^2 + ((3-10)/10)^2 = 1.0525, out.
+        let mut e = Path::new();
+        e.add_rrect(RRect::from_rect_and_corners(
+            rect,
+            Radius::ZERO,
+            Radius::elliptical(40.0, 10.0),
+            Radius::ZERO,
+            Radius::ZERO,
+        ));
+        assert!(!e.contains(pt(90.0, 3.0)));
+        // (85, 4): 0.390625 + 0.36 = 0.75, in.
+        assert!(e.contains(pt(85.0, 4.0)));
+        assert!(e.contains(pt(1.0, 1.0)));
+    }
+
+    #[test]
+    fn contains_with_a_hole_under_both_fill_rules() {
+        // Outer and inner squares, both clockwise.
+        let mut same = polygon(&[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]);
+        same.move_to(pt(25.0, 25.0))
+            .line_to(pt(75.0, 25.0))
+            .line_to(pt(75.0, 75.0))
+            .line_to(pt(25.0, 75.0))
+            .close();
+        let hole = pt(50.0, 50.0);
+        let ring = pt(10.0, 50.0);
+        assert_eq!(same.winding_number(hole), 2);
+        assert_eq!(same.winding_number(ring), 1);
+        assert!(same.contains(hole));
+        assert!(same.contains(ring));
+        let even_odd = same.clone().with_fill_type(PathFillType::EvenOdd);
+        assert!(!even_odd.contains(hole));
+        assert!(even_odd.contains(ring));
+        assert!(!even_odd.contains(pt(150.0, 50.0)));
+
+        // Inner square counterclockwise: a hole under both rules.
+        let mut opposite = polygon(&[(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]);
+        opposite
+            .move_to(pt(25.0, 25.0))
+            .line_to(pt(25.0, 75.0))
+            .line_to(pt(75.0, 75.0))
+            .line_to(pt(75.0, 25.0))
+            .close();
+        assert_eq!(opposite.winding_number(hole), 0);
+        assert!(!opposite.contains(hole));
+        assert!(opposite.contains(ring));
+        opposite.set_fill_type(PathFillType::EvenOdd);
+        assert_eq!(opposite.fill_type(), PathFillType::EvenOdd);
+        assert!(!opposite.contains(hole));
+        assert!(opposite.contains(ring));
+        assert_eq!(Path::new().fill_type(), PathFillType::NonZero);
+    }
+
+    #[test]
+    fn contains_near_the_edge_of_a_cubic_blob() {
+        // A dome: the cubic from (0, 0) to (100, 0) with controls at
+        // (0, -40) and (100, -40), closed by the straight base. At t = 0.5
+        // the curve is at 0.125 * 0 + 0.375 * (0 + 100) + 0.125 * 100 = 50
+        // across and 0.375 * -40 * 2 = -30 up, its highest point.
+        let mut blob = Path::new();
+        blob.move_to(pt(0.0, 0.0))
+            .cubic_to(pt(0.0, -40.0), pt(100.0, -40.0), pt(100.0, 0.0))
+            .close();
+        assert!(blob.contains(pt(50.0, -29.95)));
+        assert!(!blob.contains(pt(50.0, -30.05)));
+        assert!(blob.contains(pt(50.0, -0.05)));
+        assert!(!blob.contains(pt(50.0, 0.05)));
+        // At t = 0.25: x = 3 * 0.75 * 0.0625 * 100 + 0.015625 * 100 = 15.625,
+        // y = (3 * 0.5625 * 0.25 + 3 * 0.75 * 0.0625) * -40 = -22.5.
+        assert!(blob.contains(pt(15.625, -22.45)));
+        assert!(!blob.contains(pt(15.625, -22.55)));
+
+        // A circle from add_oval: the quarter arcs pass exactly through
+        // the 45 degree points, (50 + 50 cos 45, 50 + 50 sin 45) =
+        // (85.3553, 85.3553).
+        let mut circle = Path::new();
+        circle.add_oval(Rect::from_ltrb(0.0, 0.0, 100.0, 100.0));
+        assert!(circle.contains(pt(85.30, 85.30)));
+        assert!(!circle.contains(pt(85.41, 85.41)));
+        assert!(circle.contains(pt(50.0, 0.05)));
+        assert!(!circle.contains(pt(50.0, -0.05)));
+    }
+
+    #[test]
+    fn contains_quads_and_arcs() {
+        // A quadratic dome: from (0, 0) to (100, 0) through control
+        // (50, -60) peaks at t = 0.5, y = 0.5 * -60 = -30.
+        let mut dome = Path::new();
+        dome.move_to(pt(0.0, 0.0))
+            .quad_to(pt(50.0, -60.0), pt(100.0, 0.0))
+            .close();
+        assert!(dome.contains(pt(50.0, -29.95)));
+        assert!(!dome.contains(pt(50.0, -30.05)));
+
+        // A half disc from add_arc, closed by its diameter.
+        let mut half = Path::new();
+        half.add_arc(Rect::from_ltrb(0.0, 0.0, 100.0, 100.0), 0.0, std::f64::consts::PI);
+        half.close();
+        assert!(half.contains(pt(50.0, 99.0)));
+        assert!(half.contains(pt(50.0, 51.0)));
+        assert!(!half.contains(pt(50.0, 49.0)));
+        assert!(!half.contains(pt(50.0, 100.5)));
+        // (50 + 50 cos 60, 50 + 50 sin 60) = (75, 93.3013) is on the arc.
+        assert!(half.contains(pt(75.0, 93.25)));
+        assert!(!half.contains(pt(75.0, 93.36)));
+    }
+
+    #[test]
+    fn add_arc_shape() {
+        let rect = Rect::from_ltrb(0.0, 0.0, 20.0, 10.0);
+        let mut quarter = Path::new();
+        quarter.add_arc(rect, 0.0, std::f64::consts::FRAC_PI_2);
+        let els = quarter.elements();
+        assert_eq!(els.len(), 2);
+        assert_eq!(els[0], PathEl::MoveTo(pt(20.0, 5.0)));
+        // One quarter: the same cubic add_oval uses.
+        let PathEl::CubicTo(c1, c2, e) = els[1] else {
+            panic!("expected a cubic");
+        };
+        assert!(close_to(c1, pt(20.0, 5.0 + 5.0 * KAPPA)));
+        assert!(close_to(c2, pt(10.0 + 10.0 * KAPPA, 10.0)));
+        assert!(close_to(e, pt(10.0, 10.0)));
+        // A counterclockwise half turn is two quarters, ending on the left.
+        let mut half = Path::new();
+        half.add_arc(rect, 0.0, -std::f64::consts::PI);
+        assert_eq!(half.elements().len(), 3);
+        assert!(close_to(
+            end_point(half.elements()[2]).unwrap_or_default(),
+            pt(0.0, 5.0)
+        ));
+        assert!(close_to(
+            end_point(half.elements()[1]).unwrap_or_default(),
+            pt(10.0, 0.0)
+        ));
+        // More than a full turn is cut to one: four quarters.
+        let mut full = Path::new();
+        full.add_arc(rect, 0.0, 10.0);
+        assert_eq!(full.elements().len(), 5);
+        let mut none = Path::new();
+        none.add_arc(rect, 1.0, 0.0);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn transform_maps_every_point() {
+        let mut p = Path::new();
+        p.move_to(pt(1.0, 2.0))
+            .quad_to(pt(3.0, 4.0), pt(5.0, 6.0))
+            .cubic_to(pt(7.0, 8.0), pt(9.0, 10.0), pt(11.0, 12.0))
+            .close();
+        let p = p.with_fill_type(PathFillType::EvenOdd);
+        let t = Affine::translate(Offset::new(10.0, 0.0)) * Affine::scale(2.0, -1.0);
+        let moved = p.transform(&t);
+        assert_eq!(
+            moved.elements(),
+            &[
+                PathEl::MoveTo(pt(12.0, -2.0)),
+                PathEl::QuadTo(pt(16.0, -4.0), pt(20.0, -6.0)),
+                PathEl::CubicTo(pt(24.0, -8.0), pt(28.0, -10.0), pt(32.0, -12.0)),
+                PathEl::Close,
+            ]
+        );
+        assert_eq!(moved.fill_type(), PathFillType::EvenOdd);
+        assert_eq!(moved.bounds(), Rect::from_ltrb(12.0, -12.0, 32.0, -2.0));
+        // Containment follows the transform.
+        let tri = polygon(&[(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]);
+        let rotated = tri.transform(&Affine::rotate(std::f64::consts::PI));
+        assert!(rotated.contains(pt(-2.0, -2.0)));
+        assert!(!rotated.contains(pt(2.0, 2.0)));
+    }
+
+    #[test]
+    fn length_and_point_at() {
+        // A closed square counts its closing side.
+        let square = polygon(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]);
+        assert_eq!(square.length(), 40.0);
+        assert_eq!(square.point_at(0.0), Some(pt(0.0, 0.0)));
+        assert_eq!(square.point_at(15.0), Some(pt(10.0, 5.0)));
+        assert_eq!(square.point_at(35.0), Some(pt(0.0, 5.0)));
+        assert_eq!(square.point_at(40.0), Some(pt(0.0, 0.0)));
+        assert_eq!(square.point_at(40.5), None);
+        assert_eq!(square.point_at(-1.0), None);
+        assert_eq!(square.point_at(f64::NAN), None);
+        // An open polyline does not.
+        let mut open = Path::new();
+        open.move_to(pt(0.0, 0.0))
+            .line_to(pt(3.0, 4.0))
+            .line_to(pt(3.0, 10.0));
+        assert_eq!(open.length(), 11.0);
+        assert_eq!(open.point_at(5.0), Some(pt(3.0, 4.0)));
+        assert_eq!(open.point_at(8.0), Some(pt(3.0, 7.0)));
+        // Two subpaths follow each other, with no gap.
+        let mut two = open.clone();
+        two.move_to(pt(100.0, 0.0)).line_to(pt(110.0, 0.0));
+        assert_eq!(two.length(), 21.0);
+        assert_eq!(two.point_at(16.0), Some(pt(105.0, 0.0)));
+        // A circle of radius 50: 2 pi 50 = 314.159, the flattened outline
+        // is short by under 0.01, and the kappa cubics are long by about
+        // 0.027% of the radius at most.
+        let mut circle = Path::new();
+        circle.add_oval(Rect::from_ltrb(0.0, 0.0, 100.0, 100.0));
+        let length = circle.length();
+        assert!((length - 100.0 * std::f64::consts::PI).abs() < 0.05, "{length}");
+        let quarter = circle.point_at(length / 4.0).unwrap_or_default();
+        assert!(close_to_within(quarter, pt(50.0, 100.0), 0.05), "{quarter:?}");
+        // Empty paths have no length and no points; a lone point has one.
+        assert_eq!(Path::new().length(), 0.0);
+        assert_eq!(Path::new().point_at(0.0), None);
+        let mut lone = Path::new();
+        lone.move_to(pt(4.0, 5.0));
+        assert_eq!(lone.point_at(0.0), Some(pt(4.0, 5.0)));
+        assert_eq!(lone.point_at(1.0), None);
+    }
+
+    fn close_to_within(a: Offset, b: Offset, eps: f64) -> bool {
+        (a.dx - b.dx).abs() < eps && (a.dy - b.dy).abs() < eps
     }
 
     #[test]

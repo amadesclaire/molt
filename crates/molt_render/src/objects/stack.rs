@@ -12,6 +12,7 @@ use crate::object::RenderObject;
 use crate::objects::align::aligned_offset;
 use crate::objects::child_layout::ChildLayouter;
 use crate::paint::PaintCtx;
+use crate::semantics::SemanticsCtx;
 use crate::tree::RenderId;
 
 /// Where a child of a [`RenderStack`] goes, like Flutter's
@@ -211,6 +212,12 @@ impl RenderStack {
         size
     }
 
+    /// The box while the children overflow and `clip_behavior` clips.
+    fn overflow_clip(&self, size: Size) -> Option<Rect> {
+        (self.clip_behavior.clips() && self.has_visual_overflow)
+            .then(|| Rect::from_origin_size(Offset::ZERO, size))
+    }
+
     /// Flutter's `RenderStack.paint`: clips to the stack's bounds when
     /// needed, then runs `paint_stack`.
     fn paint_clipped(
@@ -298,6 +305,11 @@ impl RenderObject for RenderStack {
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
         self.paint_clipped(ctx, offset, |ctx| ctx.paint_children(offset));
     }
+
+    /// Flutter's `RenderStack.describeApproximatePaintClip`.
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        self.overflow_clip(size)
+    }
 }
 
 /// A [`RenderStack`] that shows only one of its children, like Flutter's
@@ -383,6 +395,18 @@ impl RenderObject for RenderIndexedStack {
             let child_offset = ctx.child_offset(child);
             ctx.paint_child(child, offset + child_offset);
         });
+    }
+
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        self.stack.overflow_clip(size)
+    }
+
+    /// Flutter's `RenderIndexedStack.visitChildrenForSemantics`: only the
+    /// displayed child.
+    fn visit_children_for_semantics(&self, ctx: &SemanticsCtx<'_>, visit: &mut dyn FnMut(RenderId)) {
+        if let Some(child) = self.displayed_child(ctx.children()) {
+            visit(child);
+        }
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {

@@ -10,6 +10,8 @@ use crate::object::RenderObject;
 use crate::objects::proxy;
 use crate::objects::transform::paint_transformed;
 use crate::paint::PaintCtx;
+use crate::semantics::SemanticsCtx;
+use crate::tree::RenderId;
 
 /// Scales and positions its child within itself according to `fit`, like
 /// Flutter's `RenderFittedBox`.
@@ -144,6 +146,17 @@ impl RenderObject for RenderFittedBox {
         } else {
             paint_transformed(ctx, offset, data.transform);
         }
+    }
+
+    fn semantics_child_transform(&self, ctx: &SemanticsCtx<'_>, child: RenderId) -> Affine {
+        self.paint_data.map_or(Affine::IDENTITY, |d| d.transform) * Affine::translate(ctx.child_offset(child))
+    }
+
+    /// Flutter's `RenderFittedBox.describeApproximatePaintClip`: the box
+    /// while the child overflows it and `clip_behavior` clips.
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        (self.clip_behavior.clips() && self.paint_data.is_some_and(|d| d.has_visual_overflow))
+            .then(|| Rect::from_origin_size(Offset::ZERO, size))
     }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {

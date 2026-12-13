@@ -8,7 +8,7 @@ use std::f64::consts::PI;
 
 use molt_core::{Affine, Color, Offset, Rect};
 use molt_harness::{assert_golden, render_scene_to_rgba};
-use molt_paint::{Canvas, DisplayList, Paint};
+use molt_paint::{BlendMode, Canvas, ColorStop, DisplayList, Gradient, Paint, TileMode};
 use molt_text::{
     FontCollection, FontStyle, FontWeight, Paragraph, ParagraphStyle, TextAlign, TextDecoration, TextSpan,
     TextStyle,
@@ -355,6 +355,274 @@ fn max_lines_truncates() {
         p.paint(c, at);
     });
     assert_golden!("text/max_lines_truncates", rgba, 170, 56);
+}
+
+// Paint on glyph runs: shaders, strokes, blend modes.
+
+/// Draws every glyph run of `p` at `at` with `paint` in place of the
+/// paragraph's own colors.
+fn paint_runs(c: &mut Canvas, p: &Paragraph, at: Offset, paint: &Paint) {
+    for r in p.glyph_runs() {
+        c.draw_glyph_run(&r.run, at + r.origin, paint);
+    }
+}
+
+/// A bold line of `text` at `size` px.
+fn bold_line(text: &str, size: f64) -> Paragraph {
+    let style = TextStyle::new()
+        .with_font_size(size)
+        .with_font_weight(FontWeight::BOLD);
+    paragraph(
+        &TextSpan::text(text).styled(style),
+        &ParagraphStyle::new(),
+        f64::INFINITY,
+    )
+}
+
+/// Red to blue across `left..right`, in canvas coordinates.
+fn red_to_blue(left: f64, right: f64) -> Gradient {
+    Gradient::linear(
+        Offset::new(left, 0.0),
+        Offset::new(right, 0.0),
+        ColorStop::evenly_spaced(&[Color::RED, Color::BLUE]),
+        TileMode::Clamp,
+    )
+}
+
+/// Backdrop and source colors for the blend checks, as in the effects
+/// tests.
+const BACK_A: Color = Color::from_rgba8(200, 100, 50, 255);
+const BACK_B: Color = Color::from_rgba8(40, 160, 220, 255);
+const SOURCE: Color = Color::from_rgba8(100, 200, 150, 255);
+
+#[test]
+fn gradient_text() {
+    let p = bold_line("Gradient", 40.0);
+    let at = Offset::new(10.0, 8.0);
+    let (w, h) = (200, 64);
+    let paint = Paint::fill(Color::BLACK).with_shader(red_to_blue(at.dx, at.dx + p.width()));
+    let rgba = render_with(w, h, |c| paint_runs(c, &p, at, &paint));
+    assert_golden!("text/gradient_text", rgba, w, h);
+
+    // The gradient runs in canvas coordinates across the whole line, not
+    // per glyph or from each run's origin: the leftmost ink is red, the
+    // rightmost blue.
+    let (x0, _, x1, _) = ink_bounds(&rgba, w, h).expect("text left ink");
+    let column_ink = |x: u32| {
+        (0..h)
+            .map(|y| px(&rgba, w, x, y))
+            .min_by_key(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
+            .expect("pixels")
+    };
+    let left = column_ink(x0 + 2);
+    let right = column_ink(x1 - 3);
+    assert!(left[0] > 150 && left[2] < 100, "left ink {left:?}");
+    assert!(right[2] > 150 && right[0] < 100, "right ink {right:?}");
+}
+
+#[test]
+fn gradient_text_follows_the_canvas_not_the_run() {
+    // The same text drawn at two places under one gradient fixed in the
+    // canvas: the copy on the left is redder than the copy on the right.
+    let p = bold_line("II", 40.0);
+    let (w, h) = (200, 60);
+    let paint = Paint::fill(Color::BLACK).with_shader(red_to_blue(0.0, 200.0));
+    let rgba = render_with(w, h, |c| {
+        paint_runs(c, &p, Offset::new(10.0, 5.0), &paint);
+        paint_runs(c, &p, Offset::new(150.0, 5.0), &paint);
+    });
+    // The darkest pixel of each copy is fully covered by a glyph.
+    let darkest = |xs: std::ops::Range<u32>| {
+        xs.flat_map(|x| (0..h).map(move |y| (x, y)))
+            .map(|(x, y)| px(&rgba, w, x, y))
+            .min_by_key(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
+            .expect("pixels")
+    };
+    let left = darkest(0..100);
+    let right = darkest(100..200);
+    assert!(left[0] > 150 && left[2] < 100, "left copy {left:?} should be red");
+    assert!(
+        right[2] > 150 && right[0] < 100,
+        "right copy {right:?} should be blue"
+    );
+}
+
+#[test]
+fn stroked_text() {
+    let p = bold_line("Outline", 48.0);
+    let at = Offset::new(8.0, 4.0);
+    let (w, h) = (200, 64);
+    let rgba = render_with(w, h, |c| {
+        paint_runs(c, &p, at, &Paint::stroke(TEAL, 1.5));
+    });
+    assert_golden!("text/stroked_text", rgba, w, h);
+}
+
+#[test]
+fn stroked_text_is_hollow() {
+    // A bold "l" at 80 px has a stem about ten pixels wide. Filled, the
+    // middle of the stem is solid; stroked one pixel wide it is white.
+    let p = bold_line("l", 80.0);
+    let at = Offset::new(10.0, 0.0);
+    let (w, h) = (60, 100);
+    let filled = render_with(w, h, |c| paint_runs(c, &p, at, &Paint::fill(Color::BLACK)));
+    let (x0, y0, x1, y1) = ink_bounds(&filled, w, h).expect("text left ink");
+    assert!(x1 - x0 >= 6, "stem only {} px wide", x1 - x0);
+    let (cx, cy) = ((x0 + x1) / 2, (y0 + y1) / 2);
+    assert_eq!(px(&filled, w, cx, cy), [0, 0, 0]);
+    let stroked = render_with(w, h, |c| paint_runs(c, &p, at, &Paint::stroke(Color::BLACK, 1.0)));
+    assert_eq!(px(&stroked, w, cx, cy), [255, 255, 255]);
+    // The outline still reaches the edges of the stem.
+    assert_eq!(
+        ink_bounds(&stroked, w, h).map(|b| b.0.abs_diff(x0) <= 1),
+        Some(true)
+    );
+    // A hairline stroke (width zero) is one device pixel wide and hollow
+    // too.
+    let hairline = render_with(w, h, |c| paint_runs(c, &p, at, &Paint::stroke(Color::BLACK, 0.0)));
+    assert_eq!(px(&hairline, w, cx, cy), [255, 255, 255]);
+    assert!(ink_bounds(&hairline, w, h).is_some());
+}
+
+#[test]
+fn blend_mode_text() {
+    let p = bold_line("Multiply", 40.0);
+    let at = Offset::new(8.0, 8.0);
+    let (w, h) = (200, 64);
+    let rgba = render_with(w, h, |c| {
+        c.draw_rect(Rect::from_ltwh(0.0, 0.0, 100.0, 64.0), &Paint::fill(BACK_A));
+        c.draw_rect(Rect::from_ltwh(100.0, 0.0, 100.0, 64.0), &Paint::fill(BACK_B));
+        paint_runs(
+            c,
+            &p,
+            at,
+            &Paint::fill(SOURCE).with_blend_mode(BlendMode::Multiply),
+        );
+    });
+    assert_golden!("text/blend_mode_text", rgba, w, h);
+
+    // Where the glyphs cover a pixel fully (the plain source-over render
+    // is exactly the source color there), multiply gives back * source.
+    let plain = render_with(w, h, |c| paint_runs(c, &p, at, &Paint::fill(SOURCE)));
+    let source = SOURCE.to_rgba8();
+    let multiply = |back: [u8; 4]| {
+        [0, 1, 2].map(|k| {
+            let v = u32::from(back[k]) * u32::from(source[k]);
+            u8::try_from((v + 127) / 255).unwrap_or(255)
+        })
+    };
+    let mut checked = [0, 0];
+    for y in 0..h {
+        for x in 0..w {
+            if px(&plain, w, x, y) != [source[0], source[1], source[2]] {
+                continue;
+            }
+            let (side, back) = if x < 100 { (0, BACK_A) } else { (1, BACK_B) };
+            let expected = multiply(back.to_rgba8());
+            let got = px(&rgba, w, x, y);
+            assert!(
+                got.iter().zip(expected).all(|(&g, e)| g.abs_diff(e) <= 2),
+                "at ({x}, {y}): {got:?}, expected {expected:?}"
+            );
+            checked[side] += 1;
+        }
+    }
+    assert!(
+        checked[0] > 20 && checked[1] > 20,
+        "too few covered pixels: {checked:?}"
+    );
+    // Away from the glyphs the backdrop is untouched, even inside the
+    // layer the blend uses.
+    assert_eq!(px(&rgba, w, 2, 60), [200, 100, 50]);
+    assert_eq!(px(&rgba, w, 197, 60), [40, 160, 220]);
+}
+
+#[test]
+fn clear_blend_text_cuts_out_glyphs_only() {
+    // Clear is rewritten for single draws: only the glyphs are cut out of
+    // the backdrop, leaving them transparent.
+    let p = bold_line("Cut", 40.0);
+    let at = Offset::new(8.0, 8.0);
+    let (w, h) = (120, 64);
+    let plain = render_with(w, h, |c| paint_runs(c, &p, at, &Paint::fill(Color::BLACK)));
+    let rgba = render_with(w, h, |c| {
+        c.draw_rect(Rect::from_ltwh(0.0, 0.0, 120.0, 64.0), &Paint::fill(BACK_A));
+        paint_runs(
+            c,
+            &p,
+            at,
+            &Paint::fill(Color::BLACK).with_blend_mode(BlendMode::Clear),
+        );
+    });
+    let mut cut = 0;
+    for y in 0..h {
+        for x in 0..w {
+            match px(&plain, w, x, y) {
+                [0, 0, 0] => {
+                    let alpha = rgba[((y * w + x) * 4 + 3) as usize];
+                    assert_eq!(alpha, 0, "at ({x}, {y})");
+                    cut += 1;
+                }
+                [255, 255, 255] => {
+                    let i = ((y * w + x) * 4) as usize;
+                    assert_eq!(&rgba[i..i + 4], &[200, 100, 50, 255], "at ({x}, {y})");
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(cut > 50, "only {cut} pixels cut");
+}
+
+#[test]
+fn text_color_alpha_scales_a_gradient() {
+    // The paint color's alpha scales the shader, as for shapes: a flat
+    // red "gradient" at alpha one half over white is (255, 128, 128).
+    let p = bold_line("I", 60.0);
+    let flat = Gradient::linear(
+        Offset::ZERO,
+        Offset::new(100.0, 0.0),
+        ColorStop::evenly_spaced(&[Color::RED, Color::RED]),
+        TileMode::Clamp,
+    );
+    let (w, h) = (60, 80);
+    let rgba = render_with(w, h, |c| {
+        paint_runs(
+            c,
+            &p,
+            Offset::new(10.0, 0.0),
+            &Paint::fill(Color::BLACK.with_alpha(0.5)).with_shader(flat),
+        );
+    });
+    let (x0, y0, x1, y1) = ink_bounds(&rgba, w, h).expect("text left ink");
+    let center = px(&rgba, w, (x0 + x1) / 2, (y0 + y1) / 2);
+    assert!(
+        center
+            .iter()
+            .zip([255, 128, 128])
+            .all(|(&v, e)| v.abs_diff(e) <= 1),
+        "{center:?}"
+    );
+}
+
+#[test]
+fn mask_blur_on_text_is_ignored() {
+    // vello cannot blur glyphs, so a blurred paint draws sharp text.
+    let p = bold_line("Sharp", 30.0);
+    let at = Offset::new(6.0, 6.0);
+    let (w, h) = (120, 48);
+    let sharp = render_with(w, h, |c| paint_runs(c, &p, at, &Paint::fill(TEAL)));
+    let blurred = render_with(w, h, |c| {
+        paint_runs(c, &p, at, &Paint::fill(TEAL).with_mask_blur(4.0));
+    });
+    let (worst, _) = shifted_difference(&sharp, &blurred, w, h, 0, 0);
+    assert!(worst <= 1, "blurred text differs from sharp text by {worst}");
+}
+
+/// The RGB value of the pixel at `(x, y)` of an image `width` wide.
+fn px(rgba: &[u8], width: u32, x: u32, y: u32) -> [u8; 3] {
+    let i = ((y * width + x) * 4) as usize;
+    [rgba[i], rgba[i + 1], rgba[i + 2]]
 }
 
 // Pixel checks.

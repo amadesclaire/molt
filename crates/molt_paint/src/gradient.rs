@@ -68,6 +68,95 @@ impl ColorStop {
     }
 }
 
+impl ColorStop {
+    /// The color of the gradient given by `stops` at `offset`, Flutter's
+    /// `_sample`.
+    ///
+    /// Before the first stop it is the first color, after the last stop
+    /// the last color. In between it is the colors of the last stop at or
+    /// before `offset` and the stop after it, mixed with
+    /// [`Color::lerp`]. No stops give [`Color::TRANSPARENT`] (Flutter
+    /// requires at least two). The stops should be in order, as Flutter
+    /// requires.
+    pub fn sample(stops: &[ColorStop], offset: f64) -> Color {
+        let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
+            return Color::TRANSPARENT;
+        };
+        if offset <= first.offset {
+            return first.color;
+        }
+        if offset >= last.offset {
+            return last.color;
+        }
+        let Some(index) = stops.iter().rposition(|s| s.offset <= offset) else {
+            return first.color;
+        };
+        let (Some(from), Some(to)) = (stops.get(index), stops.get(index + 1)) else {
+            return last.color;
+        };
+        let span = to.offset - from.offset;
+        Color::lerp(from.color, to.color, narrow((offset - from.offset) / span))
+    }
+
+    /// Interpolates two stop lists, Flutter's `_interpolateColorsAndStops`.
+    ///
+    /// The result has a stop at every offset found in either list, in
+    /// order and without repeats. Each stop's color is the color of `a` at
+    /// that offset and the color of `b` there (see [`sample`](Self::sample))
+    /// mixed with [`Color::lerp`] by `t`. For example `[red 0, blue 1]` and
+    /// `[green 0, white 0.5, black 1]` at `t = 0.5` give stops at 0, 0.5 and
+    /// 1.
+    pub fn lerp_stops(a: &[ColorStop], b: &[ColorStop], t: f64) -> Arc<[ColorStop]> {
+        let mut offsets: Vec<f64> = a.iter().chain(b).map(|s| s.offset).collect();
+        offsets.sort_by(f64::total_cmp);
+        offsets.dedup();
+        let t = narrow(t);
+        offsets
+            .into_iter()
+            .map(|offset| {
+                let color = Color::lerp(Self::sample(a, offset), Self::sample(b, offset), t);
+                Self::new(offset, color)
+            })
+            .collect()
+    }
+}
+
+/// `stops` with every color's alpha multiplied by `factor` and clamped,
+/// Flutter's `Color.lerp(null, color, factor)` on each.
+fn scale_stops(stops: &[ColorStop], factor: f64) -> Arc<[ColorStop]> {
+    let factor = narrow(factor);
+    stops
+        .iter()
+        .map(|s| ColorStop::new(s.offset, s.color.scale_alpha_clamped(factor)))
+        .collect()
+}
+
+/// Blends two optional gradient transforms with [`Affine::lerp`], a missing
+/// one counting as the identity. Both missing stays missing.
+fn lerp_transform(a: Option<Affine>, b: Option<Affine>, t: f64) -> Option<Affine> {
+    match (a, b) {
+        (None, None) => None,
+        _ => Some(Affine::lerp(
+            a.unwrap_or(Affine::IDENTITY),
+            b.unwrap_or(Affine::IDENTITY),
+            t,
+        )),
+    }
+}
+
+/// Flutter's `lerpDouble`: `a * (1 - t) + b * t`.
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a * (1.0 - t) + b * t
+}
+
+/// Narrows an interpolation factor for [`Color::lerp`], which takes `f32`.
+fn narrow(t: f64) -> f32 {
+    // Factors are small numbers, where f32 is precise enough for color.
+    #[allow(clippy::cast_possible_truncation)]
+    let narrow = t as f32;
+    narrow
+}
+
 /// Converts a list index to `f64`. Gradients have a handful of stops, far
 /// below where `f64` loses integer precision.
 #[allow(clippy::cast_precision_loss)]
@@ -263,6 +352,103 @@ impl Gradient {
         }
     }
 
+    /// Interpolates two gradients, following the rules of Flutter's
+    /// `Gradient.lerp` for the alignment-based gradients (see
+    /// [`GradientSpec::lerp`]) applied to points and radii.
+    ///
+    /// Flutter's `ui.Gradient` has no lerp of its own. Two gradients of the
+    /// same kind blend their geometry and merge their stops (see
+    /// [`ColorStop::lerp_stops`]). The tile mode switches at `t = 0.5`. A
+    /// radial radius and focal radius stop at zero. A missing focal point
+    /// counts as the gradient's own center (where it is drawn), and stays
+    /// missing when both are missing. Sweep angles are interpolated without
+    /// clamping, since `ui.Gradient.sweep` allows any angle. Transforms are
+    /// blended with [`Affine::lerp`], a missing one counting as the
+    /// identity.
+    ///
+    /// Gradients of different kinds are not blended: below `t = 0.5`, `a`
+    /// fades out ([`scale`](Self::scale)d by `1 - 2t`), and from there on
+    /// `b` fades in (scaled by `2t - 1`), as Flutter does.
+    pub fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        let stops = || ColorStop::lerp_stops(a.stops(), b.stops(), t);
+        let tile_mode = if t < 0.5 { a.tile_mode() } else { b.tile_mode() };
+        let transform = lerp_transform(a.transform(), b.transform(), t);
+        match (a, b) {
+            (Self::Linear { from: fa, to: ta, .. }, Self::Linear { from: fb, to: tb, .. }) => Self::Linear {
+                from: Offset::lerp(*fa, *fb, t),
+                to: Offset::lerp(*ta, *tb, t),
+                stops: stops(),
+                tile_mode,
+                transform,
+            },
+            (
+                Self::Radial {
+                    center: ca,
+                    radius: ra,
+                    focal: fa,
+                    focal_radius: fra,
+                    ..
+                },
+                Self::Radial {
+                    center: cb,
+                    radius: rb,
+                    focal: fb,
+                    focal_radius: frb,
+                    ..
+                },
+            ) => Self::Radial {
+                center: Offset::lerp(*ca, *cb, t),
+                radius: lerp(*ra, *rb, t).max(0.0),
+                focal: match (fa, fb) {
+                    (None, None) => None,
+                    _ => Some(Offset::lerp(fa.unwrap_or(*ca), fb.unwrap_or(*cb), t)),
+                },
+                focal_radius: lerp(*fra, *frb, t).max(0.0),
+                stops: stops(),
+                tile_mode,
+                transform,
+            },
+            (
+                Self::Sweep {
+                    center: ca,
+                    start_angle: sa,
+                    end_angle: ea,
+                    ..
+                },
+                Self::Sweep {
+                    center: cb,
+                    start_angle: sb,
+                    end_angle: eb,
+                    ..
+                },
+            ) => Self::Sweep {
+                center: Offset::lerp(*ca, *cb, t),
+                start_angle: lerp(*sa, *sb, t),
+                end_angle: lerp(*ea, *eb, t),
+                stops: stops(),
+                tile_mode,
+                transform,
+            },
+            _ if t < 0.5 => a.scale(1.0 - t * 2.0),
+            _ => b.scale((t - 0.5) * 2.0),
+        }
+    }
+
+    /// This gradient with every stop color's alpha multiplied by `factor`
+    /// and clamped to `0.0..=1.0`, as Flutter's `Gradient.scale` does. The
+    /// geometry, offsets, tile mode and transform stay.
+    #[must_use]
+    pub fn scale(&self, factor: f64) -> Self {
+        let mut out = self.clone();
+        let scaled = scale_stops(self.stops(), factor);
+        match &mut out {
+            Self::Linear { stops, .. } | Self::Radial { stops, .. } | Self::Sweep { stops, .. } => {
+                *stops = scaled;
+            }
+        }
+        out
+    }
+
     fn transform_mut(&mut self) -> &mut Option<Affine> {
         match self {
             Self::Linear { transform, .. }
@@ -416,6 +602,145 @@ impl GradientSpec {
             *focal_radius = radius;
         }
         self
+    }
+
+    /// The color stops.
+    pub fn stops(&self) -> &Arc<[ColorStop]> {
+        match self {
+            Self::Linear { stops, .. } | Self::Radial { stops, .. } | Self::Sweep { stops, .. } => stops,
+        }
+    }
+
+    /// What the gradient paints beyond its ends.
+    pub fn tile_mode(&self) -> TileMode {
+        match self {
+            Self::Linear { tile_mode, .. }
+            | Self::Radial { tile_mode, .. }
+            | Self::Sweep { tile_mode, .. } => *tile_mode,
+        }
+    }
+
+    /// The extra transform of the resolved gradient, if any.
+    pub fn transform(&self) -> Option<Affine> {
+        match self {
+            Self::Linear { transform, .. }
+            | Self::Radial { transform, .. }
+            | Self::Sweep { transform, .. } => *transform,
+        }
+    }
+
+    /// Interpolates two gradients, Flutter's `Gradient.lerp`.
+    ///
+    /// Two gradients of the same kind are blended as Flutter's
+    /// `LinearGradient.lerp`, `RadialGradient.lerp` and
+    /// `SweepGradient.lerp` do:
+    ///
+    /// - stops: merged with [`ColorStop::lerp_stops`]
+    /// - alignments: [`Alignment::lerp`]
+    /// - linear: `begin` and `end` blended
+    /// - radial: `center` blended, `radius` and `focal_radius` blended and
+    ///   kept at or above zero, and `focal` blended where a missing focal
+    ///   counts as `Alignment(0, 0)` (Flutter's `AlignmentGeometry.lerp`
+    ///   with `null`); both missing stays missing
+    /// - sweep: `center` blended, `start_angle` and `end_angle` blended and
+    ///   kept at or above zero
+    /// - tile mode: `a`'s below `t = 0.5`, `b`'s from there on
+    ///
+    /// Flutter drops the transform (the result has none). Here the
+    /// transforms are blended with [`Affine::lerp`], a missing one counting
+    /// as the identity, so a transformed gradient does not jump at the
+    /// start of an animation.
+    ///
+    /// Gradients of different kinds are not blended: below `t = 0.5`, `a`
+    /// fades out ([`scale`](Self::scale)d by `1 - 2t`), and from there on
+    /// `b` fades in (scaled by `2t - 1`).
+    ///
+    /// As in Flutter, `t = 0` and `t = 1` are not special: the stops are
+    /// merged there too, with colors equal to `a`'s or `b`'s gradient at
+    /// each stop.
+    pub fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        let stops = || ColorStop::lerp_stops(a.stops(), b.stops(), t);
+        let tile_mode = if t < 0.5 { a.tile_mode() } else { b.tile_mode() };
+        let transform = lerp_transform(a.transform(), b.transform(), t);
+        match (a, b) {
+            (
+                Self::Linear {
+                    begin: ba, end: ea, ..
+                },
+                Self::Linear {
+                    begin: bb, end: eb, ..
+                },
+            ) => Self::Linear {
+                begin: Alignment::lerp(*ba, *bb, t),
+                end: Alignment::lerp(*ea, *eb, t),
+                stops: stops(),
+                tile_mode,
+                transform,
+            },
+            (
+                Self::Radial {
+                    center: ca,
+                    radius: ra,
+                    focal: fa,
+                    focal_radius: fra,
+                    ..
+                },
+                Self::Radial {
+                    center: cb,
+                    radius: rb,
+                    focal: fb,
+                    focal_radius: frb,
+                    ..
+                },
+            ) => Self::Radial {
+                center: Alignment::lerp(*ca, *cb, t),
+                radius: lerp(*ra, *rb, t).max(0.0),
+                focal: match (fa, fb) {
+                    (None, None) => None,
+                    _ => Some(Alignment::lerp(
+                        fa.unwrap_or(Alignment::CENTER),
+                        fb.unwrap_or(Alignment::CENTER),
+                        t,
+                    )),
+                },
+                focal_radius: lerp(*fra, *frb, t).max(0.0),
+                stops: stops(),
+                tile_mode,
+                transform,
+            },
+            (
+                Self::Sweep {
+                    center: ca,
+                    start_angle: sa,
+                    end_angle: ea,
+                    ..
+                },
+                Self::Sweep {
+                    center: cb,
+                    start_angle: sb,
+                    end_angle: eb,
+                    ..
+                },
+            ) => Self::Sweep {
+                center: Alignment::lerp(*ca, *cb, t),
+                start_angle: lerp(*sa, *sb, t).max(0.0),
+                end_angle: lerp(*ea, *eb, t).max(0.0),
+                stops: stops(),
+                tile_mode,
+                transform,
+            },
+            _ if t < 0.5 => a.scale(1.0 - t * 2.0),
+            _ => b.scale((t - 0.5) * 2.0),
+        }
+    }
+
+    /// This gradient with every stop color's alpha multiplied by `factor`
+    /// and clamped to `0.0..=1.0`, Flutter's `Gradient.scale`. The
+    /// geometry, offsets, tile mode and transform stay.
+    #[must_use]
+    pub fn scale(&self, factor: f64) -> Self {
+        let scaled = scale_stops(self.stops(), factor);
+        self.clone().with_stops(scaled)
     }
 
     /// The gradient for a box covering `rect`, like Flutter's
@@ -650,6 +975,299 @@ mod tests {
         );
         // Focal points only apply to radial gradients.
         assert_eq!(spec.clone().with_focal(Alignment::CENTER, 1.0), spec);
+    }
+
+    fn rgba(c: Color) -> [f32; 4] {
+        [c.r, c.g, c.b, c.a]
+    }
+
+    fn stop_values(stops: &[ColorStop]) -> Vec<(f64, [f32; 4])> {
+        stops.iter().map(|s| (s.offset, rgba(s.color))).collect()
+    }
+
+    #[test]
+    fn sample_matches_flutter() {
+        let stops = [
+            ColorStop::new(0.25, Color::RED),
+            ColorStop::new(0.75, Color::BLUE),
+        ];
+        assert_eq!(ColorStop::sample(&stops, 0.0), Color::RED);
+        assert_eq!(ColorStop::sample(&stops, 0.25), Color::RED);
+        assert_eq!(rgba(ColorStop::sample(&stops, 0.5)), [0.5, 0.0, 0.5, 1.0]);
+        assert_eq!(ColorStop::sample(&stops, 0.75), Color::BLUE);
+        assert_eq!(ColorStop::sample(&stops, 2.0), Color::BLUE);
+        assert_eq!(ColorStop::sample(&[], 0.5), Color::TRANSPARENT);
+        // A hard edge: at the shared offset the later pair wins.
+        let hard = [
+            ColorStop::new(0.0, Color::RED),
+            ColorStop::new(0.5, Color::RED),
+            ColorStop::new(0.5, Color::BLUE),
+            ColorStop::new(1.0, Color::BLUE),
+        ];
+        assert_eq!(ColorStop::sample(&hard, 0.5), Color::BLUE);
+        assert_eq!(ColorStop::sample(&hard, 0.49), Color::RED);
+    }
+
+    #[test]
+    fn lerp_stops_merges_offsets() {
+        let a = [
+            ColorStop::new(0.0, Color::RED),
+            ColorStop::new(0.5, Color::BLUE),
+            ColorStop::new(1.0, Color::GREEN),
+        ];
+        let b = [
+            ColorStop::new(0.0, Color::GREEN),
+            ColorStop::new(0.25, Color::WHITE),
+            ColorStop::new(0.75, Color::BLACK),
+        ];
+        // Offsets from both lists, in order: 0, 0.25, 0.5, 0.75, 1.
+        // a at 0.25 is red-blue halfway; b at 0.5 is white-black halfway;
+        // a at 0.75 is blue-green halfway; b at 1 is past its end, black.
+        assert_eq!(
+            stop_values(&ColorStop::lerp_stops(&a, &b, 0.5)),
+            vec![
+                (0.0, [0.5, 0.5, 0.0, 1.0]),
+                (0.25, [0.75, 0.5, 0.75, 1.0]),
+                (0.5, [0.25, 0.25, 0.75, 1.0]),
+                (0.75, [0.0, 0.25, 0.25, 1.0]),
+                (1.0, [0.0, 0.5, 0.0, 1.0]),
+            ]
+        );
+        // At t = 0 the merged stops trace `a` exactly.
+        assert_eq!(
+            stop_values(&ColorStop::lerp_stops(&a, &b, 0.0)),
+            vec![
+                (0.0, [1.0, 0.0, 0.0, 1.0]),
+                (0.25, [0.5, 0.0, 0.5, 1.0]),
+                (0.5, [0.0, 0.0, 1.0, 1.0]),
+                (0.75, [0.0, 0.5, 0.5, 1.0]),
+                (1.0, [0.0, 1.0, 0.0, 1.0]),
+            ]
+        );
+        // At t = 1 they trace `b`.
+        assert_eq!(
+            stop_values(&ColorStop::lerp_stops(&a, &b, 1.0)),
+            vec![
+                (0.0, [0.0, 1.0, 0.0, 1.0]),
+                (0.25, [1.0, 1.0, 1.0, 1.0]),
+                (0.5, [0.5, 0.5, 0.5, 1.0]),
+                (0.75, [0.0, 0.0, 0.0, 1.0]),
+                (1.0, [0.0, 0.0, 0.0, 1.0]),
+            ]
+        );
+        // Repeated offsets collapse to one stop.
+        assert_eq!(ColorStop::lerp_stops(&a, &a, 0.5).len(), 3);
+    }
+
+    #[test]
+    fn linear_spec_lerp() {
+        let a = GradientSpec::linear(
+            Alignment::TOP_LEFT,
+            Alignment::BOTTOM_RIGHT,
+            &[Color::RED, Color::BLUE],
+        );
+        let b = GradientSpec::linear(
+            Alignment::CENTER_LEFT,
+            Alignment::CENTER_RIGHT,
+            &[Color::GREEN, Color::BLACK],
+        )
+        .with_stops(vec![
+            ColorStop::new(0.0, Color::GREEN),
+            ColorStop::new(0.5, Color::WHITE),
+            ColorStop::new(1.0, Color::BLACK),
+        ])
+        .with_tile_mode(TileMode::Mirror);
+        let GradientSpec::Linear {
+            begin,
+            end,
+            stops,
+            tile_mode,
+            transform,
+        } = GradientSpec::lerp(&a, &b, 0.5)
+        else {
+            panic!("expected linear");
+        };
+        assert_eq!(begin, Alignment::new(-1.0, -0.5));
+        assert_eq!(end, Alignment::new(1.0, 0.5));
+        assert_eq!(
+            stop_values(&stops),
+            vec![
+                (0.0, [0.5, 0.5, 0.0, 1.0]),
+                (0.5, [0.75, 0.5, 0.75, 1.0]),
+                (1.0, [0.0, 0.0, 0.5, 1.0]),
+            ]
+        );
+        assert_eq!(tile_mode, TileMode::Mirror);
+        assert_eq!(transform, None);
+        // Below one half the tile mode is a's.
+        assert_eq!(GradientSpec::lerp(&a, &b, 0.25).tile_mode(), TileMode::Clamp);
+        // Extrapolating to t = 2 moves the alignments on: 2b - a.
+        let GradientSpec::Linear { begin, end, .. } = GradientSpec::lerp(&a, &b, 2.0) else {
+            panic!("expected linear");
+        };
+        assert_eq!(begin, Alignment::new(-1.0, 1.0));
+        assert_eq!(end, Alignment::new(1.0, -1.0));
+        // A transform on one side is blended from the identity.
+        let shifted = b
+            .clone()
+            .with_transform(Affine::translate(Offset::new(10.0, 0.0)));
+        assert_eq!(
+            GradientSpec::lerp(&a, &shifted, 0.5).transform(),
+            Some(Affine::translate(Offset::new(5.0, 0.0)))
+        );
+    }
+
+    #[test]
+    fn radial_and_sweep_spec_lerp() {
+        let a = GradientSpec::radial(Alignment::CENTER, 0.5, &[Color::RED, Color::BLUE]);
+        let b = GradientSpec::radial(Alignment::TOP_LEFT, 0.25, &[Color::RED, Color::BLUE])
+            .with_focal(Alignment::BOTTOM_RIGHT, 0.2);
+        let GradientSpec::Radial {
+            center,
+            radius,
+            focal,
+            focal_radius,
+            ..
+        } = GradientSpec::lerp(&a, &b, 0.5)
+        else {
+            panic!("expected radial");
+        };
+        assert_eq!(center, Alignment::new(-0.5, -0.5));
+        assert_eq!(radius, 0.375);
+        // A missing focal counts as Alignment(0, 0).
+        assert_eq!(focal, Some(Alignment::new(0.5, 0.5)));
+        assert_eq!(focal_radius, 0.1);
+        // Both missing stays missing.
+        let GradientSpec::Radial { focal, .. } = GradientSpec::lerp(&a, &a, 0.5) else {
+            panic!("expected radial");
+        };
+        assert_eq!(focal, None);
+        // Radii stop at zero: at t = 3 the radius would be -0.25.
+        let GradientSpec::Radial {
+            radius, focal_radius, ..
+        } = GradientSpec::lerp(&b, &a, 3.0)
+        else {
+            panic!("expected radial");
+        };
+        assert_eq!((radius, focal_radius), (1.0, 0.0));
+        let GradientSpec::Radial { radius, .. } = GradientSpec::lerp(&a, &b, 3.0) else {
+            panic!("expected radial");
+        };
+        assert_eq!(radius, 0.0);
+
+        let a = GradientSpec::sweep(Alignment::CENTER, 0.0, 4.0, &[Color::RED, Color::BLUE]);
+        let b = GradientSpec::sweep(Alignment::BOTTOM_CENTER, 1.0, 2.0, &[Color::RED, Color::BLUE]);
+        let GradientSpec::Sweep {
+            center,
+            start_angle,
+            end_angle,
+            ..
+        } = GradientSpec::lerp(&a, &b, 0.5)
+        else {
+            panic!("expected sweep");
+        };
+        assert_eq!(
+            (center, start_angle, end_angle),
+            (Alignment::new(0.0, 0.5), 0.5, 3.0)
+        );
+        // At t = -1 the start angle would be -1 and is clamped to zero.
+        let GradientSpec::Sweep {
+            start_angle,
+            end_angle,
+            ..
+        } = GradientSpec::lerp(&a, &b, -1.0)
+        else {
+            panic!("expected sweep");
+        };
+        assert_eq!((start_angle, end_angle), (0.0, 6.0));
+    }
+
+    #[test]
+    fn different_kinds_fade_through_nothing() {
+        let a = GradientSpec::linear(
+            Alignment::TOP_LEFT,
+            Alignment::BOTTOM_RIGHT,
+            &[Color::RED, Color::BLUE],
+        );
+        let b = GradientSpec::radial(Alignment::CENTER, 0.5, &[Color::GREEN, Color::WHITE]);
+        // t = 0.25: a scaled by 1 - 0.5.
+        let early = GradientSpec::lerp(&a, &b, 0.25);
+        assert_eq!(
+            early,
+            a.clone().with_stops(vec![
+                ColorStop::new(0.0, Color::RED.with_alpha(0.5)),
+                ColorStop::new(1.0, Color::BLUE.with_alpha(0.5)),
+            ])
+        );
+        // t = 0.5: b fully transparent.
+        let middle = GradientSpec::lerp(&a, &b, 0.5);
+        assert!(matches!(middle, GradientSpec::Radial { .. }));
+        assert!(middle.stops().iter().all(|s| s.color.a == 0.0));
+        // t = 0.75: b scaled by 0.5.
+        assert_eq!(GradientSpec::lerp(&a, &b, 0.75), b.scale(0.5));
+        assert_eq!(GradientSpec::lerp(&a, &b, 1.0), b);
+        assert_eq!(GradientSpec::lerp(&a, &b, 0.0), a);
+    }
+
+    #[test]
+    fn gradient_lerp() {
+        let stops = ColorStop::evenly_spaced(&[Color::RED, Color::BLUE]);
+        let a = Gradient::linear(
+            Offset::ZERO,
+            Offset::new(10.0, 0.0),
+            Arc::clone(&stops),
+            TileMode::Clamp,
+        );
+        let b = Gradient::linear(
+            Offset::new(0.0, 10.0),
+            Offset::new(30.0, 10.0),
+            Arc::clone(&stops),
+            TileMode::Repeated,
+        );
+        assert_eq!(
+            Gradient::lerp(&a, &b, 0.5),
+            Gradient::linear(
+                Offset::new(0.0, 5.0),
+                Offset::new(20.0, 5.0),
+                Arc::clone(&stops),
+                TileMode::Repeated
+            )
+        );
+        // A missing focal point is the gradient's own center.
+        let ra = Gradient::radial(Offset::new(10.0, 10.0), 10.0, Arc::clone(&stops), TileMode::Clamp);
+        let rb = Gradient::radial(Offset::new(30.0, 10.0), 20.0, Arc::clone(&stops), TileMode::Clamp)
+            .with_focal(Offset::new(40.0, 20.0), 4.0);
+        let Gradient::Radial {
+            center,
+            radius,
+            focal,
+            focal_radius,
+            ..
+        } = Gradient::lerp(&ra, &rb, 0.5)
+        else {
+            panic!("expected radial");
+        };
+        assert_eq!(center, Offset::new(20.0, 10.0));
+        assert_eq!(radius, 15.0);
+        assert_eq!(focal, Some(Offset::new(25.0, 15.0)));
+        assert_eq!(focal_radius, 2.0);
+        // Different kinds fade.
+        assert_eq!(Gradient::lerp(&a, &ra, 0.25), a.scale(0.5));
+        assert_eq!(Gradient::lerp(&a, &ra, 0.75), ra.scale(0.5));
+    }
+
+    #[test]
+    fn scale_keeps_geometry() {
+        let spec = GradientSpec::linear(Alignment::TOP_LEFT, Alignment::BOTTOM_RIGHT, &[Color::RED])
+            .with_transform(Affine::scale(2.0, 2.0));
+        let half = spec.scale(0.5);
+        assert_eq!(half.transform(), Some(Affine::scale(2.0, 2.0)));
+        assert_eq!(
+            &**half.stops(),
+            &[ColorStop::new(0.0, Color::RED.with_alpha(0.5))]
+        );
+        assert_eq!(spec.scale(3.0).stops()[0].color.a, 1.0);
+        assert_eq!(spec.scale(-1.0).stops()[0].color.a, 0.0);
     }
 
     #[test]

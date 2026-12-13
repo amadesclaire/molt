@@ -30,7 +30,8 @@
 //!
 //! # Paint mapping
 //!
-//! - Fills use the nonzero fill rule.
+//! - Fills use the nonzero fill rule, except paths, which use their
+//!   [`PathFillType`] for both drawing and clipping.
 //! - Strokes use the paint's width, cap, join and miter limit (Flutter's
 //!   defaults are butt caps and miter joins with a limit of 4). A stroke
 //!   width of zero or less is a hairline, drawn one device pixel wide: the
@@ -62,6 +63,12 @@
 //!   blurred bounding box. The blur is drawn with the paint color, or with
 //!   the average stop color of a gradient shader. Blurred strokes, lines,
 //!   glyphs and images are drawn sharp.
+//! - Glyph runs take the paint's brush (color with its alpha, or a
+//!   gradient in canvas coordinates), blend mode (the same layer passes as
+//!   shapes, clipped to the run's ink bounds) and stroke style (outlined
+//!   text, drawn unhinted). Color glyphs (COLR and bitmap emoji) use the
+//!   brush only as their foreground color, as vello does; give them a
+//!   solid color. Mask blur on glyphs is ignored, see above.
 //! - Images are drawn with an image brush, built once per
 //!   [`Image::id`] and cached in the [`SceneEncoder`]. Pixels are RGBA8
 //!   with straight alpha. [`FilterQuality::None`] samples the nearest
@@ -82,7 +89,7 @@ use std::sync::Arc;
 use molt_core::{Affine, Color, RRect, Rect};
 use molt_paint::{
     BlendMode, DisplayList, DrawOp, FilterQuality, FontBlob, GlyphRun, Gradient, Image, Paint, Path, PathEl,
-    Shader, StrokeCap, StrokeJoin, TileMode, shadow_layers,
+    PathFillType, Shader, StrokeCap, StrokeJoin, TileMode, shadow_layers,
 };
 use vello::Scene;
 use vello::kurbo::{self, BezPath, Cap, Ellipse, Join, Line, Point, RoundedRect, Shape, Stroke};
@@ -134,6 +141,14 @@ pub fn to_bez_path(path: &Path) -> BezPath {
         }
     }
     bez
+}
+
+/// Maps a molt [`PathFillType`] to vello's fill rule.
+pub fn to_peniko_fill(fill_type: PathFillType) -> Fill {
+    match fill_type {
+        PathFillType::NonZero => Fill::NonZero,
+        PathFillType::EvenOdd => Fill::EvenOdd,
+    }
 }
 
 /// A rounded rectangle as a kurbo shape, from [`to_kurbo_rrect`].
@@ -910,7 +925,7 @@ impl SceneEncoder {
                 top.layers += 1;
             }
             DrawOp::ClipPath(path) => {
-                scene.push_clip_layer(Fill::NonZero, transform, &to_bez_path(path));
+                scene.push_clip_layer(to_peniko_fill(path.fill_type()), transform, &to_bez_path(path));
                 top.layers += 1;
             }
             DrawOp::DrawDisplayList(nested) => self.play(nested, scene, transform),
@@ -957,7 +972,12 @@ impl SceneEncoder {
             DrawOp::DrawPath { path, paint } => {
                 let bez = to_bez_path(path);
                 let blur = Some(BlurShape::rect(bez.bounding_box()));
-                draw_shape(scene, transform, paint, &bez, style_of(paint), blur);
+                let style = if paint.is_stroke() {
+                    Style::Stroke
+                } else {
+                    Style::Fill(to_peniko_fill(path.fill_type()))
+                };
+                draw_shape(scene, transform, paint, &bez, style, blur);
             }
             DrawOp::DrawPaint { paint } => draw_paint(scene, transform, paint),
             DrawOp::DrawDRRect { outer, inner, paint } => {
@@ -1002,8 +1022,7 @@ impl SceneEncoder {
                 self.draw_image(scene, transform, image, *src, *dst, paint);
             }
             DrawOp::DrawGlyphRun { run, origin, paint } => {
-                let at = transform * kurbo::Affine::translate((origin.dx, origin.dy));
-                self.draw_glyph_run(scene, run, at, paint);
+                self.draw_glyph_run(scene, run, transform, *origin, paint);
             }
             DrawOp::Save
             | DrawOp::SaveLayer { .. }
@@ -1070,34 +1089,101 @@ impl SceneEncoder {
         })
     }
 
-    /// Draws `run` with its origin mapped by `transform`.
-    fn draw_glyph_run(&mut self, scene: &mut Scene, run: &GlyphRun, transform: kurbo::Affine, paint: &Paint) {
+    /// Draws `run` at `origin` in the coordinates `transform` maps to the
+    /// scene, with `paint`'s brush, blend mode and stroke style.
+    ///
+    /// The paint's shader stays in the canvas coordinates, so a gradient
+    /// spans the text as it would span a rectangle drawn in the same place.
+    /// A blend mode wraps each pass in a layer clipped to the run's ink
+    /// bounds, grown by the stroke's reach and a pixel for anti-aliasing,
+    /// or to the whole surface when the run reports empty bounds. Strokes
+    /// are drawn unhinted: vello builds hinted outlines at the device size
+    /// but applies the stroke width as given, which would thin the stroke
+    /// under a scale. Mask blur is ignored and the glyphs are drawn sharp:
+    /// vello's only blur is for rounded rectangles.
+    fn draw_glyph_run(
+        &mut self,
+        scene: &mut Scene,
+        run: &GlyphRun,
+        transform: kurbo::Affine,
+        origin: molt_core::Offset,
+        paint: &Paint,
+    ) {
         // Nothing to draw, and vello would still parse the font. vello also
         // panics on font data it cannot parse, so obviously broken data is
         // skipped here.
         if run.glyphs.is_empty() || !looks_like_font(run.font.data(), run.font.index()) {
             return;
         }
-        let font = self.font(&run.font);
+        let Some(source) = paint_source(paint, None) else {
+            return;
+        };
+        let at = transform * kurbo::Affine::translate((origin.dx, origin.dy));
+        // The brush is in canvas coordinates. vello maps it with the run
+        // transform, which includes the origin, so the origin is undone.
+        // Solid colors ignore it.
+        let brush_transform =
+            Some(kurbo::Affine::translate((-origin.dx, -origin.dy)) * source.transform.unwrap_or_default());
+        let stroke = paint.is_stroke().then(|| stroke_style(paint, at));
+        let bounds = to_kurbo_rect(run.bounds);
+        let bounds = if bounds.is_finite() && bounds.area() > 0.0 {
+            let reach = stroke
+                .as_ref()
+                .map_or(0.0, |s| s.width / 2.0 * s.miter_limit.max(2.0))
+                + hairline_width(at);
+            Some(bounds.inflate(reach, reach))
+        } else {
+            None
+        };
         let skew = run
             .synthetic_skew
             .map(|angle| kurbo::Affine::skew(f64::from(angle).tan(), 0.0));
-        scene
-            .draw_glyphs(font)
-            .font_size(run.font_size)
-            .transform(transform)
-            .glyph_transform(skew)
-            .normalized_coords(&run.normalized_coords)
-            .hint(run.hint)
-            .brush(to_peniko_color(paint.color))
-            .draw(
-                Fill::NonZero,
-                run.glyphs.iter().map(|g| vello::Glyph {
-                    id: g.id,
-                    x: g.x,
-                    y: g.y,
-                }),
-            );
+        let font = self.font(&run.font).clone();
+        let glyphs = || {
+            run.glyphs.iter().map(|g| vello::Glyph {
+                id: g.id,
+                x: g.x,
+                y: g.y,
+            })
+        };
+        for pass in passes(paint, &source) {
+            if let Some(blend) = pass.blend {
+                match bounds {
+                    Some(b) => scene.push_layer(Fill::NonZero, blend, 1.0, at, &b),
+                    None => {
+                        let e = UNBOUNDED_LAYER_EXTENT;
+                        let everything = kurbo::Rect::new(-e, -e, e, e);
+                        scene.push_layer(Fill::NonZero, blend, 1.0, kurbo::Affine::IDENTITY, &everything);
+                    }
+                }
+            }
+            if let Some(clip) = &source.clip {
+                scene.push_clip_layer(
+                    Fill::NonZero,
+                    transform * source.transform.unwrap_or_default(),
+                    clip,
+                );
+            }
+            let draw = scene
+                .draw_glyphs(&font)
+                .font_size(run.font_size)
+                .transform(at)
+                .glyph_transform(skew)
+                .brush_transform(brush_transform)
+                .normalized_coords(&run.normalized_coords)
+                .hint(run.hint && stroke.is_none())
+                .brush(&pass.brush);
+            match &stroke {
+                Some(stroke) => draw.draw(stroke, glyphs()),
+                None => draw.draw(Fill::NonZero, glyphs()),
+            }
+            if source.clip.is_some() {
+                scene.pop_layer();
+            }
+            if pass.blend.is_some() {
+                scene.pop_layer();
+            }
+        }
     }
 
     /// The cached vello font for `blob`, created on first use.

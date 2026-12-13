@@ -1081,6 +1081,7 @@ dependencies = [
  "molt_core",
  "molt_harness",
  "molt_paint",
+ "molt_semantics",
  "molt_vello",
  "slotmap",
  "vello",
@@ -1148,6 +1149,7 @@ version = "0.1.0"
 dependencies = [
  "molt_animation",
  "molt_core",
+ "molt_gestures",
  "molt_paint",
  "molt_render",
  "molt_text",

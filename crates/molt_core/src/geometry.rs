@@ -394,6 +394,14 @@ impl Radius {
     pub const fn elliptical(x: f64, y: f64) -> Self {
         Self { x, y }
     }
+
+    /// Linear interpolation between two radii, Flutter's `Radius.lerp`.
+    ///
+    /// Each component is interpolated on its own. Values of `t` outside
+    /// `0.0..=1.0` extrapolate and may give negative radii, as in Flutter.
+    pub fn lerp(a: Self, b: Self, t: f64) -> Self {
+        Self::elliptical(lerp(a.x, b.x, t), lerp(a.y, b.y, t))
+    }
 }
 
 /// A rectangle with rounded corners.
@@ -464,6 +472,25 @@ impl RRect {
             top_right: shrink(self.top_right),
             bottom_right: shrink(self.bottom_right),
             bottom_left: shrink(self.bottom_left),
+        }
+    }
+
+    /// Linear interpolation between two rounded rectangles, Flutter's
+    /// `RRect.lerp`.
+    ///
+    /// The edges and every corner radius are interpolated on their own.
+    /// As in Flutter, an interpolated radius below zero is clamped to zero,
+    /// so extrapolating never gives negative radii. The edges are not
+    /// clamped.
+    pub fn lerp(a: Self, b: Self, t: f64) -> Self {
+        let radius =
+            |x: Radius, y: Radius| Radius::elliptical(lerp(x.x, y.x, t).max(0.0), lerp(x.y, y.y, t).max(0.0));
+        Self {
+            rect: Rect::lerp(a.rect, b.rect, t),
+            top_left: radius(a.top_left, b.top_left),
+            top_right: radius(a.top_right, b.top_right),
+            bottom_right: radius(a.bottom_right, b.bottom_right),
+            bottom_left: radius(a.bottom_left, b.bottom_left),
         }
     }
 
@@ -624,6 +651,18 @@ impl EdgeInsets {
         Size::new(size.width + self.horizontal(), size.height + self.vertical())
     }
 
+    /// Linear interpolation between two sets of insets, Flutter's
+    /// `EdgeInsets.lerp`. Each edge is interpolated on its own, and values
+    /// of `t` outside `0.0..=1.0` extrapolate.
+    pub fn lerp(a: Self, b: Self, t: f64) -> Self {
+        Self::ltrb(
+            lerp(a.left, b.left, t),
+            lerp(a.top, b.top, t),
+            lerp(a.right, b.right, t),
+            lerp(a.bottom, b.bottom, t),
+        )
+    }
+
     /// Shrinks `size` by the insets, stopping at zero.
     pub fn deflate_size(self, size: Size) -> Size {
         Size::new(
@@ -645,8 +684,11 @@ impl Add for EdgeInsets {
     }
 }
 
+/// Flutter's `lerpDouble` for non-null inputs: `a * (1 - t) + b * t`.
+///
+/// This form gives exactly `a` at `t = 0` and exactly `b` at `t = 1`.
 pub(crate) fn lerp(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
+    a * (1.0 - t) + b * t
 }
 
 #[cfg(test)]
@@ -706,6 +748,99 @@ mod tests {
         assert!(rr.contains(Offset::new(8.0, 8.0)));
         assert!(!rr.is_rect());
         assert!(RRect::from(Rect::ZERO).is_rect());
+    }
+
+    #[test]
+    fn offset_size_rect_lerp() {
+        let (a, b) = (Offset::new(0.0, 10.0), Offset::new(10.0, 30.0));
+        assert_eq!(Offset::lerp(a, b, 0.0), a);
+        assert_eq!(Offset::lerp(a, b, 0.5), Offset::new(5.0, 20.0));
+        assert_eq!(Offset::lerp(a, b, 1.0), b);
+        assert_eq!(Offset::lerp(a, b, 1.5), Offset::new(15.0, 40.0));
+        assert_eq!(Offset::lerp(a, b, -0.5), Offset::new(-5.0, 0.0));
+
+        let (a, b) = (Size::new(10.0, 20.0), Size::new(30.0, 60.0));
+        assert_eq!(Size::lerp(a, b, 0.0), a);
+        assert_eq!(Size::lerp(a, b, 0.5), Size::new(20.0, 40.0));
+        assert_eq!(Size::lerp(a, b, 1.0), b);
+        assert_eq!(Size::lerp(a, b, 2.0), Size::new(50.0, 100.0));
+
+        let (a, b) = (
+            Rect::from_ltrb(0.0, 0.0, 10.0, 10.0),
+            Rect::from_ltrb(10.0, 20.0, 30.0, 50.0),
+        );
+        assert_eq!(Rect::lerp(a, b, 0.0), a);
+        assert_eq!(Rect::lerp(a, b, 0.5), Rect::from_ltrb(5.0, 10.0, 20.0, 30.0));
+        assert_eq!(Rect::lerp(a, b, 1.0), b);
+        assert_eq!(
+            Rect::lerp(a, b, -1.0),
+            Rect::from_ltrb(-10.0, -20.0, -10.0, -30.0)
+        );
+        // Flutter's form is exact at the end even where `a + (b - a) * t`
+        // is not: 0.1 + (0.7 - 0.1) * 1 is 0.7000000000000001.
+        assert_eq!(
+            Offset::lerp(Offset::new(0.1, 0.0), Offset::new(0.7, 0.0), 1.0).dx,
+            0.7
+        );
+    }
+
+    #[test]
+    fn radius_and_rrect_lerp() {
+        let (a, b) = (Radius::circular(4.0), Radius::elliptical(8.0, 12.0));
+        assert_eq!(Radius::lerp(a, b, 0.0), a);
+        assert_eq!(Radius::lerp(a, b, 0.5), Radius::elliptical(6.0, 8.0));
+        assert_eq!(Radius::lerp(a, b, 1.0), b);
+        // Radius.lerp does not clamp.
+        assert_eq!(Radius::lerp(a, b, -2.0), Radius::elliptical(-4.0, -12.0));
+
+        let a = RRect::from_rect_and_radius(Rect::from_ltrb(0.0, 0.0, 100.0, 50.0), Radius::circular(10.0));
+        let b = RRect::from_rect_and_corners(
+            Rect::from_ltrb(20.0, 10.0, 60.0, 90.0),
+            Radius::circular(2.0),
+            Radius::elliptical(20.0, 30.0),
+            Radius::ZERO,
+            Radius::circular(10.0),
+        );
+        assert_eq!(RRect::lerp(a, b, 0.0), a);
+        assert_eq!(RRect::lerp(a, b, 1.0), b);
+        assert_eq!(
+            RRect::lerp(a, b, 0.5),
+            RRect::from_rect_and_corners(
+                Rect::from_ltrb(10.0, 5.0, 80.0, 70.0),
+                Radius::circular(6.0),
+                Radius::elliptical(15.0, 20.0),
+                Radius::circular(5.0),
+                Radius::circular(10.0),
+            )
+        );
+        // Extrapolating to t = 2: edges run on, radii stop at zero.
+        // top-left 10 -> 2 gives -6, clamped; top-right x 10 -> 20 gives 30,
+        // y 10 -> 30 gives 50; bottom-right 10 -> 0 gives -10, clamped.
+        assert_eq!(
+            RRect::lerp(a, b, 2.0),
+            RRect::from_rect_and_corners(
+                Rect::from_ltrb(40.0, 20.0, 20.0, 130.0),
+                Radius::ZERO,
+                Radius::elliptical(30.0, 50.0),
+                Radius::ZERO,
+                Radius::circular(10.0),
+            )
+        );
+    }
+
+    #[test]
+    fn edge_insets_lerp() {
+        let (a, b) = (
+            EdgeInsets::ltrb(0.0, 2.0, 4.0, 8.0),
+            EdgeInsets::ltrb(10.0, 4.0, 0.0, 16.0),
+        );
+        assert_eq!(EdgeInsets::lerp(a, b, 0.0), a);
+        assert_eq!(EdgeInsets::lerp(a, b, 0.5), EdgeInsets::ltrb(5.0, 3.0, 2.0, 12.0));
+        assert_eq!(EdgeInsets::lerp(a, b, 1.0), b);
+        assert_eq!(
+            EdgeInsets::lerp(a, b, 1.5),
+            EdgeInsets::ltrb(15.0, 5.0, -2.0, 20.0)
+        );
     }
 
     #[test]

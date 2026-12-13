@@ -38,7 +38,11 @@ mod custom;
 mod element;
 mod error;
 mod extra;
+mod geometry;
+mod gesture_detector;
+mod input;
 mod key;
+mod keyboard;
 mod listener;
 mod owner;
 pub mod testing;
@@ -74,8 +78,20 @@ pub use extra::{
     AbsorbPointer, AspectRatio, FittedBox, FractionalTranslation, FractionallySizedBox, IgnorePointer,
     IndexedStack, IntrinsicHeight, IntrinsicWidth, Offstage, OverflowBox, RotatedBox, SizedOverflowBox, Wrap,
 };
+pub use gesture_detector::{GestureCallback, GestureDetector, RawGestureDetector, RecognizerFactory};
+pub use input::{GestureHandler, PointerEventCallback};
 pub use key::{GlobalKey, Key, UniqueKey, ValueKey};
-pub use listener::{GestureDetector, HitTestBehavior, RenderPointerListener};
+pub use keyboard::{
+    HardwareKeyboard, KeyEvent, KeyEventKind, KeyEventResult, LogicalKey, Modifiers, PhysicalKey,
+};
+pub use listener::{HitTestBehavior, Listener, MouseCursor, MouseRegion, RenderMouseRegion, RenderPointerListener};
+pub use molt_gestures as gestures;
+pub use molt_gestures::{
+    DragDownDetails, DragEndDetails, DragStartBehavior, DragStartDetails, DragUpdateDetails, LongPressDownDetails,
+    LongPressEndDetails, LongPressMoveUpdateDetails, LongPressStartDetails, PointerButtons, PointerDeviceKind,
+    PointerEvent, PointerEventKind, PointerId, ScaleEndDetails, ScaleStartDetails, ScaleUpdateDetails,
+    TapDownDetails, TapUpDetails, Velocity,
+};
 pub use owner::{BuildOwner, FrameOutput};
 pub use text::{
     AlignDirectional, DefaultTextStyle, DefaultTextStyleData, Directionality, MergeDefaultTextStyle,

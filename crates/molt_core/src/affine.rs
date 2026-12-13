@@ -2,7 +2,7 @@
 
 use std::ops::{Mul, MulAssign};
 
-use crate::geometry::{Offset, Rect};
+use crate::geometry::{Offset, Rect, lerp};
 
 /// A 2D affine transform.
 ///
@@ -141,6 +141,77 @@ impl Affine {
             .fold(first, |acc, &p| acc.expand_to_include(Rect::from_points(p, p)))
     }
 
+    /// Interpolates between two transforms by their parts, as Flutter's
+    /// `Matrix4Tween` does.
+    ///
+    /// Each transform is split the way `vector_math`'s `Matrix4.decompose`
+    /// splits a matrix, restricted to 2D:
+    ///
+    /// - translation `(e, f)`
+    /// - scale `sx = |(a, b)|`, negated when the determinant is negative,
+    ///   and `sy = |(c, d)|`
+    /// - a rotation, from the columns divided by those scales, as the unit
+    ///   quaternion `Quaternion.setFromRotation` builds (in 2D only its
+    ///   `z` and `w` parts are non-zero)
+    ///
+    /// Translation and scale are interpolated linearly. The rotation
+    /// quaternions are blended linearly and normalized again (Flutter's
+    /// nlerp, not a slerp), so `t = 0.5` lands exactly halfway between the
+    /// two angles while other values of `t` are slightly uneven in angle.
+    /// The result is `translate * rotate * scale`, which keeps a rotation's
+    /// determinant at one: a quarter turn at `t = 0.5` is an eighth turn,
+    /// where [`lerp_coeffs`](Self::lerp_coeffs) would give a shrunken
+    /// matrix.
+    ///
+    /// Skew does not survive the decomposition: a skewed transform comes
+    /// back as the nearest rotation and scale, as in Flutter. To keep the
+    /// end points exact, `t == 0.0` returns `a` and `t == 1.0` returns `b`
+    /// unchanged (Flutter's `Tween.transform` does the same). Values of `t`
+    /// outside `0.0..=1.0` extrapolate translation, scale and the
+    /// quaternion blend. A column of zero length (a scale of zero) counts
+    /// as unrotated, where Flutter would produce NaN.
+    pub fn lerp(a: Self, b: Self, t: f64) -> Self {
+        if t == 0.0 {
+            return a;
+        }
+        if t == 1.0 {
+            return b;
+        }
+        let da = Decomposed::of(a);
+        let db = Decomposed::of(b);
+        let mix = |x: f64, y: f64| lerp(x, y, t);
+        let tx = mix(da.translation.dx, db.translation.dx);
+        let ty = mix(da.translation.dy, db.translation.dy);
+        let sx = mix(da.scale_x, db.scale_x);
+        let sy = mix(da.scale_y, db.scale_y);
+        let mut z = mix(da.rotation_z, db.rotation_z);
+        let mut w = mix(da.rotation_w, db.rotation_w);
+        let length = z.hypot(w);
+        if length != 0.0 {
+            z /= length;
+            w /= length;
+        }
+        // `vector_math`'s `Matrix4.compose` with x = y = 0.
+        let cos = 1.0 - 2.0 * z * z;
+        let sin = 2.0 * w * z;
+        Self::new([cos * sx, sin * sx, -sin * sy, cos * sy, tx, ty])
+    }
+
+    /// Interpolates each of the six coefficients on its own.
+    ///
+    /// Right for translations and scales, and for blending two transforms
+    /// that differ only a little. Between rotations the in-between matrices
+    /// shrink: half way from the identity to a quarter turn is
+    /// `[0.5, 0.5, -0.5, 0.5, 0, 0]`, a rotation by an eighth turn scaled
+    /// by `sqrt(0.5)`. Use [`lerp`](Self::lerp) for animations.
+    pub fn lerp_coeffs(a: Self, b: Self, t: f64) -> Self {
+        let mut coeffs = [0.0; 6];
+        for (out, (x, y)) in coeffs.iter_mut().zip(a.coeffs.iter().zip(b.coeffs.iter())) {
+            *out = lerp(*x, *y, t);
+        }
+        Self::new(coeffs)
+    }
+
     /// Whether this is exactly the identity transform.
     pub fn is_identity(self) -> bool {
         self == Self::IDENTITY
@@ -152,6 +223,60 @@ impl Affine {
     pub fn is_translation(self) -> Option<Offset> {
         let [a, b, c, d, e, f] = self.coeffs;
         (a == 1.0 && b == 0.0 && c == 0.0 && d == 1.0).then_some(Offset::new(e, f))
+    }
+}
+
+/// A transform split into the parts [`Affine::lerp`] interpolates.
+#[derive(Clone, Copy, Debug)]
+struct Decomposed {
+    translation: Offset,
+    scale_x: f64,
+    scale_y: f64,
+    /// The `z` part of the rotation quaternion.
+    rotation_z: f64,
+    /// The `w` part of the rotation quaternion.
+    rotation_w: f64,
+}
+
+impl Decomposed {
+    /// `vector_math`'s `Matrix4.decompose` for a 2D transform.
+    fn of(transform: Affine) -> Self {
+        let [a, b, c, d, e, f] = transform.coeffs;
+        let mut scale_x = a.hypot(b);
+        let scale_y = c.hypot(d);
+        if transform.determinant() < 0.0 {
+            scale_x = -scale_x;
+        }
+        // The rotation matrix: each column divided by its scale. A column
+        // of zero length is taken as unrotated.
+        let (r00, r10) = if scale_x == 0.0 {
+            (1.0, 0.0)
+        } else {
+            (a / scale_x, b / scale_x)
+        };
+        let (r01, r11) = if scale_y == 0.0 {
+            (0.0, 1.0)
+        } else {
+            (c / scale_y, d / scale_y)
+        };
+        // `Quaternion.setFromRotation` on the 3x3 matrix with `r22 = 1`.
+        // With unit columns the trace is at most zero only when
+        // `r00 = r11 = -1`, where the branch picks `i = 2`.
+        let trace = r00 + r11 + 1.0;
+        let (rotation_z, rotation_w) = if trace > 0.0 {
+            let s = (trace + 1.0).sqrt();
+            ((r10 - r01) * (0.5 / s), s * 0.5)
+        } else {
+            let s = (1.0 - r00 - r11 + 1.0).sqrt();
+            (s * 0.5, (r10 - r01) * (0.5 / s))
+        };
+        Self {
+            translation: Offset::new(e, f),
+            scale_x,
+            scale_y,
+            rotation_z,
+            rotation_w,
+        }
     }
 }
 
@@ -188,7 +313,7 @@ impl MulAssign for Affine {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::FRAC_PI_2;
+    use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;
 
@@ -381,6 +506,75 @@ mod tests {
             Affine::translate(Offset::new(1.0, 1.0)).transform_rect_bbox(r),
             Rect::from_ltrb(f64::NEG_INFINITY, 1.0, f64::INFINITY, 2.0)
         );
+    }
+
+    #[test]
+    fn decomposed_lerp_of_a_quarter_turn_is_an_eighth_turn() {
+        let a = Affine::IDENTITY;
+        let b = Affine::rotate(FRAC_PI_2);
+        let mid = Affine::lerp(a, b, 0.5);
+        // cos 45 and sin 45 degrees, determinant one.
+        let h = 0.5_f64.sqrt();
+        assert!(close_affine(mid, Affine::new([h, h, -h, h, 0.0, 0.0])), "{mid:?}");
+        assert!((mid.determinant() - 1.0).abs() < EPS);
+        // The plain coefficient lerp shrinks it.
+        assert_eq!(
+            Affine::lerp_coeffs(a, b, 0.5)
+                .coeffs()
+                .map(|v| (v * 1e12).round() / 1e12),
+            [0.5, 0.5, -0.5, 0.5, 0.0, 0.0]
+        );
+        // End points are returned unchanged.
+        assert_eq!(Affine::lerp(a, b, 0.0), a);
+        assert_eq!(Affine::lerp(a, b, 1.0), b);
+    }
+
+    #[test]
+    fn decomposed_lerp_of_translation_and_scale() {
+        let a = Affine::translate(Offset::new(10.0, 20.0)) * Affine::scale(2.0, 4.0);
+        let b = Affine::translate(Offset::new(30.0, -20.0)) * Affine::scale(4.0, 2.0);
+        assert_eq!(
+            Affine::lerp(a, b, 0.5),
+            Affine::new([3.0, 0.0, 0.0, 3.0, 20.0, 0.0])
+        );
+        assert_eq!(
+            Affine::lerp(a, b, 0.25),
+            Affine::new([2.5, 0.0, 0.0, 3.5, 15.0, 10.0])
+        );
+        // Extrapolation continues the lines: t = 1.5.
+        assert_eq!(
+            Affine::lerp(a, b, 1.5),
+            Affine::new([5.0, 0.0, 0.0, 1.0, 40.0, -40.0])
+        );
+        assert_eq!(
+            Affine::lerp_coeffs(a, b, 1.5),
+            Affine::new([5.0, 0.0, 0.0, 1.0, 40.0, -40.0])
+        );
+    }
+
+    #[test]
+    fn decomposed_lerp_keeps_a_mirror() {
+        // A negative determinant puts the sign on the x scale, as
+        // vector_math does: scale(-2, 1) to scale(-4, 1) halfway is
+        // scale(-3, 1), not a rotation through zero.
+        let mid = Affine::lerp(Affine::scale(-2.0, 1.0), Affine::scale(-4.0, 1.0), 0.5);
+        assert!(close_affine(mid, Affine::scale(-3.0, 1.0)), "{mid:?}");
+    }
+
+    #[test]
+    fn decomposed_lerp_of_a_half_turn() {
+        // A half turn takes the second quaternion branch: (z, w) = (1, 0).
+        // From the identity, (0, 1), halfway is (0.5, 0.5) normalized: a
+        // quarter turn.
+        let mid = Affine::lerp(Affine::IDENTITY, Affine::rotate(PI), 0.5);
+        assert!(close_affine(mid, Affine::rotate(FRAC_PI_2)), "{mid:?}");
+        // Nlerp is uneven away from the middle: at t = 0.25 the quaternion
+        // is (0.25, 0.75), an angle of 2 * atan(1/3), not 45 degrees.
+        let quarter = Affine::lerp(Affine::IDENTITY, Affine::rotate(PI), 0.25);
+        assert!(close_affine(
+            quarter,
+            Affine::rotate(2.0 * (1.0_f64 / 3.0).atan())
+        ));
     }
 
     #[test]

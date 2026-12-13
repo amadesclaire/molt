@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use molt_core::{BoxConstraints, Offset, Rect, Size};
+use molt_gestures::constants::{LONG_PRESS_TIMEOUT, PRESS_TIMEOUT};
+use molt_gestures::{PointerButtons, PointerDeviceKind, PointerEvent, PointerEventKind, PointerId, TestPointer};
 use molt_paint::DisplayList;
 use molt_render::RenderId;
 use molt_text::FontCollection;
@@ -23,6 +25,108 @@ pub const SETTLE_STEP: Duration = Duration::from_millis(16);
 /// The most frames [`WidgetTester::pump_and_settle`] pumps before giving up:
 /// ten minutes of [`SETTLE_STEP`] frames, Flutter's default timeout.
 pub const SETTLE_MAX_FRAMES: usize = 37_500;
+
+/// The slop box `drag_from` moves to the edge of first: Flutter's
+/// `kDragSlopDefault`.
+pub const DRAG_SLOP: f64 = 20.0;
+
+/// The moves of Flutter's `dragFrom` for `offset`: first to the edge of a
+/// `slop_x` by `slop_y` box around the start, then the rest.
+fn drag_steps(offset: Offset, slop_x: f64, slop_y: f64) -> Vec<Offset> {
+    let (dx, dy) = (offset.dx, offset.dy);
+    let separate_x = dx.abs() > slop_x && slop_x > 0.0;
+    let separate_y = dy.abs() > slop_y && slop_y > 0.0;
+    if !(separate_x || separate_y) {
+        return vec![offset];
+    }
+    let (x_sign, y_sign) = (dx.signum(), dy.signum());
+    let offset_slope = dy / dx;
+    let inverse_offset_slope = dx / dy;
+    let slop_slope = slop_y / slop_x;
+    let absolute_offset_slope = offset_slope.abs();
+    let signed_slop_x = slop_x * x_sign;
+    let signed_slop_y = slop_y * y_sign;
+    if absolute_offset_slope == slop_slope {
+        // Through the corner of the box.
+        return vec![
+            Offset::new(signed_slop_x, signed_slop_y),
+            Offset::new(dx - signed_slop_x, dy - signed_slop_y),
+        ];
+    }
+    if absolute_offset_slope < slop_slope {
+        // Through the vertical edge.
+        let diff_y = offset_slope.abs() * slop_x * y_sign;
+        let mut steps = vec![Offset::new(signed_slop_x, diff_y)];
+        if dy.abs() <= slop_y {
+            steps.push(Offset::new(dx - signed_slop_x, dy - diff_y));
+        } else {
+            let diff_y2 = signed_slop_y - diff_y;
+            let diff_x2 = inverse_offset_slope * diff_y2;
+            steps.push(Offset::new(diff_x2, diff_y2));
+            steps.push(Offset::new(dx - diff_x2 - signed_slop_x, dy - signed_slop_y));
+        }
+        steps
+    } else {
+        // Through the horizontal edge.
+        let diff_x = inverse_offset_slope.abs() * slop_y * x_sign;
+        let mut steps = vec![Offset::new(diff_x, signed_slop_y)];
+        if dx.abs() <= slop_x {
+            steps.push(Offset::new(dx - diff_x, dy - signed_slop_y));
+        } else {
+            let diff_x2 = signed_slop_x - diff_x;
+            let diff_y2 = offset_slope * diff_x2;
+            steps.push(Offset::new(diff_x2, diff_y2));
+            steps.push(Offset::new(dx - signed_slop_x, dy - diff_y2 - signed_slop_y));
+        }
+        steps
+    }
+}
+
+/// A pointer that is down, from [`WidgetTester::start_gesture`]. Flutter's
+/// `TestGesture`. Each method sends one event at the tester's current time
+/// and returns how many callbacks ran.
+#[derive(Clone, Copy, Debug)]
+pub struct TestGesture {
+    pointer: TestPointer,
+    /// Callbacks run by the down event.
+    pub ran: usize,
+}
+
+impl TestGesture {
+    /// The pointer's id.
+    pub fn pointer(&self) -> PointerId {
+        self.pointer.pointer
+    }
+
+    /// Where the pointer is.
+    pub fn location(&self) -> Offset {
+        self.pointer.location()
+    }
+
+    /// Moves the pointer to `position`.
+    pub fn move_to(&mut self, tester: &mut WidgetTester, position: Offset) -> usize {
+        let event = self.pointer.move_to(position, tester.clock);
+        tester.send_pointer_event(event)
+    }
+
+    /// Moves the pointer by `delta`.
+    pub fn move_by(&mut self, tester: &mut WidgetTester, delta: Offset) -> usize {
+        let event = self.pointer.move_by(delta, tester.clock);
+        tester.send_pointer_event(event)
+    }
+
+    /// Lifts the pointer.
+    pub fn up(&mut self, tester: &mut WidgetTester) -> usize {
+        let event = self.pointer.up(tester.clock);
+        tester.send_pointer_event(event)
+    }
+
+    /// Cancels the pointer.
+    pub fn cancel(&mut self, tester: &mut WidgetTester) -> usize {
+        let event = self.pointer.cancel(tester.clock);
+        tester.send_pointer_event(event)
+    }
+}
 
 /// Why [`WidgetTester::pump_and_settle`] failed.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +180,9 @@ pub struct WidgetTester {
     constraints: BoxConstraints,
     last: Option<FrameOutput>,
     clock: Duration,
+    next_pointer: u64,
+    /// The connected mouse: its pointer id and last position.
+    mouse: Option<(PointerId, Offset)>,
 }
 
 impl Default for WidgetTester {
@@ -104,6 +211,8 @@ impl WidgetTester {
             constraints,
             last: None,
             clock: Duration::ZERO,
+            next_pointer: 0,
+            mouse: None,
         }
     }
 
@@ -123,6 +232,7 @@ impl WidgetTester {
         // Flutter's order: the frame's tickers run first, then the build
         // that mounts the new widget. A ticker started by that build gets
         // its first tick at the next frame.
+        self.owner.advance_time(self.clock);
         self.owner.begin_frame(self.clock);
         let built = self.owner.set_root(widget);
         let frame = self.frame();
@@ -138,6 +248,7 @@ impl WidgetTester {
     ///
     /// The first error of the frame. The tester stays usable.
     pub fn pump(&mut self) -> Result<FrameOutput, FrameError> {
+        self.owner.advance_time(self.clock);
         self.owner.begin_frame(self.clock);
         self.frame()
     }
@@ -253,19 +364,179 @@ impl WidgetTester {
         StateHandle::<S>::new(element).read(&self.owner, f)
     }
 
-    /// Taps at `position` (root coordinates): hit tests and calls the
-    /// `on_tap` of every hit listener. Returns how many ran. Call
-    /// [`pump`](Self::pump) to see the effect.
+    /// Every element whose widget is a [`Text`](crate::Text) showing
+    /// exactly `text` (plain text, or the concatenated text of a span
+    /// tree), in depth-first pre-order.
+    pub fn find_text(&self, text: &str) -> Vec<ElementId> {
+        self.find(|owner, e| {
+            owner
+                .widget(e)
+                .and_then(|w| w.downcast_ref::<crate::Text>())
+                .is_some_and(|t| match &t.content {
+                    crate::TextContent::Plain(s) => s == text,
+                    crate::TextContent::Rich(span) => span.to_plain_text() == text,
+                })
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // Pointer input. Events are stamped with the fake clock; no time passes
+    // between the events of one helper unless it says so, as in Flutter.
+
+    /// A fresh pointer id: every down needs one.
+    fn next_pointer(&mut self) -> u64 {
+        self.next_pointer += 1;
+        self.next_pointer
+    }
+
+    /// Sends one pointer event to the owner. Returns how many callbacks
+    /// ran.
+    pub fn send_pointer_event(&mut self, event: PointerEvent) -> usize {
+        self.owner.handle_pointer_event(event)
+    }
+
+    /// Puts a new touch pointer down at `position` and returns a handle to
+    /// move it and lift it. Flutter's `startGesture`.
+    pub fn start_gesture(&mut self, position: Offset) -> TestGesture {
+        self.start_gesture_with(position, PointerDeviceKind::Touch, PointerButtons::PRIMARY)
+    }
+
+    /// [`start_gesture`](Self::start_gesture) for another device or other
+    /// buttons (a right click is `Mouse` with `SECONDARY`).
+    pub fn start_gesture_with(
+        &mut self,
+        position: Offset,
+        device: PointerDeviceKind,
+        buttons: PointerButtons,
+    ) -> TestGesture {
+        let id = self.next_pointer();
+        let mut pointer = TestPointer::new(id).with_device(device).with_buttons(buttons);
+        let event = pointer.down(position, self.clock);
+        let ran = self.send_pointer_event(event);
+        TestGesture { pointer, ran }
+    }
+
+    /// Taps at `position` (root coordinates): a down and an up at the same
+    /// time and place. Returns how many callbacks ran. Call
+    /// [`pump`](Self::pump) to see the effect. A detector that also waits
+    /// for a double tap reports the tap only after
+    /// [`pump_duration`](Self::pump_duration) passes the double tap
+    /// timeout.
     pub fn tap_at(&mut self, position: Offset) -> usize {
-        self.owner.dispatch_tap(position)
+        let mut gesture = self.start_gesture(position);
+        gesture.ran + gesture.up(self)
     }
 
     /// Taps at the center of `element`'s render object.
     pub fn tap(&mut self, element: ElementId) -> usize {
-        match self.rect(element) {
-            Some(rect) => self.tap_at(rect.center()),
+        match self.center(element) {
+            Some(center) => self.tap_at(center),
             None => 0,
         }
+    }
+
+    /// The center of `element`'s render object in root coordinates,
+    /// through paint transforms.
+    pub fn center(&self, element: ElementId) -> Option<Offset> {
+        let id = self.render_id(element)?;
+        crate::geometry::global_rect(self.owner.render_tree(), id).map(|r| r.center())
+    }
+
+    /// Presses at `position` long enough for a long press (Flutter's long
+    /// press timeout plus its press timeout), pumping a frame at the end of
+    /// the wait, then lifts the pointer.
+    ///
+    /// # Errors
+    ///
+    /// The error of the frame pumped while holding.
+    pub fn long_press_at(&mut self, position: Offset) -> Result<(), FrameError> {
+        let mut gesture = self.start_gesture(position);
+        let held = self.pump_duration(LONG_PRESS_TIMEOUT + PRESS_TIMEOUT);
+        gesture.up(self);
+        held.map(|_| ())
+    }
+
+    /// Drags from `start` by `offset` like Flutter's `dragFrom`: down, a
+    /// move to the edge of the 20 px slop box (so recognizers decide on the
+    /// drag direction), the rest of the way in one or two more moves, up.
+    /// No time passes. Returns how many callbacks ran.
+    pub fn drag_from(&mut self, start: Offset, offset: Offset) -> usize {
+        let mut gesture = self.start_gesture(start);
+        let mut ran = gesture.ran;
+        for step in drag_steps(offset, DRAG_SLOP, DRAG_SLOP) {
+            ran += gesture.move_by(self, step);
+        }
+        ran + gesture.up(self)
+    }
+
+    /// [`drag_from`](Self::drag_from) the center of `element`.
+    pub fn drag(&mut self, element: ElementId, offset: Offset) -> usize {
+        match self.center(element) {
+            Some(center) => self.drag_from(center, offset),
+            None => 0,
+        }
+    }
+
+    /// Flings from `start` by `offset` at `speed` logical pixels per
+    /// second, like Flutter's `flingFrom`: 50 moves spaced in time so the
+    /// pointer travels at `speed`, then up. The fake clock moves to the
+    /// time of the up event; no frame is pumped. Returns how many
+    /// callbacks ran.
+    pub fn fling_from(&mut self, start: Offset, offset: Offset, speed: f64) -> usize {
+        const MOVES: u32 = 50;
+        let step_secs = if speed > 0.0 {
+            offset.distance() / (f64::from(MOVES) * speed)
+        } else {
+            0.0
+        };
+        let step = Duration::from_secs_f64(step_secs.max(0.0));
+        let base = self.clock;
+        let id = self.next_pointer();
+        let mut pointer = TestPointer::new(id);
+        let mut ran = self.send_pointer_event(pointer.down(start, base));
+        let mut time = base;
+        for i in 0..=MOVES {
+            let t = f64::from(i) / f64::from(MOVES);
+            let location = start + offset * t;
+            ran += self.send_pointer_event(pointer.move_to(location, time));
+            time += step;
+        }
+        ran += self.send_pointer_event(pointer.up(time));
+        self.clock = time;
+        ran
+    }
+
+    /// Moves the mouse to `position` without a button down, connecting it
+    /// first if needed (an added event). Reports hover, enter and exit.
+    /// Returns how many callbacks ran.
+    pub fn hover_at(&mut self, position: Offset) -> usize {
+        let mut ran = 0;
+        let (id, last) = match self.mouse {
+            Some(mouse) => mouse,
+            None => {
+                let id = PointerId(self.next_pointer());
+                let added = PointerEvent::new(PointerEventKind::Added, id, position, self.clock)
+                    .with_device(PointerDeviceKind::Mouse);
+                ran += self.send_pointer_event(added);
+                (id, position)
+            }
+        };
+        self.mouse = Some((id, position));
+        let hover = PointerEvent::new(PointerEventKind::Hover, id, position, self.clock)
+            .with_device(PointerDeviceKind::Mouse)
+            .with_delta(position - last);
+        ran + self.send_pointer_event(hover)
+    }
+
+    /// Disconnects the mouse (a removed event): every region it was over
+    /// gets an exit. Returns how many callbacks ran.
+    pub fn mouse_exit(&mut self) -> usize {
+        let Some((id, position)) = self.mouse.take() else {
+            return 0;
+        };
+        let removed = PointerEvent::new(PointerEventKind::Removed, id, position, self.clock)
+            .with_device(PointerDeviceKind::Mouse);
+        self.send_pointer_event(removed)
     }
 
     /// The display list of the last successful frame.

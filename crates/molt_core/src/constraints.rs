@@ -1,5 +1,6 @@
 //! Box layout constraints.
 
+use crate::geometry::lerp;
 use crate::{Axis, EdgeInsets, Size};
 
 /// The range of sizes a box is allowed to take.
@@ -36,6 +37,30 @@ impl BoxConstraints {
             min_height,
             max_height,
         }
+    }
+
+    /// Linear interpolation between two sets of constraints, Flutter's
+    /// `BoxConstraints.lerp`.
+    ///
+    /// Each bound is interpolated on its own, except that a bound that is
+    /// infinite in `a` stays infinite. Flutter asserts that a bound is
+    /// either finite in both or infinite in both. Here a bound finite in
+    /// `a` and infinite in `b` interpolates to infinity for any `t` above
+    /// zero, which is what the arithmetic gives.
+    pub fn lerp(a: Self, b: Self, t: f64) -> Self {
+        let bound = |x: f64, y: f64| {
+            if x.is_finite() {
+                lerp(x, y, t)
+            } else {
+                f64::INFINITY
+            }
+        };
+        Self::new(
+            bound(a.min_width, b.min_width),
+            bound(a.max_width, b.max_width),
+            bound(a.min_height, b.min_height),
+            bound(a.max_height, b.max_height),
+        )
     }
 
     /// Constraints that allow exactly one size.
@@ -259,6 +284,28 @@ impl Default for BoxConstraints {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lerp_matches_flutter() {
+        let a = BoxConstraints::new(0.0, 100.0, 10.0, f64::INFINITY);
+        let b = BoxConstraints::new(20.0, 200.0, 30.0, f64::INFINITY);
+        assert_eq!(BoxConstraints::lerp(a, b, 0.0), a);
+        assert_eq!(
+            BoxConstraints::lerp(a, b, 0.5),
+            BoxConstraints::new(10.0, 150.0, 20.0, f64::INFINITY)
+        );
+        assert_eq!(BoxConstraints::lerp(a, b, 1.0), b);
+        assert_eq!(
+            BoxConstraints::lerp(a, b, 1.5),
+            BoxConstraints::new(30.0, 250.0, 40.0, f64::INFINITY)
+        );
+        // A bound infinite in `a` stays infinite.
+        let tight = BoxConstraints::tight(Size::new(50.0, 50.0));
+        assert_eq!(
+            BoxConstraints::lerp(BoxConstraints::EXPAND, tight, 0.5),
+            BoxConstraints::EXPAND
+        );
+    }
 
     #[test]
     fn tight_allows_one_size() {

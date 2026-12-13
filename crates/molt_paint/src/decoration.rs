@@ -107,6 +107,18 @@ impl BorderSide {
         };
         Self::new(Color::lerp(faded(a), faded(b), t), width)
     }
+
+    /// This side scaled by `t`, Flutter's `BorderSide.scale`.
+    ///
+    /// The width is multiplied by `t` and kept at or above zero. The color
+    /// stays. A `t` of zero or less makes the side [`BorderStyle::None`].
+    pub fn scale(self, t: f64) -> Self {
+        Self {
+            color: self.color,
+            width: (self.width * t).max(0.0),
+            style: if t <= 0.0 { BorderStyle::None } else { self.style },
+        }
+    }
 }
 
 impl Default for BorderSide {
@@ -197,13 +209,36 @@ impl Border {
         self.top == self.right && self.top == self.bottom && self.top == self.left
     }
 
-    /// Linear interpolation between two borders, side by side.
+    /// Linear interpolation between two borders, side by side, Flutter's
+    /// `Border.lerp` for two borders. See [`BorderSide::lerp`].
     pub fn lerp(a: &Self, b: &Self, t: f64) -> Self {
         Self {
             top: BorderSide::lerp(a.top, b.top, t),
             right: BorderSide::lerp(a.right, b.right, t),
             bottom: BorderSide::lerp(a.bottom, b.bottom, t),
             left: BorderSide::lerp(a.left, b.left, t),
+        }
+    }
+
+    /// Every side scaled by `t`, Flutter's `Border.scale`. See
+    /// [`BorderSide::scale`].
+    pub fn scale(&self, t: f64) -> Self {
+        Self {
+            top: self.top.scale(t),
+            right: self.right.scale(t),
+            bottom: self.bottom.scale(t),
+            left: self.left.scale(t),
+        }
+    }
+
+    /// Flutter's `Border.lerp` with either side possibly missing: a missing
+    /// border is the other one scaled toward nothing.
+    fn lerp_opt(a: Option<&Self>, b: Option<&Self>, t: f64) -> Option<Self> {
+        match (a, b) {
+            (None, None) => None,
+            (None, Some(b)) => Some(b.scale(t)),
+            (Some(a), None) => Some(a.scale(1.0 - t)),
+            (Some(a), Some(b)) => Some(Self::lerp(a, b, t)),
         }
     }
 
@@ -413,7 +448,11 @@ impl BoxShadow {
         rect.shift(self.offset).inflate(self.spread_radius)
     }
 
-    /// Linear interpolation between two shadows.
+    /// Linear interpolation between two shadows, Flutter's `BoxShadow.lerp`.
+    ///
+    /// Every field is interpolated on its own. Values of `t` outside
+    /// `0.0..=1.0` extrapolate and are not clamped, so a blur or spread
+    /// can go negative (a negative blur paints sharp).
     pub fn lerp(a: &Self, b: &Self, t: f64) -> Self {
         Self {
             color: Color::lerp(a.color, b.color, lerp_t(t)),
@@ -421,6 +460,37 @@ impl BoxShadow {
             blur_radius: lerp(a.blur_radius, b.blur_radius, t),
             spread_radius: lerp(a.spread_radius, b.spread_radius, t),
         }
+    }
+
+    /// This shadow scaled by `factor`, Flutter's `BoxShadow.scale`.
+    ///
+    /// The offset, blur radius and spread radius are multiplied by
+    /// `factor`. The color is left alone, so a shadow scaled toward zero
+    /// shrinks rather than fades, as in Flutter.
+    pub fn scale(&self, factor: f64) -> Self {
+        Self {
+            color: self.color,
+            offset: self.offset * factor,
+            blur_radius: self.blur_radius * factor,
+            spread_radius: self.spread_radius * factor,
+        }
+    }
+
+    /// Interpolates two shadow lists, Flutter's `BoxShadow.lerpList`.
+    ///
+    /// Shadows at the same index are interpolated with
+    /// [`lerp`](Self::lerp). When one list is longer, its extra shadows
+    /// are scaled toward nothing: an extra shadow of `a` by `1 - t`, an
+    /// extra shadow of `b` by `t` (see [`scale`](Self::scale)). The result
+    /// has as many shadows as the longer list. An empty list stands for
+    /// Flutter's `null`.
+    pub fn lerp_list(a: &[Self], b: &[Self], t: f64) -> Vec<Self> {
+        let common = a.len().min(b.len());
+        let mut out = Vec::with_capacity(a.len().max(b.len()));
+        out.extend(a.iter().zip(b).map(|(a, b)| Self::lerp(a, b, t)));
+        out.extend(a.iter().skip(common).map(|s| s.scale(1.0 - t)));
+        out.extend(b.iter().skip(common).map(|s| s.scale(t)));
+        out
     }
 }
 
@@ -519,6 +589,94 @@ impl BoxDecoration {
     pub fn with_shape(mut self, shape: BoxShape) -> Self {
         self.shape = shape;
         self
+    }
+
+    /// Interpolates two decorations, Flutter's `BoxDecoration.lerp`.
+    ///
+    /// - Both missing gives `None`.
+    /// - One missing: the other is [`scale`](Self::scale)d toward nothing,
+    ///   `b` by `t` or `a` by `1 - t`.
+    /// - Otherwise `t == 0.0` gives `a` and `t == 1.0` gives `b` unchanged,
+    ///   and in between each field is interpolated:
+    ///   - `color`: Flutter's `Color.lerp`, where a missing color is the
+    ///     other one fading in or out by alpha
+    ///   - `gradient`: [`GradientSpec::lerp`], or the other gradient scaled
+    ///     toward nothing when one is missing
+    ///   - `border`: [`Border::lerp`], or the other border scaled
+    ///     ([`Border::scale`]) when one is missing
+    ///   - `border_radius`: [`BorderRadius::lerp`], or the other radius
+    ///     multiplied by `t` (or `1 - t`) when one is missing
+    ///   - `box_shadow`: [`BoxShadow::lerp_list`]
+    ///   - `shape`: `a`'s below `t = 0.5`, `b`'s from there on. The shapes
+    ///     are not blended. A circle ignores its border radius, so a radius
+    ///     interpolated toward a circle only shows once the shape switches.
+    ///   - `background_blend_mode`: switches at `t = 0.5` like the shape.
+    ///     Flutter drops it (the result has none); switching keeps the
+    ///     ends of an animation looking like the ends.
+    pub fn lerp(a: Option<&Self>, b: Option<&Self>, t: f64) -> Option<Self> {
+        let (a, b) = match (a, b) {
+            (None, None) => return None,
+            (None, Some(b)) => return Some(b.scale(t)),
+            (Some(a), None) => return Some(a.scale(1.0 - t)),
+            (Some(a), Some(b)) => (a, b),
+        };
+        if t == 0.0 {
+            return Some(a.clone());
+        }
+        if t == 1.0 {
+            return Some(b.clone());
+        }
+        let color = match (a.color, b.color) {
+            (None, None) => None,
+            (None, Some(b)) => Some(b.scale_alpha_clamped(lerp_t(t))),
+            (Some(a), None) => Some(a.scale_alpha_clamped(lerp_t(1.0 - t))),
+            (Some(a), Some(b)) => Some(Color::lerp(a, b, lerp_t(t))),
+        };
+        let gradient = match (&a.gradient, &b.gradient) {
+            (None, None) => None,
+            (None, Some(b)) => Some(b.scale(t)),
+            (Some(a), None) => Some(a.scale(1.0 - t)),
+            (Some(a), Some(b)) => Some(GradientSpec::lerp(a, b, t)),
+        };
+        let border_radius = match (a.border_radius, b.border_radius) {
+            (None, None) => None,
+            (None, Some(b)) => Some(b * t),
+            (Some(a), None) => Some(a * (1.0 - t)),
+            (Some(a), Some(b)) => Some(BorderRadius::lerp(a, b, t)),
+        };
+        let (shape, background_blend_mode) = if t < 0.5 {
+            (a.shape, a.background_blend_mode)
+        } else {
+            (b.shape, b.background_blend_mode)
+        };
+        Some(Self {
+            color,
+            gradient,
+            background_blend_mode,
+            border: Border::lerp_opt(a.border.as_ref(), b.border.as_ref(), t),
+            border_radius,
+            box_shadow: BoxShadow::lerp_list(&a.box_shadow, &b.box_shadow, t),
+            shape,
+        })
+    }
+
+    /// This decoration scaled by `factor`, Flutter's `BoxDecoration.scale`:
+    /// what [`lerp`](Self::lerp) uses when the other side is missing.
+    ///
+    /// The color and every gradient color have their alpha multiplied by
+    /// `factor` (clamped to `0.0..=1.0`), the border is
+    /// [`Border::scale`]d, the corner radii are multiplied by `factor` and
+    /// every shadow is [`BoxShadow::scale`]d. The shape and blend mode stay.
+    pub fn scale(&self, factor: f64) -> Self {
+        Self {
+            color: self.color.map(|c| c.scale_alpha_clamped(lerp_t(factor))),
+            gradient: self.gradient.as_ref().map(|g| g.scale(factor)),
+            background_blend_mode: self.background_blend_mode,
+            border: self.border.map(|b| b.scale(factor)),
+            border_radius: self.border_radius.map(|r| r * factor),
+            box_shadow: self.box_shadow.iter().map(|s| s.scale(factor)).collect(),
+            shape: self.shape,
+        }
     }
 
     /// The space the decoration takes up inside the box: the border's
@@ -738,8 +896,9 @@ fn reverse_subpath(dst: &mut Path, subpath: &[PathEl]) {
     }
 }
 
+/// Flutter's `lerpDouble`: `a * (1 - t) + b * t`.
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
+    a * (1.0 - t) + b * t
 }
 
 /// Narrows an interpolation factor for [`Color::lerp`], which takes `f32`.
@@ -754,7 +913,7 @@ fn lerp_t(t: f64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DrawOp;
+    use crate::{ColorStop, DrawOp};
 
     const RECT: Rect = Rect::from_ltwh(0.0, 0.0, 100.0, 50.0);
 
@@ -1397,6 +1556,183 @@ mod tests {
 
         let border = Border::lerp(&Border::all(a), &Border::all(b), 0.5);
         assert_eq!(border, Border::all(mid));
+    }
+
+    #[test]
+    fn border_side_lerp_extrapolates_and_scales() {
+        let a = BorderSide::new(Color::BLACK, 2.0);
+        let b = BorderSide::new(Color::WHITE, 4.0);
+        // t = 1.5: width 2 * -0.5 + 4 * 1.5 = 5. The color runs past white
+        // (components are not clamped), the alpha stays 1.
+        let far = BorderSide::lerp(a, b, 1.5);
+        assert_eq!(far.width, 5.0);
+        assert_eq!(far.style, BorderStyle::Solid);
+        assert_eq!((far.color.r, far.color.a), (1.5, 1.0));
+        // t = -2: width 2 * 3 + 4 * -2 = -2, below zero, so no side.
+        assert_eq!(BorderSide::lerp(a, b, -2.0), BorderSide::NONE);
+        // From a hidden side: the hidden side's color fades in, from
+        // transparent black, and the result is solid.
+        let hidden = BorderSide::new(Color::RED, 0.0).with_style(BorderStyle::None);
+        let from_hidden = BorderSide::lerp(hidden, BorderSide::new(Color::RED, 4.0), 0.25);
+        assert_eq!(from_hidden.width, 1.0);
+        assert_eq!(from_hidden.style, BorderStyle::Solid);
+        assert_eq!(from_hidden.color, Color::new(1.0, 0.0, 0.0, 0.25));
+        // Two hidden sides stay hidden.
+        assert_eq!(
+            BorderSide::lerp(hidden, hidden.with_style(BorderStyle::None), 0.5).style,
+            BorderStyle::None
+        );
+
+        assert_eq!(a.scale(0.5), BorderSide::new(Color::BLACK, 1.0));
+        assert_eq!(a.scale(2.0), BorderSide::new(Color::BLACK, 4.0));
+        assert_eq!(
+            a.scale(0.0),
+            BorderSide::new(Color::BLACK, 0.0).with_style(BorderStyle::None)
+        );
+        assert_eq!(
+            a.scale(-1.0),
+            BorderSide::new(Color::BLACK, 0.0).with_style(BorderStyle::None)
+        );
+        assert_eq!(
+            Border::all(a).with_top(b).scale(0.5),
+            Border::all(BorderSide::new(Color::BLACK, 1.0)).with_top(BorderSide::new(Color::WHITE, 2.0))
+        );
+        let ab = Border::lerp(&Border::all(a), &Border::all(b).with_left(a), 0.5);
+        assert_eq!(ab.left, a);
+        assert_eq!(ab.top.width, 3.0);
+    }
+
+    #[test]
+    fn box_shadow_lerp_and_scale() {
+        let a = BoxShadow::new(Color::BLACK, Offset::new(2.0, 4.0), 8.0, 2.0);
+        let b = BoxShadow::new(Color::WHITE, Offset::new(6.0, 0.0), 4.0, -2.0);
+        assert_eq!(BoxShadow::lerp(&a, &b, 0.0), a);
+        assert_eq!(BoxShadow::lerp(&a, &b, 1.0), b);
+        let mid = BoxShadow::lerp(&a, &b, 0.5);
+        assert_eq!(mid.offset, Offset::new(4.0, 2.0));
+        assert_eq!((mid.blur_radius, mid.spread_radius), (6.0, 0.0));
+        assert_eq!(mid.color, Color::new(0.5, 0.5, 0.5, 1.0));
+        // Extrapolated, t = 3: blur 8 * -2 + 4 * 3 = -4, not clamped.
+        let far = BoxShadow::lerp(&a, &b, 3.0);
+        assert_eq!(far.offset, Offset::new(14.0, -8.0));
+        assert_eq!((far.blur_radius, far.spread_radius), (-4.0, -10.0));
+
+        // Scaling shrinks the shadow but keeps its color.
+        assert_eq!(
+            a.scale(0.25),
+            BoxShadow::new(Color::BLACK, Offset::new(0.5, 1.0), 2.0, 0.5)
+        );
+    }
+
+    #[test]
+    fn box_shadow_lists_of_different_lengths() {
+        let s1 = BoxShadow::new(Color::BLACK, Offset::new(0.0, 4.0), 8.0, 0.0);
+        let s2 = BoxShadow::new(Color::RED, Offset::new(4.0, 4.0), 4.0, 4.0);
+        let s3 = BoxShadow::new(Color::WHITE, Offset::new(0.0, 0.0), 0.0, 8.0);
+        // a longer: the extra shadow of a shrinks by 1 - t = 0.75.
+        assert_eq!(
+            BoxShadow::lerp_list(&[s1, s2], &[s3], 0.25),
+            vec![
+                BoxShadow::new(Color::new(0.25, 0.25, 0.25, 1.0), Offset::new(0.0, 3.0), 6.0, 2.0),
+                BoxShadow::new(Color::RED, Offset::new(3.0, 3.0), 3.0, 3.0),
+            ]
+        );
+        // b longer: the extra shadow of b grows by t = 0.25.
+        assert_eq!(
+            BoxShadow::lerp_list(&[s3], &[s3, s2], 0.25),
+            vec![s3, BoxShadow::new(Color::RED, Offset::new(1.0, 1.0), 1.0, 1.0)]
+        );
+        // From nothing.
+        assert_eq!(
+            BoxShadow::lerp_list(&[], &[s2], 0.5),
+            vec![BoxShadow::new(Color::RED, Offset::new(2.0, 2.0), 2.0, 2.0)]
+        );
+        assert_eq!(BoxShadow::lerp_list(&[s1], &[], 1.0), vec![s1.scale(0.0)]);
+        assert!(BoxShadow::lerp_list(&[], &[], 0.5).is_empty());
+    }
+
+    #[test]
+    fn box_decoration_lerp_with_one_side_missing() {
+        let spec = GradientSpec::linear(
+            molt_core::Alignment::TOP_CENTER,
+            molt_core::Alignment::BOTTOM_CENTER,
+            &[Color::RED, Color::BLUE],
+        );
+        let d = BoxDecoration::new()
+            .with_color(Color::RED)
+            .with_gradient(spec.clone())
+            .with_border(Border::all(BorderSide::new(Color::BLUE, 4.0)))
+            .with_border_radius(BorderRadius::circular(8.0))
+            .with_shadow(BoxShadow::new(Color::BLACK, Offset::new(2.0, 4.0), 6.0, 1.0))
+            .with_shape(BoxShape::Rectangle);
+        assert_eq!(BoxDecoration::lerp(None, None, 0.5), None);
+        // a missing, t = 0.75: b scaled by 0.75.
+        let expected = BoxDecoration::new()
+            .with_color(Color::new(1.0, 0.0, 0.0, 0.75))
+            .with_gradient(spec.clone().with_stops(vec![
+                ColorStop::new(0.0, Color::new(1.0, 0.0, 0.0, 0.75)),
+                ColorStop::new(1.0, Color::new(0.0, 0.0, 1.0, 0.75)),
+            ]))
+            .with_border(Border::all(BorderSide::new(Color::BLUE, 3.0)))
+            .with_border_radius(BorderRadius::circular(6.0))
+            .with_shadow(BoxShadow::new(Color::BLACK, Offset::new(1.5, 3.0), 4.5, 0.75));
+        assert_eq!(BoxDecoration::lerp(None, Some(&d), 0.75), Some(expected.clone()));
+        // b missing, t = 0.25: a scaled by 1 - 0.25, the same thing.
+        assert_eq!(BoxDecoration::lerp(Some(&d), None, 0.25), Some(expected));
+        // Scaled all the way down, the border is hidden and the color clear.
+        let gone = BoxDecoration::lerp(Some(&d), None, 1.0).expect("a decoration");
+        assert_eq!(gone.color, Some(Color::new(1.0, 0.0, 0.0, 0.0)));
+        assert_eq!(gone.border.map(|b| b.top.style), Some(BorderStyle::None));
+        assert_eq!(gone.border_radius, Some(BorderRadius::ZERO));
+        assert_eq!(gone.box_shadow[0].blur_radius, 0.0);
+        // The shape is kept.
+        let circle = BoxDecoration::new()
+            .with_color(Color::RED)
+            .with_shape(BoxShape::Circle);
+        assert_eq!(
+            BoxDecoration::lerp(Some(&circle), None, 0.5).map(|d| d.shape),
+            Some(BoxShape::Circle)
+        );
+    }
+
+    #[test]
+    fn box_decoration_lerp_field_by_field() {
+        let a = BoxDecoration::new()
+            .with_border_radius(BorderRadius::circular(4.0))
+            .with_shadow(BoxShadow::new(Color::BLACK, Offset::new(0.0, 4.0), 4.0, 0.0))
+            .with_background_blend_mode(BlendMode::Multiply);
+        let b = BoxDecoration::new()
+            .with_color(Color::WHITE)
+            .with_border(Border::all(BorderSide::new(Color::RED, 2.0)))
+            .with_shape(BoxShape::Circle);
+        assert_eq!(BoxDecoration::lerp(Some(&a), Some(&b), 0.0), Some(a.clone()));
+        assert_eq!(BoxDecoration::lerp(Some(&a), Some(&b), 1.0), Some(b.clone()));
+        let mid = BoxDecoration::lerp(Some(&a), Some(&b), 0.5).expect("a decoration");
+        // The missing color fades in by alpha.
+        assert_eq!(mid.color, Some(Color::new(1.0, 1.0, 1.0, 0.5)));
+        // The missing border is b's scaled by t.
+        assert_eq!(mid.border, Some(Border::all(BorderSide::new(Color::RED, 1.0))));
+        // The missing radius is a's times 1 - t.
+        assert_eq!(mid.border_radius, Some(BorderRadius::circular(2.0)));
+        // a's extra shadow shrinks by 1 - t.
+        assert_eq!(
+            mid.box_shadow,
+            vec![BoxShadow::new(Color::BLACK, Offset::new(0.0, 2.0), 2.0, 0.0)]
+        );
+        // Shape and blend mode switch at one half.
+        assert_eq!((mid.shape, mid.background_blend_mode), (BoxShape::Circle, None));
+        let early = BoxDecoration::lerp(Some(&a), Some(&b), 0.25).expect("a decoration");
+        assert_eq!(
+            (early.shape, early.background_blend_mode),
+            (BoxShape::Rectangle, Some(BlendMode::Multiply))
+        );
+        assert_eq!(early.color, Some(Color::new(1.0, 1.0, 1.0, 0.25)));
+        // Extrapolating past b: t = 1.5 grows b's border to 3 and keeps the
+        // color's alpha at 1.
+        let far = BoxDecoration::lerp(Some(&a), Some(&b), 1.5).expect("a decoration");
+        assert_eq!(far.border, Some(Border::all(BorderSide::new(Color::RED, 3.0))));
+        assert_eq!(far.color, Some(Color::WHITE));
+        assert_eq!(far.border_radius, Some(BorderRadius::circular(-2.0)));
     }
 
     #[test]

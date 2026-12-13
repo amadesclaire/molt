@@ -161,6 +161,12 @@ pub struct RenderTree {
     /// Typed values shared by all nodes, such as the font collection. Empty
     /// while an intrinsic pass holds them.
     pub(crate) services: Services,
+    /// Whether the semantics last built by
+    /// [`flush_semantics`](Self::flush_semantics) are still up to date.
+    /// Starts false, so the first flush builds.
+    pub(crate) semantics_clean: bool,
+    /// Maps the root's coordinates to the platform's for semantics.
+    pub(crate) semantics_transform: molt_core::Affine,
 }
 
 impl RenderTree {
@@ -400,7 +406,9 @@ impl RenderTree {
         self.tree.get(id).is_some_and(|n| n.needs_paint)
     }
 
-    /// Marks `id` and every ancestor as needing paint. A stale id is ignored.
+    /// Marks `id` and every ancestor as needing paint, and the semantics as
+    /// needing an update (see [`flush_semantics`](Self::flush_semantics)).
+    /// A stale id is ignored.
     ///
     /// This invalidates the cached display list of the nearest repaint
     /// boundary, and also of every boundary above it: each of those embeds
@@ -411,6 +419,10 @@ impl RenderTree {
     /// their `paint`. Only the non-boundary nodes on the way up are painted
     /// again.
     pub fn mark_needs_paint(&mut self, id: RenderId) {
+        if self.tree.contains(id) {
+            // Whatever changes paint may change semantics too.
+            self.semantics_clean = false;
+        }
         let mut current = id;
         loop {
             let parent = self.tree.parent(current);
@@ -486,6 +498,9 @@ impl RenderTree {
         }
         if self.tree.parent(id).is_some() {
             return Err(TreeError::AlreadyAttached);
+        }
+        if self.root != Some(id) {
+            self.semantics_clean = false;
         }
         self.root = Some(id);
         Ok(())
@@ -603,6 +618,7 @@ impl RenderTree {
         self.dirty.retain(|&d| tree.contains(d));
         if self.root.is_some_and(|r| !self.tree.contains(r)) {
             self.root = None;
+            self.semantics_clean = false;
         }
         if let Some(parent) = parent {
             self.mark_needs_layout(parent);
@@ -628,7 +644,8 @@ impl RenderTree {
     /// boundary, which is queued instead.
     ///
     /// Also marks `id` as needing paint (see
-    /// [`mark_needs_paint`](Self::mark_needs_paint)), so painting before the
+    /// [`mark_needs_paint`](Self::mark_needs_paint)), and with it the
+    /// semantics, so painting before the
     /// next layout reports [`PaintError::NeedsLayout`](crate::PaintError::NeedsLayout)
     /// instead of returning a stale cached list.
     pub fn mark_needs_layout(&mut self, id: RenderId) {

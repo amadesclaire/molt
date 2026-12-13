@@ -415,6 +415,12 @@ impl RenderObject for RenderWrap {
             ctx.paint_children(offset);
         }
     }
+
+    /// Flutter's `RenderWrap.describeApproximatePaintClip`.
+    fn paint_clip(&self, size: Size) -> Option<Rect> {
+        (self.has_visual_overflow && self.clip_behavior.clips())
+            .then(|| Rect::from_origin_size(Offset::ZERO, size))
+    }
 }
 
 #[cfg(test)]

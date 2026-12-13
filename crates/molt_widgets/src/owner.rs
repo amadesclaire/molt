@@ -32,11 +32,11 @@ use molt_core::{BoxConstraints, Offset, Size};
 use molt_paint::DisplayList;
 use molt_render::{HitTestResult, RenderId, RenderTree};
 
-use crate::context::{BuildCx, EventCx, inherited_of};
+use crate::context::{BuildCx, inherited_of};
 use crate::element::{ElementId, ElementKind, ElementNode, InheritedMap, Lifecycle};
 use crate::error::{BuildError, FrameError};
 use crate::key::{GlobalKey, Key};
-use crate::listener::RenderPointerListener;
+use crate::input::InputState;
 use crate::widget::{Children, Erased, InheritedWidget, IntoWidget, Widget};
 
 /// The output of one [`BuildOwner::pump`].
@@ -71,6 +71,8 @@ pub struct BuildOwner {
     /// States with an active ticker, mapped to the frame timestamp of their
     /// first tick (`None` until that frame).
     pub(crate) tickers: HashMap<ElementId, Option<Duration>>,
+    /// Pointer input: gestures, listeners, the mouse tracker.
+    pub(crate) input: InputState,
 }
 
 impl Default for BuildOwner {
@@ -106,6 +108,7 @@ impl BuildOwner {
             build_count: 0,
             last_layout: None,
             tickers: HashMap::new(),
+            input: InputState::default(),
         }
     }
 
@@ -292,6 +295,7 @@ impl BuildOwner {
         };
         self.last_layout = Some((root, constraints));
         let paint = self.render.flush_paint(root);
+        self.post_frame_mouse_check();
         build?;
         layout?;
         let display_list = paint?;
@@ -309,31 +313,13 @@ impl BuildOwner {
         }
     }
 
-    /// Hit tests at `position` and calls the `on_tap` callback of every hit
-    /// [`RenderPointerListener`], deepest first. Returns how many callbacks
-    /// ran. State changes take effect at the next [`pump`](Self::pump).
-    pub fn dispatch_tap(&mut self, position: Offset) -> usize {
-        let result = self.hit_test(position);
-        let callbacks: Vec<_> = result
-            .entries
-            .iter()
-            .filter_map(|entry| {
-                self.render
-                    .object::<RenderPointerListener>(entry.id)
-                    .and_then(|l| l.on_tap.clone())
-            })
-            .collect();
-        let mut cx = EventCx::new(self);
-        for callback in &callbacks {
-            callback(&mut cx);
-        }
-        callbacks.len()
-    }
-
     /// Takes every error recorded since the last build scope.
     pub fn take_errors(&mut self) -> Vec<BuildError> {
         std::mem::take(&mut self.errors)
     }
+
+    /// Work that follows every input event: applies pending focus changes.
+    pub(crate) fn after_input(&mut self) {}
 
     pub(crate) fn record(&mut self, error: BuildError) {
         self.errors.push(error);
@@ -345,6 +331,7 @@ impl BuildOwner {
         self.flush_dirty();
         self.finalize_tree();
         self.claimed.clear();
+        self.flush_pending_gestures();
         let errors = std::mem::take(&mut self.errors);
         match errors.into_iter().next() {
             Some(error) => Err(error),
@@ -993,6 +980,7 @@ impl BuildOwner {
             self.root = None;
         }
         self.tickers.remove(&element);
+        self.input_element_unmounted(element);
         match node.kind {
             ElementKind::Stateful {
                 state: Some(mut state),

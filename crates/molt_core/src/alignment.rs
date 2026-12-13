@@ -303,6 +303,11 @@ mod tests {
             Alignment::lerp(Alignment::TOP_LEFT, Alignment::CENTER, 0.25),
             Alignment::new(-0.75, -0.75)
         );
+        assert_eq!(Alignment::lerp(a, b, 0.0), a);
+        assert_eq!(Alignment::lerp(a, b, 1.0), b);
+        assert_eq!(Alignment::lerp(a, b, 0.5), Alignment::new(-0.25, 0.375));
+        // Extrapolation: t = 2 gives 2b - a.
+        assert_eq!(Alignment::lerp(a, b, 2.0), Alignment::new(-2.5, 2.25));
     }
 
     #[test]
@@ -354,6 +359,16 @@ mod tests {
                 0.5
             ),
             AlignmentDirectional::CENTER
+        );
+        assert_eq!(AlignmentDirectional::lerp(a, b, 0.0), a);
+        assert_eq!(AlignmentDirectional::lerp(a, b, 1.0), b);
+        assert_eq!(
+            AlignmentDirectional::lerp(a, b, 0.5),
+            AlignmentDirectional::new(0.0, 0.75)
+        );
+        assert_eq!(
+            AlignmentDirectional::lerp(a, b, -1.0),
+            AlignmentDirectional::new(1.5, 0.0)
         );
     }
 }
