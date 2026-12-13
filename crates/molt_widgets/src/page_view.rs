@@ -18,7 +18,9 @@ use molt_scroll::{PageMetrics, ScrollNotification, ScrollPhysics};
 use crate::context::{BuildCx, OwnerContext, ValueCallback};
 use crate::notification::NotificationListener;
 use crate::scrollable::{PageConfig, ScrollController, Scrollable, ScrollableHandle, page_physics};
-use crate::sliver::{SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate, SliverFillViewport};
+use crate::sliver::{
+    SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate, SliverFillViewport,
+};
 use crate::viewport::Viewport;
 use crate::widget::{IntoWidget, State, StatefulWidget, Widget};
 
@@ -115,7 +117,12 @@ impl PageController {
     }
 
     /// Animates to the next page.
-    pub fn next_page<C: Curve + 'static>(&self, cx: &mut impl OwnerContext, duration: Duration, curve: C) -> bool {
+    pub fn next_page<C: Curve + 'static>(
+        &self,
+        cx: &mut impl OwnerContext,
+        duration: Duration,
+        curve: C,
+    ) -> bool {
         let Some(page) = self.page(cx) else {
             return false;
         };

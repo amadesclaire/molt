@@ -48,8 +48,9 @@ use molt_render::{
     RenderId, RenderShrinkWrappingViewport, RenderSingleChildViewport, RenderTree, RenderViewport,
 };
 use molt_scroll::{
-    ClampingScrollPhysics, FixedScrollMetrics, PageScrollPhysics, ScrollMetrics, ScrollPhysics, ScrollPosition,
-    ScrollPositionAlignmentPolicy, pixels_after_viewport_resize, pixels_from_page, platform_default_physics,
+    ClampingScrollPhysics, FixedScrollMetrics, PageScrollPhysics, ScrollMetrics, ScrollPhysics,
+    ScrollPosition, ScrollPositionAlignmentPolicy, pixels_after_viewport_resize, pixels_from_page,
+    platform_default_physics,
 };
 
 use crate::actions::{Actions, ScrollIncrementType, ScrollIntent};
@@ -731,9 +732,8 @@ impl StatefulWidget for Scrollable {
 
     fn create_state(&self) -> ScrollableState {
         let initial = match (&self.controller, &self.page) {
-            (_, Some(_)) => 0.0,
             (Some(c), None) => c.initial_scroll_offset(),
-            (None, None) => 0.0,
+            _ => 0.0,
         };
         ScrollableState {
             position: ScrollPosition::new(
@@ -807,19 +807,17 @@ impl State<Scrollable> for ScrollableState {
         let axis = widget.axis_direction.axis();
         let actions = Actions::new(widget.viewport.clone())
             .on::<ScrollIntent>(move |cx, intent| scroll_action(cx, element, *intent));
-        let listener = Listener::new()
-            .on_pointer_signal(move |cx, event| handle_pointer_signal(cx, element, axis, event))
-            .child(actions);
+        // As in Flutter, the signal listener sits above the opaque detector,
+        // so it is hit wherever the scrollable is.
         let mut detector = RawGestureDetector::new().behavior(HitTestBehavior::Opaque);
         if self.can_drag {
-            detector = detector.recognizer(drag_factory(
-                axis,
-                &*physics,
-                widget.drag_start_behavior,
-                element,
-            ));
+            detector =
+                detector.recognizer(drag_factory(axis, &*physics, widget.drag_start_behavior, element));
         }
-        detector.child(listener).into_widget()
+        Listener::new()
+            .on_pointer_signal(move |cx, event| handle_pointer_signal(cx, element, axis, event))
+            .child(detector.child(actions))
+            .into_widget()
     }
 }
 
@@ -927,12 +925,12 @@ fn handle_pointer_signal(cx: &mut EventCx<'_>, element: ElementId, axis: Axis, e
 /// The scroll offset change a [`ScrollIntent`] asks of a scrollable,
 /// Flutter's `ScrollAction._getIncrement`.
 fn intent_increment(metrics: &FixedScrollMetrics, intent: ScrollIntent) -> f64 {
+    use TraversalDirection as D;
+    use molt_scroll::AxisDirection as A;
     let increment = match intent.kind {
         ScrollIncrementType::Line => SCROLL_LINE_INCREMENT,
         ScrollIncrementType::Page => SCROLL_PAGE_FACTOR * metrics.viewport_dimension,
     };
-    use TraversalDirection as D;
-    use molt_scroll::AxisDirection as A;
     match (metrics.axis_direction, intent.direction) {
         (A::Down, D::Down) | (A::Up, D::Up) | (A::Right, D::Right) | (A::Left, D::Left) => increment,
         (A::Down, D::Up) | (A::Up, D::Down) | (A::Right, D::Left) | (A::Left, D::Right) => -increment,
@@ -955,7 +953,11 @@ fn scroll_action(cx: &mut EventCx<'_>, element: ElementId, intent: ScrollIntent)
         .max(metrics.min_scroll_extent)
         .min(metrics.max_scroll_extent);
     owner.with_scroll_position(element, |p| {
-        p.animate_to(target, SCROLL_ACTION_DURATION, molt_animation::curves::EASE_IN_OUT);
+        p.animate_to(
+            target,
+            SCROLL_ACTION_DURATION,
+            molt_animation::curves::EASE_IN_OUT,
+        );
     });
 }
 
@@ -1119,7 +1121,8 @@ impl BuildOwner {
             let Some(dims) = viewport.dims(&self.render) else {
                 continue;
             };
-            let Some(applied) = self.with_state_mut::<ScrollableState, _>(element, |s| s.apply_dims(dims)) else {
+            let Some(applied) = self.with_state_mut::<ScrollableState, _>(element, |s| s.apply_dims(dims))
+            else {
                 continue;
             };
             if applied.pixels != dims.offset {
@@ -1178,7 +1181,10 @@ impl BuildOwner {
 
 /// Page snapping physics for a [`PageView`](crate::PageView) with
 /// `viewport_fraction`, over `parent` when given.
-pub(crate) fn page_physics(viewport_fraction: f64, parent: Option<&dyn ScrollPhysics>) -> Rc<dyn ScrollPhysics> {
+pub(crate) fn page_physics(
+    viewport_fraction: f64,
+    parent: Option<&dyn ScrollPhysics>,
+) -> Rc<dyn ScrollPhysics> {
     let page = PageScrollPhysics::new().with_viewport_fraction(viewport_fraction);
     match parent {
         Some(parent) => Rc::new(page.with_boxed_parent(parent.clone_box())),

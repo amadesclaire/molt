@@ -121,9 +121,11 @@ impl BuildOwner {
     /// The render-object element owning `id`.
     pub(crate) fn element_of_render(&self, id: RenderId) -> Option<ElementId> {
         let root = self.root()?;
-        self.elements
-            .descendants(root)
-            .find(|&e| self.elements.get(e).is_some_and(|n| matches!(n.kind, ElementKind::Render { render } if render == id)))
+        self.elements.descendants(root).find(|&e| {
+            self.elements
+                .get(e)
+                .is_some_and(|n| matches!(n.kind, ElementKind::Render { render } if render == id))
+        })
     }
 }
 
@@ -291,7 +293,11 @@ impl RenderObjectWidget for Semantics {
         self.render()
     }
 
-    fn update_render_object(&self, cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderSemanticsAnnotations>) {
+    fn update_render_object(
+        &self,
+        cx: &mut BuildCx<'_>,
+        render: &mut RenderMut<'_, RenderSemanticsAnnotations>,
+    ) {
         let element = cx.element();
         owner_of_mut(cx).set_semantics_handlers(element, semantics_handlers(self).0);
         let new = self.render();
@@ -329,7 +335,8 @@ impl RenderObjectWidget for MergeSemantics {
         RenderMergeSemantics::new()
     }
 
-    fn update_render_object(&self, _cx: &mut BuildCx<'_>, _render: &mut RenderMut<'_, RenderMergeSemantics>) {}
+    fn update_render_object(&self, _cx: &mut BuildCx<'_>, _render: &mut RenderMut<'_, RenderMergeSemantics>) {
+    }
 
     fn children(&self) -> Children<'_> {
         Children::from_option(self.child.as_ref())
@@ -368,7 +375,11 @@ impl RenderObjectWidget for ExcludeSemantics {
         RenderExcludeSemantics::new(self.excluding)
     }
 
-    fn update_render_object(&self, _cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderExcludeSemantics>) {
+    fn update_render_object(
+        &self,
+        _cx: &mut BuildCx<'_>,
+        render: &mut RenderMut<'_, RenderExcludeSemantics>,
+    ) {
         if render.get().is_some_and(|r| r.excluding != self.excluding) {
             render.semantics(|r| r.excluding = self.excluding);
         }
@@ -444,7 +455,11 @@ impl RenderObjectWidget for IndexedSemantics {
         RenderIndexedSemantics::new(self.index)
     }
 
-    fn update_render_object(&self, _cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderIndexedSemantics>) {
+    fn update_render_object(
+        &self,
+        _cx: &mut BuildCx<'_>,
+        render: &mut RenderMut<'_, RenderIndexedSemantics>,
+    ) {
         if render.get().is_some_and(|r| r.index != self.index) {
             render.semantics(|r| r.index = self.index);
         }

@@ -124,10 +124,18 @@ impl ScrollbarState {
         let g = self.geometry(&widget.config)?;
         let axis = self.metrics?.axis_direction.axis();
         Some(match axis {
-            Axis::Vertical => Rect::from_ltwh(size.width - widget.thickness, g.thumb_offset, widget.thickness, g.thumb_extent),
-            Axis::Horizontal => {
-                Rect::from_ltwh(g.thumb_offset, size.height - widget.thickness, g.thumb_extent, widget.thickness)
-            }
+            Axis::Vertical => Rect::from_ltwh(
+                size.width - widget.thickness,
+                g.thumb_offset,
+                widget.thickness,
+                g.thumb_extent,
+            ),
+            Axis::Horizontal => Rect::from_ltwh(
+                g.thumb_offset,
+                size.height - widget.thickness,
+                g.thumb_extent,
+                widget.thickness,
+            ),
         })
     }
 }
@@ -141,7 +149,11 @@ impl StatefulWidget for Scrollbar {
 }
 
 /// The scrollable a scrollbar drives.
-fn target(owner: &BuildOwner, element: ElementId, controller: Option<ScrollController>) -> Option<ScrollableHandle> {
+fn target(
+    owner: &BuildOwner,
+    element: ElementId,
+    controller: Option<ScrollController>,
+) -> Option<ScrollableHandle> {
     if let Some(controller) = controller {
         return controller.scrollable(owner);
     }
@@ -171,7 +183,9 @@ fn on_notification(cx: &mut EventCx<'_>, element: ElementId, notification: &Scro
                     s.scrolling = false;
                     true
                 }
-                ScrollNotification::UserScroll { .. } | ScrollNotification::ScrollMetricsChanged { .. } => false,
+                ScrollNotification::UserScroll { .. } | ScrollNotification::ScrollMetricsChanged { .. } => {
+                    false
+                }
             }
         })
         .unwrap_or(false);
@@ -204,7 +218,8 @@ impl State<Scrollbar> for ScrollbarState {
         } else if elapsed < SCROLLBAR_TIME_TO_FADE {
             self.opacity = 1.0;
         } else {
-            let t = (elapsed - SCROLLBAR_TIME_TO_FADE).as_secs_f64() / SCROLLBAR_FADE_DURATION.as_secs_f64();
+            let t = elapsed.saturating_sub(SCROLLBAR_TIME_TO_FADE).as_secs_f64()
+                / SCROLLBAR_FADE_DURATION.as_secs_f64();
             self.opacity = (1.0 - t).clamp(0.0, 1.0);
             if self.opacity == 0.0 {
                 cx.stop_ticker();
@@ -252,94 +267,115 @@ impl State<Scrollbar> for ScrollbarState {
         };
         let mut track: Widget = Stack::new([thumb.into_widget()]).into_widget();
         if widget.interactive && self.opacity > 0.0 {
-            let controller = widget.controller;
-            let config = widget.config;
-            let on_tap_up = move |cx: &mut EventCx<'_>, details: &molt_gestures::TapUpDetails| {
-                let position = along(axis, details.local_position);
-                let Some(target) = target(cx.owner(), element, controller) else {
-                    return;
-                };
-                let Some(metrics) = target.metrics(cx) else {
-                    return;
-                };
-                let Some(g) = scrollbar_geometry(&metrics, &config) else {
-                    return;
-                };
-                let mut increment = SCROLL_PAGE_FACTOR * metrics.viewport_dimension;
-                if position < g.thumb_offset {
-                    increment = -increment;
-                } else if position <= g.thumb_offset + g.thumb_extent {
-                    return;
-                }
-                if metrics.axis_direction.is_reversed() {
-                    increment = -increment;
-                }
-                let to = (metrics.pixels + increment)
-                    .max(metrics.min_scroll_extent)
-                    .min(metrics.max_scroll_extent);
-                target.animate_to(cx, to, TRACK_TAP_DURATION, molt_animation::curves::EASE_IN_OUT);
-            };
-            let on_start = move |cx: &mut EventCx<'_>, details: &molt_gestures::DragStartDetails| {
-                let position = along(axis, details.local_position);
-                let owner = cx.owner_mut();
-                owner.with_state_mut::<ScrollbarState, _>(element, |s| {
-                    s.dragging = s
-                        .geometry(&config)
-                        .is_some_and(|g| position >= g.thumb_offset && position <= g.thumb_offset + g.thumb_extent);
-                });
-            };
-            let on_update = move |cx: &mut EventCx<'_>, details: &molt_gestures::DragUpdateDetails| {
-                let dragging = cx
-                    .owner()
-                    .with_state::<ScrollbarState, _>(element, |s| s.dragging)
-                    .unwrap_or(false);
-                if !dragging {
-                    return;
-                }
-                let Some(target) = target(cx.owner(), element, controller) else {
-                    return;
-                };
-                let Some(metrics) = target.metrics(cx) else {
-                    return;
-                };
-                let delta = details.primary_delta.unwrap_or_else(|| along(axis, details.delta));
-                let mut scroll = scrollbar_track_to_scroll(&metrics, &config, delta);
-                if metrics.axis_direction.is_reversed() {
-                    scroll = -scroll;
-                }
-                let to = (metrics.pixels + scroll)
-                    .max(metrics.min_scroll_extent)
-                    .min(metrics.max_scroll_extent);
-                target.jump_to(cx, to);
-            };
-            let on_end = move |cx: &mut EventCx<'_>| {
-                cx.owner_mut().with_state_mut::<ScrollbarState, _>(element, |s| s.dragging = false);
-                cx.owner_mut().stop_ticker(element);
-                cx.owner_mut().start_ticker(element);
-            };
-            let on_end_details = move |cx: &mut EventCx<'_>, _: &molt_gestures::DragEndDetails| on_end(cx);
-            let mut detector = GestureDetector::new()
-                .behavior(HitTestBehavior::Opaque)
-                .on_tap_up(on_tap_up)
-                .child(track);
-            detector = match axis {
-                Axis::Vertical => detector
-                    .on_vertical_drag_start(on_start)
-                    .on_vertical_drag_update(on_update)
-                    .on_vertical_drag_end(on_end_details)
-                    .on_vertical_drag_cancel(on_end),
-                Axis::Horizontal => detector
-                    .on_horizontal_drag_start(on_start)
-                    .on_horizontal_drag_update(on_update)
-                    .on_horizontal_drag_end(on_end_details)
-                    .on_horizontal_drag_cancel(on_end),
-            };
-            track = detector.into_widget();
+            track = interactive_track(track, axis, element, widget.controller, widget.config);
         }
         let strip = match axis {
-            Axis::Vertical => Positioned::new(track).top(0.0).bottom(0.0).right(0.0).width(thickness),
-            Axis::Horizontal => Positioned::new(track).left(0.0).right(0.0).bottom(0.0).height(thickness),
+            Axis::Vertical => Positioned::new(track)
+                .top(0.0)
+                .bottom(0.0)
+                .right(0.0)
+                .width(thickness),
+            Axis::Horizontal => Positioned::new(track)
+                .left(0.0)
+                .right(0.0)
+                .bottom(0.0)
+                .height(thickness),
         };
         Stack::new([listener, strip.into_widget()]).into_widget()
     }
+}
+
+/// Wraps the scrollbar track in the gestures that page on a track tap and
+/// scroll when the thumb is dragged.
+fn interactive_track(
+    track: Widget,
+    axis: Axis,
+    element: ElementId,
+    controller: Option<ScrollController>,
+    config: ScrollbarConfig,
+) -> Widget {
+    let on_tap_up = move |cx: &mut EventCx<'_>, details: &molt_gestures::TapUpDetails| {
+        let position = along(axis, details.local_position);
+        let Some(target) = target(cx.owner(), element, controller) else {
+            return;
+        };
+        let Some(metrics) = target.metrics(cx) else {
+            return;
+        };
+        let Some(g) = scrollbar_geometry(&metrics, &config) else {
+            return;
+        };
+        let mut increment = SCROLL_PAGE_FACTOR * metrics.viewport_dimension;
+        if position < g.thumb_offset {
+            increment = -increment;
+        } else if position <= g.thumb_offset + g.thumb_extent {
+            return;
+        }
+        if metrics.axis_direction.is_reversed() {
+            increment = -increment;
+        }
+        let to = (metrics.pixels + increment)
+            .max(metrics.min_scroll_extent)
+            .min(metrics.max_scroll_extent);
+        target.animate_to(cx, to, TRACK_TAP_DURATION, molt_animation::curves::EASE_IN_OUT);
+    };
+    let on_start = move |cx: &mut EventCx<'_>, details: &molt_gestures::DragStartDetails| {
+        let position = along(axis, details.local_position);
+        let owner = cx.owner_mut();
+        owner.with_state_mut::<ScrollbarState, _>(element, |s| {
+            s.dragging = s
+                .geometry(&config)
+                .is_some_and(|g| position >= g.thumb_offset && position <= g.thumb_offset + g.thumb_extent);
+        });
+    };
+    let on_update = move |cx: &mut EventCx<'_>, details: &molt_gestures::DragUpdateDetails| {
+        let dragging = cx
+            .owner()
+            .with_state::<ScrollbarState, _>(element, |s| s.dragging)
+            .unwrap_or(false);
+        if !dragging {
+            return;
+        }
+        let Some(target) = target(cx.owner(), element, controller) else {
+            return;
+        };
+        let Some(metrics) = target.metrics(cx) else {
+            return;
+        };
+        let delta = details
+            .primary_delta
+            .unwrap_or_else(|| along(axis, details.delta));
+        let mut scroll = scrollbar_track_to_scroll(&metrics, &config, delta);
+        if metrics.axis_direction.is_reversed() {
+            scroll = -scroll;
+        }
+        let to = (metrics.pixels + scroll)
+            .max(metrics.min_scroll_extent)
+            .min(metrics.max_scroll_extent);
+        target.jump_to(cx, to);
+    };
+    let on_end = move |cx: &mut EventCx<'_>| {
+        cx.owner_mut()
+            .with_state_mut::<ScrollbarState, _>(element, |s| s.dragging = false);
+        cx.owner_mut().stop_ticker(element);
+        cx.owner_mut().start_ticker(element);
+    };
+    let on_end_details = move |cx: &mut EventCx<'_>, _: &molt_gestures::DragEndDetails| on_end(cx);
+    let mut detector = GestureDetector::new()
+        .behavior(HitTestBehavior::Opaque)
+        .on_tap_up(on_tap_up)
+        .child(track);
+    detector = match axis {
+        Axis::Vertical => detector
+            .on_vertical_drag_start(on_start)
+            .on_vertical_drag_update(on_update)
+            .on_vertical_drag_end(on_end_details)
+            .on_vertical_drag_cancel(on_end),
+        Axis::Horizontal => detector
+            .on_horizontal_drag_start(on_start)
+            .on_horizontal_drag_update(on_update)
+            .on_horizontal_drag_end(on_end_details)
+            .on_horizontal_drag_cancel(on_end),
+    };
+    detector.into_widget()
 }

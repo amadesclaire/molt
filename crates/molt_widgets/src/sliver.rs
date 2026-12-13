@@ -203,8 +203,16 @@ impl SliverChildDelegate {
     /// Wraps a built child the way the delegate asks.
     fn wrap(&self, child: Widget, index: usize) -> Widget {
         let (boundaries, semantics, offset) = match self {
-            Self::Builder(d) => (d.add_repaint_boundaries, d.add_semantic_indexes, d.semantic_index_offset),
-            Self::List(d) => (d.add_repaint_boundaries, d.add_semantic_indexes, d.semantic_index_offset),
+            Self::Builder(d) => (
+                d.add_repaint_boundaries,
+                d.add_semantic_indexes,
+                d.semantic_index_offset,
+            ),
+            Self::List(d) => (
+                d.add_repaint_boundaries,
+                d.add_semantic_indexes,
+                d.semantic_index_offset,
+            ),
         };
         let semantic_index = match self {
             Self::Builder(SliverChildBuilderDelegate {
@@ -325,7 +333,11 @@ impl LazySliverState {
 
     /// Rebuilds the live children and the wanted ones, and returns the
     /// children in index order with the known child count.
-    fn update(&mut self, delegate: &SliverChildDelegate, cx: &mut BuildCx<'_>) -> (Vec<Widget>, Option<usize>) {
+    fn update(
+        &mut self,
+        delegate: &SliverChildDelegate,
+        cx: &mut BuildCx<'_>,
+    ) -> (Vec<Widget>, Option<usize>) {
         if std::mem::take(&mut self.rebuild_all) {
             let old = std::mem::take(&mut self.live);
             self.end = None;
@@ -406,7 +418,8 @@ impl BuildOwner {
                     for child in self.elements.children(render_element) {
                         if let Some(id) = self.render_object_of(child)
                             && request.remove.contains(&id)
-                            && let Some(w) = self.widget(child).and_then(|w| w.downcast_ref::<SliverIndexed>())
+                            && let Some(w) =
+                                self.widget(child).and_then(|w| w.downcast_ref::<SliverIndexed>())
                         {
                             removed.push(w.index);
                         }
@@ -414,7 +427,9 @@ impl BuildOwner {
                 }
             }
             let changed = self
-                .with_state_mut::<LazySliverState, _>(element, |s| s.apply_request(&removed, request.needed()))
+                .with_state_mut::<LazySliverState, _>(element, |s| {
+                    s.apply_request(&removed, request.needed())
+                })
                 .unwrap_or(false);
             if changed {
                 self.mark_needs_build(element);
@@ -671,7 +686,12 @@ impl RenderObjectWidget for SliverToBoxAdapter {
         RenderSliverToBoxAdapter::new()
     }
 
-    fn update_render_object(&self, _cx: &mut BuildCx<'_>, _render: &mut RenderMut<'_, RenderSliverToBoxAdapter>) {}
+    fn update_render_object(
+        &self,
+        _cx: &mut BuildCx<'_>,
+        _render: &mut RenderMut<'_, RenderSliverToBoxAdapter>,
+    ) {
+    }
 
     fn children(&self) -> Children<'_> {
         Children::from_option(self.child.as_ref())
@@ -746,7 +766,11 @@ impl RenderObjectWidget for SliverFillRemaining {
         RenderSliverFillRemaining::new(self.has_scroll_body)
     }
 
-    fn update_render_object(&self, _cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderSliverFillRemaining>) {
+    fn update_render_object(
+        &self,
+        _cx: &mut BuildCx<'_>,
+        render: &mut RenderMut<'_, RenderSliverFillRemaining>,
+    ) {
         render.layout_if(
             |r| r.has_scroll_body != self.has_scroll_body,
             |r| r.has_scroll_body = self.has_scroll_body,

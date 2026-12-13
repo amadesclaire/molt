@@ -18,8 +18,8 @@ use crate::basic::Padding;
 use crate::context::BuildCx;
 use crate::scrollable::{ScrollController, Scrollable};
 use crate::sliver::{
-    SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate, SliverFixedExtentList, SliverGrid,
-    SliverList, SliverPadding,
+    SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate, SliverFixedExtentList,
+    SliverGrid, SliverList, SliverPadding,
 };
 use crate::viewport::{ShrinkWrappingViewport, SingleChildViewport, Viewport};
 use crate::widget::{IntoWidget, StatelessWidget, Widget};
@@ -321,7 +321,10 @@ impl GridView {
         item_count: Option<usize>,
         builder: impl Fn(&mut BuildCx<'_>, usize) -> Option<Widget> + 'static,
     ) -> Self {
-        Self::custom(grid_delegate, SliverChildBuilderDelegate::new(item_count, builder))
+        Self::custom(
+            grid_delegate,
+            SliverChildBuilderDelegate::new(item_count, builder),
+        )
     }
 
     /// A grid from any delegates. Flutter's `GridView.custom`.

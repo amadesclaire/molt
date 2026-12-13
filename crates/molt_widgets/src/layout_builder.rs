@@ -221,8 +221,11 @@ impl BuildOwner {
 /// wider than tall. Flutter's `OrientationBuilder`.
 #[derive(Clone)]
 pub struct OrientationBuilder {
-    builder: Rc<dyn Fn(&mut BuildCx<'_>, Orientation) -> Widget>,
+    builder: OrientationWidgetBuilder,
 }
+
+/// The builder callback an [`OrientationBuilder`] holds.
+type OrientationWidgetBuilder = Rc<dyn Fn(&mut BuildCx<'_>, Orientation) -> Widget>;
 
 impl fmt::Debug for OrientationBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

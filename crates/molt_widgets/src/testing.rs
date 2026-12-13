@@ -18,8 +18,8 @@ use crate::element::ElementId;
 use crate::error::FrameError;
 use crate::key::Key;
 use crate::keyboard::{KeyEvent, LogicalKey};
-use crate::owner::{BuildOwner, FrameOutput};
 use crate::media_query::{MediaQuery, MediaQueryData};
+use crate::owner::{BuildOwner, FrameOutput};
 use crate::scrollable::Scrollable;
 use crate::widget::IntoWidget;
 use molt_semantics::{ActionArgs, NodeId, SemanticsAction, SemanticsOwner};
@@ -586,8 +586,13 @@ impl WidgetTester {
             Some((id, _)) => id,
             None => PointerId(self.next_pointer()),
         };
-        let event = PointerEvent::new(PointerEventKind::Scroll { scroll_delta: delta }, id, position, self.clock)
-            .with_device(PointerDeviceKind::Mouse);
+        let event = PointerEvent::new(
+            PointerEventKind::Scroll { scroll_delta: delta },
+            id,
+            position,
+            self.clock,
+        )
+        .with_device(PointerDeviceKind::Mouse);
         self.send_pointer_event(event)
     }
 

@@ -26,8 +26,8 @@ use molt_gestures::{
 use crate::context::{BuildCx, Callback, EventCx, owner_of_mut};
 use crate::input::GestureHandler;
 use crate::listener::{HitTestBehavior, RenderPointerListener};
-use crate::widget::{Children, IntoWidget, RenderMut, RenderObjectWidget, Widget};
 use crate::semantics::SemanticsHandlers;
+use crate::widget::{Children, IntoWidget, RenderMut, RenderObjectWidget, Widget};
 use molt_semantics::{SemanticsAction, SemanticsActions};
 
 /// A gesture callback with details, such as `on_pan_update`.

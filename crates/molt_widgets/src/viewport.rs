@@ -19,7 +19,9 @@ fn initial_pixels(cx: &BuildCx<'_>) -> f64 {
     let owner = owner_of(cx);
     owner
         .enclosing_scrollable(cx.element())
-        .and_then(|e| owner.with_state::<ScrollableState, _>(e, |s| molt_scroll::ScrollMetrics::pixels(s.position())))
+        .and_then(|e| {
+            owner.with_state::<ScrollableState, _>(e, |s| molt_scroll::ScrollMetrics::pixels(s.position()))
+        })
         .unwrap_or(0.0)
 }
 
@@ -160,7 +162,8 @@ impl RenderObjectWidget for ShrinkWrappingViewport {
     type Render = RenderShrinkWrappingViewport;
 
     fn create_render_object(&self, cx: &mut BuildCx<'_>) -> RenderShrinkWrappingViewport {
-        let mut render = RenderShrinkWrappingViewport::new(self.axis_direction).with_offset(initial_pixels(cx));
+        let mut render =
+            RenderShrinkWrappingViewport::new(self.axis_direction).with_offset(initial_pixels(cx));
         render.cross_axis_direction = self
             .cross_axis_direction
             .unwrap_or_else(|| default_cross(self.axis_direction));

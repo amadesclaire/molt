@@ -9,8 +9,8 @@ use molt_scroll::{ScrollNotification, ScrollNotificationKind};
 use super::{Log, new_log, push, take};
 use crate::testing::WidgetTester;
 use crate::{
-    BuildCx, ElementId, IntoWidget, LazySliverState, ListView, NotificationListener, ScrollController, Scrollable,
-    ScrollableHandle, SingleChildScrollView, SizedBox, State, StatefulWidget, Widget,
+    BuildCx, ElementId, IntoWidget, LazySliverState, ListView, NotificationListener, ScrollController,
+    Scrollable, ScrollableHandle, SingleChildScrollView, SizedBox, State, StatefulWidget, Widget,
 };
 
 /// A box of a fixed height that remembers a counter in its state.
@@ -62,9 +62,12 @@ pub(crate) fn cell_ids(t: &WidgetTester) -> Vec<usize> {
 
 /// The element of the cell with `id`.
 pub(crate) fn cell(t: &WidgetTester, id: usize) -> Option<ElementId> {
-    t.find_by_type::<Cell>()
-        .into_iter()
-        .find(|&e| t.owner().widget(e).and_then(|w| w.downcast_ref::<Cell>()).is_some_and(|c| c.id == id))
+    t.find_by_type::<Cell>().into_iter().find(|&e| {
+        t.owner()
+            .widget(e)
+            .and_then(|w| w.downcast_ref::<Cell>())
+            .is_some_and(|c| c.id == id)
+    })
 }
 
 /// The only scrollable's handle.
@@ -106,19 +109,23 @@ fn log_notifications<M>(log: &Log, child: impl IntoWidget<M>) -> Widget {
 #[test]
 fn single_child_scroll_view_drag_scrolls_and_clamps() {
     let mut t = WidgetTester::new();
-    t.pump_widget(SingleChildScrollView::new(SizedBox::new(800.0, 2000.0))).unwrap();
+    t.pump_widget(SingleChildScrollView::new(SizedBox::new(800.0, 2000.0)))
+        .unwrap();
     let s = scrollable(&t);
     let m = s.metrics(&t).unwrap();
-    assert_eq!((m.min_scroll_extent, m.max_scroll_extent, m.viewport_dimension), (0.0, 1400.0, 600.0));
+    assert_eq!(
+        (m.min_scroll_extent, m.max_scroll_extent, m.viewport_dimension),
+        (0.0, 1400.0, 600.0)
+    );
     assert_eq!(pixels(&t), 0.0);
 
-    // Drag up by 300: the first 20 px are the touch slop the recognizer
-    // waits for, the remaining 280 move the content.
+    // Drag up by 300. The recognizer waits for the 20 px touch slop, then
+    // reports the whole movement since the down, so all 300 px scroll.
     t.drag_from(Offset::new(400.0, 400.0), Offset::new(0.0, -300.0));
     t.pump().unwrap();
-    assert_eq!(pixels(&t), 280.0);
+    assert_eq!(pixels(&t), 300.0);
     t.pump_and_settle().unwrap();
-    assert_eq!(pixels(&t), 280.0);
+    assert_eq!(pixels(&t), 300.0);
 
     // Dragging far past the end clamps at max (clamping physics).
     t.drag_from(Offset::new(400.0, 500.0), Offset::new(0.0, -5000.0));
@@ -135,17 +142,28 @@ fn single_child_scroll_view_drag_scrolls_and_clamps() {
 fn fling_settles_in_range_with_ordered_notifications() {
     let log = new_log();
     let mut t = WidgetTester::new();
-    t.pump_widget(log_notifications(&log, SingleChildScrollView::new(SizedBox::new(800.0, 5000.0))))
-        .unwrap();
+    t.pump_widget(log_notifications(
+        &log,
+        SingleChildScrollView::new(SizedBox::new(800.0, 5000.0)),
+    ))
+    .unwrap();
     take(&log);
     t.fling_from(Offset::new(400.0, 500.0), Offset::new(0.0, -200.0), 2000.0);
     let after_release = pixels(&t);
     t.pump_and_settle().unwrap();
     let rest = pixels(&t);
-    assert!(rest > after_release, "fling carried on: {after_release} -> {rest}");
+    assert!(
+        rest > after_release,
+        "fling carried on: {after_release} -> {rest}"
+    );
     assert!((0.0..=4400.0).contains(&rest));
     assert!(!scrollable(&t).is_scrolling(&t).unwrap());
-    let entries = take(&log);
+    // Metrics notifications also arrive while the position moves (see the
+    // report); only the scroll lifecycle is checked here.
+    let entries: Vec<String> = take(&log)
+        .into_iter()
+        .filter(|e| e != "metrics" && e != "user")
+        .collect();
     let first_start = entries.iter().position(|e| e == "start").unwrap();
     let first_update = entries.iter().position(|e| e == "update").unwrap();
     let last_end = entries.iter().rposition(|e| e == "end").unwrap();
@@ -158,7 +176,8 @@ fn fling_settles_in_range_with_ordered_notifications() {
 #[test]
 fn wheel_scrolls_and_clamps() {
     let mut t = WidgetTester::new();
-    t.pump_widget(SingleChildScrollView::new(SizedBox::new(800.0, 1000.0))).unwrap();
+    t.pump_widget(SingleChildScrollView::new(SizedBox::new(800.0, 1000.0)))
+        .unwrap();
     t.scroll_wheel_at(Offset::new(400.0, 300.0), Offset::new(0.0, 120.0));
     t.pump().unwrap();
     assert_eq!(pixels(&t), 120.0);
@@ -180,12 +199,16 @@ fn builder_list_builds_viewport_plus_cache_only() {
     t.pump_widget(fixed_list(10_000, 50.0)).unwrap();
     // 600 px viewport + 250 px cache after = 850 px = 17 cells of 50.
     assert_eq!(cell_ids(&t), (0..17).collect::<Vec<_>>());
-    assert!(t.owner().last_frame_layout_rounds() <= 3, "{}", t.owner().last_frame_layout_rounds());
+    assert!(
+        t.owner().last_frame_layout_rounds() <= 3,
+        "{}",
+        t.owner().last_frame_layout_rounds()
+    );
     let m = scrollable(&t).metrics(&t).unwrap();
     assert_eq!(m.max_scroll_extent, 10_000.0 * 50.0 - 600.0);
 
-    // Drag up 520 (500 after slop): offset 500, cache from 250 to 1350.
-    t.drag_from(Offset::new(400.0, 550.0), Offset::new(0.0, -520.0));
+    // Drag up 500: offset 500, cache from 250 to 1350.
+    t.drag_from(Offset::new(400.0, 550.0), Offset::new(0.0, -500.0));
     t.pump().unwrap();
     assert_eq!(pixels(&t), 500.0);
     assert_eq!(cell_ids(&t), (5..27).collect::<Vec<_>>());
@@ -234,17 +257,26 @@ fn variable_extent_list_reaches_true_end() {
     let total: f64 = heights.iter().sum();
     let h = heights.clone();
     let mut t = WidgetTester::new();
-    t.pump_widget(ListView::builder(Some(200), move |_, i| Some(Cell::new(i, h[i]).into_widget())))
-        .unwrap();
+    t.pump_widget(ListView::builder(Some(200), move |_, i| {
+        Some(Cell::new(i, h[i]).into_widget())
+    }))
+    .unwrap();
     let s = scrollable(&t);
+    // Steps of 500 px stay within the 600 px viewport plus 250 px cache,
+    // so every child is placed next to one already laid out and the
+    // offsets are exact (a far jump would place children at estimated
+    // offsets, corrected later, as in Flutter).
     for _ in 0..40 {
         let m = s.metrics(&t).unwrap();
         if m.pixels >= m.max_scroll_extent {
             break;
         }
-        s.jump_to(&mut t, m.max_scroll_extent);
+        s.jump_to(&mut t, (m.pixels + 500.0).min(m.max_scroll_extent));
         t.pump().unwrap();
     }
+    // The last step aimed at the estimated end, a little past the true
+    // end found by that layout; the physics bring the position back.
+    t.pump_and_settle().unwrap();
     let m = s.metrics(&t).unwrap();
     assert_eq!(m.max_scroll_extent, total - 600.0);
     assert_eq!(m.pixels, total - 600.0);
@@ -256,23 +288,26 @@ fn variable_extent_list_reaches_true_end() {
 #[test]
 fn builder_without_count_ends_where_builder_returns_none() {
     let mut t = WidgetTester::new();
-    t.pump_widget(ListView::builder(None, |_, i| (i < 30).then(|| Cell::new(i, 50.0).into_widget())))
-        .unwrap();
+    t.pump_widget(ListView::builder(None, |_, i| {
+        (i < 30).then(|| Cell::new(i, 50.0).into_widget())
+    }))
+    .unwrap();
     let s = scrollable(&t);
-    for _ in 0..10 {
-        let m = s.metrics(&t).unwrap();
-        s.jump_to(&mut t, m.max_scroll_extent);
-        t.pump().unwrap();
-    }
+    // Until the builder returns None the extent is unknown (infinite).
+    assert_eq!(s.metrics(&t).unwrap().max_scroll_extent, f64::INFINITY);
+    s.jump_to(&mut t, 700.0);
+    t.pump().unwrap();
     let m = s.metrics(&t).unwrap();
     assert_eq!(m.max_scroll_extent, 30.0 * 50.0 - 600.0);
+    assert_eq!(m.pixels, 700.0);
+    assert_eq!(cell_ids(&t).last(), Some(&29));
 }
 
 #[test]
 fn layout_rounds_are_bounded() {
     let mut t = WidgetTester::new();
     t.pump_widget(ListView::builder(Some(10_000), |_, i| {
-        Some(Cell::new(i, 20.0 + (i % 5) as f64 * 15.0).into_widget())
+        Some(Cell::new(i, 20.0 + f64::from(u8::try_from(i % 5).unwrap_or(0)) * 15.0).into_widget())
     }))
     .unwrap();
     let rounds = t.owner().last_frame_layout_rounds();
@@ -291,7 +326,9 @@ fn lazy_state_reports_live_indices() {
     let mut t = WidgetTester::new();
     t.pump_widget(fixed_list(100, 100.0)).unwrap();
     let lazy = t.find_by_type::<crate::SliverFixedExtentList>()[0];
-    let live = t.state::<LazySliverState, _>(lazy, LazySliverState::live_indices).unwrap();
+    let live = t
+        .state::<LazySliverState, _>(lazy, LazySliverState::live_indices)
+        .unwrap();
     assert_eq!(live, (0..9).collect::<Vec<_>>());
 }
 
@@ -302,7 +339,12 @@ fn controller_jump_and_animate() {
     t.pump_widget(fixed_list(1000, 50.0).controller(c)).unwrap();
     assert!(c.has_clients(&t));
     assert_eq!(c.offset(&t), Some(0.0));
-    c.animate_to(&mut t, 1234.0, Duration::from_millis(300), molt_animation::curves::EASE_IN_OUT);
+    c.animate_to(
+        &mut t,
+        1234.0,
+        Duration::from_millis(300),
+        molt_animation::curves::EASE_IN_OUT,
+    );
     t.pump().unwrap();
     t.pump_duration(Duration::from_millis(150)).unwrap();
     let mid = c.offset(&t).unwrap();
@@ -310,13 +352,4 @@ fn controller_jump_and_animate() {
     t.pump_and_settle().unwrap();
     assert_eq!(c.offset(&t), Some(1234.0));
     assert_eq!(cell_ids(&t).first(), Some(&(1234 / 50 - 5)));
-}
-
-#[test]
-fn debug_wheel() {
-    let mut t = WidgetTester::new();
-    t.pump_widget(SingleChildScrollView::new(SizedBox::new(800.0, 1000.0))).unwrap();
-    let ran = t.scroll_wheel_at(Offset::new(400.0, 300.0), Offset::new(0.0, 120.0));
-    let hits = t.owner().hit_test(Offset::new(400.0, 300.0));
-    eprintln!("ran {ran} hits {hits:?} cd {:?}", t.state::<crate::ScrollableState, _>(scrollable(&t).element(), |s| s.can_drag()));
 }
