@@ -19,7 +19,13 @@ test-fonts = []
 [dependencies]
 molt_core.workspace = true
 molt_paint.workspace = true
+molt_render.workspace = true
 # The workspace entry turns parley's default `system` feature off, so no
 # platform font discovery is compiled in and layout only ever sees fonts
 # registered through `FontCollection`.
 parley.workspace = true
+
+[dev-dependencies]
+molt_vello.workspace = true
+molt_harness.workspace = true
+vello.workspace = true

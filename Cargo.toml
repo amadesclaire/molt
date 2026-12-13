@@ -25,6 +25,7 @@ parley = { version = "0.14", default-features = false, features = ["std"] }
 molt_text = { path = "crates/molt_text" }
 molt_animation = { path = "crates/molt_animation" }
 molt_widgets = { path = "crates/molt_widgets" }
+molt_gestures = { path = "crates/molt_gestures" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

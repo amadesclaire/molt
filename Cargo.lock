@@ -689,6 +689,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "molt_gestures"
+version = "0.1.0"
+dependencies = [
+ "molt_core",
+]
+
+[[package]]
 name = "molt_harness"
 version = "0.1.0"
 dependencies = [
@@ -721,8 +728,12 @@ name = "molt_text"
 version = "0.1.0"
 dependencies = [
  "molt_core",
+ "molt_harness",
  "molt_paint",
+ "molt_render",
+ "molt_vello",
  "parley",
+ "vello",
 ]
 
 [[package]]
