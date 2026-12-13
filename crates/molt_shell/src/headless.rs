@@ -247,7 +247,10 @@ impl HeadlessApp {
 
     /// Wraps an existing runner.
     pub fn from_runner(runner: AppRunner) -> Self {
-        Self { runner, renderer: None }
+        Self {
+            runner,
+            renderer: None,
+        }
     }
 
     /// The app core.

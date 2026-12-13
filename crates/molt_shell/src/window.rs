@@ -221,11 +221,19 @@ impl WindowShell {
                 match state {
                     ElementState::Pressed => {
                         self.mouse_down = true;
-                        self.send(AppEvent::PointerDown { pointer, position, kind });
+                        self.send(AppEvent::PointerDown {
+                            pointer,
+                            position,
+                            kind,
+                        });
                     }
                     ElementState::Released => {
                         self.mouse_down = false;
-                        self.send(AppEvent::PointerUp { pointer, position, kind });
+                        self.send(AppEvent::PointerUp {
+                            pointer,
+                            position,
+                            kind,
+                        });
                     }
                 }
             }
@@ -252,10 +260,26 @@ impl WindowShell {
                 let position = logical_position(touch.location, scale_factor);
                 let kind = PointerKind::Touch;
                 self.send(match touch.phase {
-                    TouchPhase::Started => AppEvent::PointerDown { pointer, position, kind },
-                    TouchPhase::Moved => AppEvent::PointerMove { pointer, position, kind },
-                    TouchPhase::Ended => AppEvent::PointerUp { pointer, position, kind },
-                    TouchPhase::Cancelled => AppEvent::PointerCancel { pointer, position, kind },
+                    TouchPhase::Started => AppEvent::PointerDown {
+                        pointer,
+                        position,
+                        kind,
+                    },
+                    TouchPhase::Moved => AppEvent::PointerMove {
+                        pointer,
+                        position,
+                        kind,
+                    },
+                    TouchPhase::Ended => AppEvent::PointerUp {
+                        pointer,
+                        position,
+                        kind,
+                    },
+                    TouchPhase::Cancelled => AppEvent::PointerCancel {
+                        pointer,
+                        position,
+                        kind,
+                    },
                 });
             }
             WindowEvent::KeyboardInput { event, .. } => self.send(AppEvent::Key(KeyEvent {

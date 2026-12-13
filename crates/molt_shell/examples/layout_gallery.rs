@@ -46,7 +46,11 @@ fn card(child: Widget) -> Widget {
 
 /// A `side` x `side` box decorated with `decoration`.
 fn decorated(side: f64, decoration: BoxDecoration) -> Widget {
-    Container::new().width(side).height(side).decoration(decoration).into_widget()
+    Container::new()
+        .width(side)
+        .height(side)
+        .decoration(decoration)
+        .into_widget()
 }
 
 /// Four vertical stripes filling the space they get.
@@ -108,8 +112,11 @@ fn effects() -> Widget {
             SizedBox::new(72.0, 64.0)
                 .child(Stack::new([
                     Positioned::fill(stripes()).into_widget(),
-                    Positioned::fill(Padding::new(EdgeInsets::all(12.0)).child(Opacity::new(0.5).child(ColoredBox::new(INK))))
-                        .into_widget(),
+                    Positioned::fill(
+                        Padding::new(EdgeInsets::all(12.0))
+                            .child(Opacity::new(0.5).child(ColoredBox::new(INK))),
+                    )
+                    .into_widget(),
                 ]))
                 .into_widget(),
         ),
@@ -149,10 +156,13 @@ fn layout() -> Widget {
     let overflow = ClipRect::new().child(
         SizedBox::new(96.0, 64.0).child(Stack::new([
             Positioned::fill(ColoredBox::new(Color::from_rgba8(0xD1, 0xD5, 0xDB, 0xFF))).into_widget(),
-            Positioned::new(decorated(40.0, BoxDecoration::new().with_color(RED).with_shape(BoxShape::Circle)))
-                .left(-12.0)
-                .top(-12.0)
-                .into_widget(),
+            Positioned::new(decorated(
+                40.0,
+                BoxDecoration::new().with_color(RED).with_shape(BoxShape::Circle),
+            ))
+            .left(-12.0)
+            .top(-12.0)
+            .into_widget(),
             Positioned::new(decorated(48.0, BoxDecoration::new().with_color(BLUE)))
                 .right(-16.0)
                 .bottom(-16.0)

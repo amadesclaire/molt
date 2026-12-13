@@ -356,15 +356,21 @@ impl AppRunner {
                 self.request_frame();
                 true
             }
-            AppEvent::PointerDown { pointer, position, .. } => {
+            AppEvent::PointerDown {
+                pointer, position, ..
+            } => {
                 self.taps.down(pointer, position);
                 false
             }
-            AppEvent::PointerMove { pointer, position, .. } => {
+            AppEvent::PointerMove {
+                pointer, position, ..
+            } => {
                 self.taps.moved(pointer, position);
                 false
             }
-            AppEvent::PointerUp { pointer, position, .. } => match self.taps.up(pointer, position) {
+            AppEvent::PointerUp {
+                pointer, position, ..
+            } => match self.taps.up(pointer, position) {
                 Some(tap) => self.dispatch_tap(tap),
                 None => false,
             },
@@ -481,7 +487,11 @@ fn sanitize_size(size: Size) -> Size {
 
 /// Replaces a non-positive or non-finite scale factor with 1.
 fn sanitize_scale(scale: f64) -> f64 {
-    if scale.is_finite() && scale > 0.0 { scale } else { 1.0 }
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
 }
 
 #[cfg(test)]

@@ -250,7 +250,9 @@ mod tests {
             Some(PathBuf::from("a.png"))
         );
         assert_eq!(
-            parse(&["--screenshot=b.png"], Some("env.png")).unwrap().screenshot,
+            parse(&["--screenshot=b.png"], Some("env.png"))
+                .unwrap()
+                .screenshot,
             Some(PathBuf::from("b.png"))
         );
         assert_eq!(

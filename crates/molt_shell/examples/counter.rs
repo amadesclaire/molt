@@ -70,7 +70,10 @@ impl State<Counter> for CounterState {
                     BoxDecoration::new()
                         .with_color(fill)
                         .with_border_radius(BorderRadius::circular(20.0))
-                        .with_border(Border::all(BorderSide::new(Color::from_rgba8(0x1F, 0x29, 0x37, 0xFF), 4.0))),
+                        .with_border(Border::all(BorderSide::new(
+                            Color::from_rgba8(0x1F, 0x29, 0x37, 0xFF),
+                            4.0,
+                        ))),
                 ),
             );
         let filled = self.count % 10;
@@ -79,17 +82,28 @@ impl State<Counter> for CounterState {
             let decoration = if i < filled {
                 decoration.with_color(fill)
             } else {
-                decoration.with_border(Border::all(BorderSide::new(Color::from_rgba8(0x9C, 0xA3, 0xAF, 0xFF), 2.0)))
+                decoration.with_border(Border::all(BorderSide::new(
+                    Color::from_rgba8(0x9C, 0xA3, 0xAF, 0xFF),
+                    2.0,
+                )))
             };
-            Container::new().width(12.0).height(12.0).decoration(decoration).into_widget()
+            Container::new()
+                .width(12.0)
+                .height(12.0)
+                .decoration(decoration)
+                .into_widget()
         });
         Stack::new([
             Center::new().child(tap_box).into_widget(),
-            Positioned::new(Row::new(dots).main_axis_alignment(MainAxisAlignment::Center).spacing(8.0))
-                .left(0.0)
-                .right(0.0)
-                .bottom(28.0)
-                .into_widget(),
+            Positioned::new(
+                Row::new(dots)
+                    .main_axis_alignment(MainAxisAlignment::Center)
+                    .spacing(8.0),
+            )
+            .left(0.0)
+            .right(0.0)
+            .bottom(28.0)
+            .into_widget(),
         ])
         .alignment(Alignment::CENTER)
         .fit(StackFit::Expand)
