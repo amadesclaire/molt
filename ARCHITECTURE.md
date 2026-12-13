@@ -31,7 +31,7 @@ molt_paint      backend-neutral display list: Paint, Shader, Image, Path, Canvas
 molt_render     RenderTree, layout, paint, hit testing, intrinsics, baselines, box render objects
    ^
    +-- molt_text     parley shaping, Paragraph, RenderParagraph     (core, paint, render, parley)
-   +-- molt_widgets  widget, element and state layer, BuildOwner    (core, paint, render)
+   +-- molt_widgets  widget, element and state layer, BuildOwner    (core, paint, render; text, animation in progress)
           ^
        molt_shell    app core, headless renderer, winit window      (core, paint, render, widgets, vello)
 
@@ -47,9 +47,10 @@ on `painting` and render objects paint themselves through a canvas. Text
 plugs into the render tree from above: `RenderParagraph` lives in
 `molt_text`, which depends on `molt_render`, not the other way round.
 
-`molt_widgets` does not depend on `molt_text`, `molt_animation` or
-`molt_gestures` yet. Text widgets, animation widgets and gesture wiring are
-in progress.
+Text widgets, animation widgets (tickers) and gesture wiring are in
+progress. They add `molt_text` and `molt_animation` (and later
+`molt_gestures`) to `molt_widgets`' dependencies, which keeps the direction
+above: all three sit below `molt_widgets`.
 
 Planned later: a component library (`molt_material`) and an accessibility
 tree.
