@@ -26,8 +26,10 @@ Status key: [x] done, [~] in progress, [ ] not started.
 - [x] Relayout boundaries, dirty list, flush_layout
 - [x] RenderConstrainedBox, RenderPadding, RenderColoredBox
 - [x] Parent data
-- [~] Intrinsic sizes and dry layout, services
-- [~] Baselines
+- [x] Intrinsic sizes and dry layout, services (protocol; padding, constrained box, proxies)
+- [ ] Intrinsics and dry layout for flex, wrap, stack, align, sizing and effect objects
+- [x] Baselines (protocol)
+- [ ] Baseline alignment in flex
 
 ## M3 Painting (`molt_paint`, `molt_vello`, `molt_harness`)
 - [x] Display list, Canvas, Path, Paint, BoxDecoration
@@ -38,12 +40,12 @@ Status key: [x] done, [~] in progress, [ ] not started.
 - [x] Repaint boundaries with cached display lists
 
 ## M4 Core render objects
-- [~] DecoratedBox (BoxDecoration: color, border, radius, shadow, gradient)
-- [~] Align, Center, SizedBox, LimitedBox, AspectRatio, FractionallySizedBox
-- [~] Flex (Row, Column, Expanded, Flexible, Spacer)
-- [~] Stack and Positioned
-- [~] ClipRect, ClipRRect, Opacity, Transform, FittedBox
-- [~] Wrap
+- [x] DecoratedBox (BoxDecoration: color, border, radius, shadow, gradient)
+- [x] Align, Center, SizedBox, LimitedBox, AspectRatio, FractionallySizedBox
+- [x] Flex (Row, Column, Expanded, Flexible, Spacer)
+- [x] Stack and Positioned
+- [x] ClipRect, ClipRRect, Opacity, Transform, FittedBox
+- [x] Wrap
 - [x] Hit testing
 
 ## M5 Text (`molt_text`)

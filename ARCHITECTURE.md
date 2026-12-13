@@ -216,10 +216,12 @@ up to the root. `RenderTree::hit_test(root, position) -> HitTestResult`,
 where each entry is `{ id, local_position }`. Objects that transform or clip
 their children override `hit_test` to map or reject the position.
 
-### Intrinsic sizes (after the first widgets milestone)
+### Intrinsic sizes, dry layout and baselines
 
 `min/max_intrinsic_width(height)` and `min/max_intrinsic_height(width)` plus
-`dry_layout(constraints)`, all `&self` over a shared tree borrow.
+`dry_layout(constraints)`. Objects answer through `&self` and an
+`IntrinsicCtx`. The tree entry points take `&mut RenderTree` so they can cache
+answers per node and lend services out for the pass.
 
 ## molt_vello
 

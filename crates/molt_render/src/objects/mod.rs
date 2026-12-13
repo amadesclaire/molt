@@ -31,8 +31,8 @@ pub use opacity::RenderOpacity;
 pub use padding::RenderPadding;
 pub use repaint_boundary::RenderRepaintBoundary;
 pub use sizing::{
-    RenderAspectRatio, RenderConstrainedOverflowBox, RenderFractionallySizedBox, RenderLimitedBox, RenderOffstage,
-    RenderSizedOverflowBox,
+    RenderAspectRatio, RenderConstrainedOverflowBox, RenderFractionallySizedBox, RenderLimitedBox,
+    RenderOffstage, RenderSizedOverflowBox,
 };
 pub use stack::{RenderIndexedStack, RenderStack, StackParentData};
 pub use transform::{RenderFractionalTranslation, RenderRotatedBox, RenderTransform};
