@@ -10,6 +10,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["winit", "screenshot"]
+# The desktop window binding (`run_app`). Without it the crate is the
+# platform-free app core plus the headless renderer.
+winit = ["dep:winit"]
+# PNG output for screenshots (`write_png`, `run_or_screenshot`).
+screenshot = ["dep:png"]
+
 [dependencies]
 molt_core.workspace = true
 molt_paint.workspace = true
@@ -18,6 +26,8 @@ molt_widgets.workspace = true
 molt_vello.workspace = true
 vello.workspace = true
 pollster.workspace = true
+winit = { version = "0.30.13", optional = true }
+png = { workspace = true, optional = true }
 
 [dev-dependencies]
 molt_harness.workspace = true

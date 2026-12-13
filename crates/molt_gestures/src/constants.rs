@@ -45,7 +45,7 @@ pub const DOUBLE_TAP_TOUCH_SLOP: f64 = TOUCH_SLOP;
 pub const DOUBLE_TAP_SLOP: f64 = 100.0;
 
 /// How long the zoom controls stay visible. Flutter's `kZoomControlsTimeout`.
-pub const ZOOM_CONTROLS_TIMEOUT: Duration = Duration::from_millis(3000);
+pub const ZOOM_CONTROLS_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The touch slop for paging. Flutter's `kPagingTouchSlop`.
 pub const PAGING_TOUCH_SLOP: f64 = TOUCH_SLOP * 2.0;

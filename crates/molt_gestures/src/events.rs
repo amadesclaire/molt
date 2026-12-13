@@ -340,7 +340,7 @@ impl Sub for OffsetPair {
     }
 }
 
-/// Builds consistent event sequences for one pointer, like flutter_test's
+/// Builds consistent event sequences for one pointer, like `flutter_test`'s
 /// `TestPointer`: it remembers the last position so move events carry the
 /// right delta.
 #[derive(Clone, Copy, Debug)]

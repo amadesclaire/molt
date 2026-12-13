@@ -270,12 +270,6 @@ pub(crate) struct OneSequenceState {
     tracked: Vec<PointerId>,
 }
 
-impl OneSequenceState {
-    pub(crate) fn is_tracking(&self, pointer: PointerId) -> bool {
-        self.tracked.contains(&pointer)
-    }
-}
-
 /// Flutter's `OneSequenceGestureRecognizer` as a trait over a recognizer
 /// that embeds a [`OneSequenceState`].
 pub(crate) trait OneSequence: GestureRecognizer + Sized {

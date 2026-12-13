@@ -182,10 +182,7 @@ impl VelocityTracker {
 
         // Starting with the newest sample, iterate backwards while the
         // samples represent continuous motion.
-        loop {
-            let Some(sample) = self.samples[index] else {
-                break;
-            };
+        while let Some(sample) = self.samples[index] {
             let age = millis_between(newest.time, sample.time);
             let delta = millis_between(sample.time, previous.time).abs();
             previous = sample;
