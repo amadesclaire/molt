@@ -60,7 +60,7 @@ pub trait Animatable<T> {
     }
 }
 
-impl<T, A: Animatable<T> + ?Sized> Animatable<T> for Box<A> {
+impl<T, X: Animatable<T> + ?Sized> Animatable<T> for Box<X> {
     fn transform(&self, t: f64) -> T {
         (**self).transform(t)
     }

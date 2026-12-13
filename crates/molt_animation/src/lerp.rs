@@ -1,6 +1,9 @@
 //! Linear interpolation between values of the same type.
 
-use molt_core::{BoxConstraints, Color, EdgeInsets, Offset, Rect, Size};
+use molt_core::{
+    Alignment, AlignmentDirectional, BorderRadius, BoxConstraints, Color, EdgeInsets, EdgeInsetsDirectional,
+    Offset, Radius, Rect, Size,
+};
 
 use crate::util::lerp_double;
 
@@ -63,6 +66,41 @@ impl Lerp for EdgeInsets {
             lerp_double(a.right, b.right, t),
             lerp_double(a.bottom, b.bottom, t),
         )
+    }
+}
+
+impl Lerp for EdgeInsetsDirectional {
+    fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        EdgeInsetsDirectional::from_steb(
+            lerp_double(a.start, b.start, t),
+            lerp_double(a.top, b.top, t),
+            lerp_double(a.end, b.end, t),
+            lerp_double(a.bottom, b.bottom, t),
+        )
+    }
+}
+
+impl Lerp for Radius {
+    fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        Radius::elliptical(lerp_double(a.x, b.x, t), lerp_double(a.y, b.y, t))
+    }
+}
+
+impl Lerp for BorderRadius {
+    fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        BorderRadius::lerp(*a, *b, t)
+    }
+}
+
+impl Lerp for Alignment {
+    fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        Alignment::lerp(*a, *b, t)
+    }
+}
+
+impl Lerp for AlignmentDirectional {
+    fn lerp(a: &Self, b: &Self, t: f64) -> Self {
+        AlignmentDirectional::lerp(*a, *b, t)
     }
 }
 
@@ -138,5 +176,37 @@ mod tests {
         let b = BoxConstraints::new(10.0, 100.0, 20.0, 40.0);
         let c = <BoxConstraints as Lerp>::lerp(&a, &b, 0.5);
         assert_eq!(c, BoxConstraints::new(5.0, f64::INFINITY, 15.0, 30.0));
+    }
+
+    #[test]
+    fn directional_radius_and_alignment() {
+        assert_eq!(
+            <EdgeInsetsDirectional as Lerp>::lerp(
+                &EdgeInsetsDirectional::ZERO,
+                &EdgeInsetsDirectional::from_steb(4.0, 8.0, 12.0, 16.0),
+                0.5
+            ),
+            EdgeInsetsDirectional::from_steb(2.0, 4.0, 6.0, 8.0)
+        );
+        assert_eq!(
+            <Radius as Lerp>::lerp(&Radius::ZERO, &Radius::elliptical(10.0, 20.0), 0.5),
+            Radius::elliptical(5.0, 10.0)
+        );
+        assert_eq!(
+            <BorderRadius as Lerp>::lerp(&BorderRadius::ZERO, &BorderRadius::circular(8.0), 0.25),
+            BorderRadius::circular(2.0)
+        );
+        assert_eq!(
+            <Alignment as Lerp>::lerp(&Alignment::TOP_LEFT, &Alignment::BOTTOM_RIGHT, 0.5),
+            Alignment::CENTER
+        );
+        assert_eq!(
+            <AlignmentDirectional as Lerp>::lerp(
+                &AlignmentDirectional::TOP_START,
+                &AlignmentDirectional::BOTTOM_END,
+                0.75
+            ),
+            AlignmentDirectional::new(0.5, 0.5)
+        );
     }
 }

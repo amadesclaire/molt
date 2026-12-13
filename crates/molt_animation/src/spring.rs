@@ -316,7 +316,7 @@ mod tests {
         // the displacement is the envelope e^(-t). Flutter's formula would decay
         // at damping * mass / 2 = 4 instead of 1.
         let t = period;
-        assert!((sim.x(t) - (-1.0 * t).exp()).abs() < 1e-9);
+        assert!((sim.x(t) - (-t).exp()).abs() < 1e-9);
     }
 
     #[test]

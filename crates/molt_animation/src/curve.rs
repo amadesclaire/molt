@@ -194,7 +194,7 @@ impl Curve for Cubic {
         let mut end = 1.0;
         let mut midpoint = 0.5;
         for _ in 0..200 {
-            midpoint = (start + end) / 2.0;
+            midpoint = f64::midpoint(start, end);
             let estimate = Self::evaluate_cubic(self.a, self.c, midpoint);
             if (t - estimate).abs() < Self::ERROR_BOUND {
                 break;
@@ -472,14 +472,14 @@ mod tests {
     fn exact_cubic(c: Cubic, x: f64) -> f64 {
         let (mut lo, mut hi) = (0.0, 1.0);
         for _ in 0..100 {
-            let mid = (lo + hi) / 2.0;
+            let mid = f64::midpoint(lo, hi);
             if Cubic::evaluate_cubic(c.a, c.c, mid) < x {
                 lo = mid;
             } else {
                 hi = mid;
             }
         }
-        Cubic::evaluate_cubic(c.b, c.d, (lo + hi) / 2.0)
+        Cubic::evaluate_cubic(c.b, c.d, f64::midpoint(lo, hi))
     }
 
     #[test]
