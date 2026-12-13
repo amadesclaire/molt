@@ -28,8 +28,8 @@ molt_paint     backend-neutral display list: Paint, Path, Canvas, DisplayList
 molt_render    RenderTree, layout protocol, paint protocol, hit testing, render objects
    ^
 molt_vello     DisplayList -> vello::Scene            (depends on core + paint only)
-   ^
-molt_harness   headless wgpu + vello renderer, PNG goldens (dev/test tool, depends on all)
+
+molt_harness   headless wgpu + vello renderer, PNG goldens (dev-dependency of the others)
 ```
 
 Dependencies only point up this list. `molt_render` must never depend on
@@ -152,18 +152,62 @@ Incremental layout, as in Flutter:
   it on the dirty list. Tree mutations call it for the affected parents.
 - `flush_layout()` lays out dirty boundaries, shallowest first.
 
-### Paint protocol (next milestone)
+### Parent data
 
-`fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset)`, where `PaintCtx`
-wraps a `molt_paint::Canvas` and offers `paint_child(child, offset)`.
-`RenderTree::paint(root) -> DisplayList`. Repaint boundaries and a retained
-layer tree come after the first visual milestone.
+`RenderNode.parent_data: Option<Box<dyn Any>>` holds what a parent needs to
+know about one child, such as a flex factor or stack positioning. It belongs
+to the child slot, so `detach` clears it.
 
-### Hit testing (next milestone)
+- `tree.set_parent_data(child, data)` stores it and marks the parent dirty.
+- `tree.parent_data::<T>(child)` and `ctx.child_parent_data::<T>(child)` read it.
 
-`fn hit_test(&self, ctx: &HitTestCtx<'_>, result: &mut HitTestResult, position: Offset) -> bool`,
-children tested front to back (last child first), positions in local
-coordinates.
+### Paint protocol
+
+```rust
+fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) { ctx.paint_children(offset) }
+```
+
+`offset` is this node's origin in the canvas's current coordinate space, the
+same convention as Flutter's `paint(context, offset)`. A parent paints a
+child with `ctx.paint_child(child, offset + child_offset)`.
+
+`PaintCtx` holds `&RenderTree`, `&mut Canvas` and the current id. Paint takes
+`&self` and a shared tree borrow, so nothing is taken out of the arena.
+It offers `canvas()`, `size()`, `children()`, `child_offset(c)`,
+`paint_child(c, offset)` and `paint_children(offset)`.
+
+`RenderTree::paint(root) -> DisplayList` paints a subtree. Painting a node
+whose layout is dirty is an error (`PaintError::NeedsLayout`).
+
+Effects use the canvas: clips are `save` + `clip_*` + `restore`, opacity is
+`save_layer`, transforms are `save` + `transform` + `restore`.
+
+Retained painting: molt does not port Flutter's layer tree class by class.
+A repaint boundary caches its own `Arc<DisplayList>`, and its parent's list
+embeds it with `DrawOp::DrawDisplayList`. `mark_needs_paint(id)` walks up to
+the nearest repaint boundary and marks only that one. `flush_paint()`
+re-records dirty boundaries. This gives the same repaint isolation with far
+less machinery. Composited scrolling and platform views would need real
+layers and are out of scope until the shell exists.
+
+### Hit testing
+
+```rust
+fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool
+```
+
+`position` is in the node's local coordinates. The default returns false
+outside `size`, otherwise tests children front to back (last child first,
+`position - child_offset`), then `hit_test_self`. A node that reports a hit
+is appended to the result, so the result path runs from the deepest target
+up to the root. `RenderTree::hit_test(root, position) -> HitTestResult`,
+where each entry is `{ id, local_position }`. Objects that transform or clip
+their children override `hit_test` to map or reject the position.
+
+### Intrinsic sizes (after the first widgets milestone)
+
+`min/max_intrinsic_width(height)` and `min/max_intrinsic_height(width)` plus
+`dry_layout(constraints)`, all `&self` over a shared tree borrow.
 
 ## molt_vello
 
@@ -172,7 +216,140 @@ Uses `vello::kurbo` and `vello::peniko` re-exports. Never add `wgpu`,
 `kurbo` or `peniko` as direct dependencies, so versions cannot drift from
 the ones vello pins.
 
+Encoding rules: keep a stack of `(transform, open layer count)` frames. `Save`
+pushes a frame. `Transform` multiplies the top transform. Each clip pushes a
+vello clip layer and bumps the top frame's count. `SaveLayer` pushes a frame
+and an alpha layer. `Restore` pops the layers its frame opened, then the
+frame. `DrawDisplayList` recurses with the current transform.
+
+## molt_text (M5)
+
+Depends on `molt_core`, `molt_paint` and `parley`. `molt_paint` owns the
+plain-data glyph types (`FontBlob { data: Arc<[u8]>, index }`, `GlyphRun`,
+`DrawOp::DrawGlyphRun`) so the display list stays independent of the shaping
+library. `molt_text` owns `TextStyle`, `TextSpan`, `FontCollection` and
+`Paragraph` (layout to a max width, metrics, line boxes, hit position to
+text offset and back, `paint(canvas, offset)`). `RenderParagraph` lives in
+`molt_render` behind a small `TextLayout` trait object, so `molt_render` does
+not depend on parley. A bundled open-licensed font keeps goldens stable.
+
+## molt_widgets (M6)
+
+The reactive layer. Three trees, as in Flutter:
+
+```
+Widget   immutable description, cheap to build, thrown away every rebuild
+Element  long-lived instance, Tree<ElementId, ElementNode>, owns State
+Render   molt_render::RenderTree
+```
+
+### Widgets
+
+Widgets are immutable and shared, so they are held as `Rc<dyn AnyWidget>`
+behind a `Widget` handle. This does not break the tree rule: there is no
+interior mutability and no widget points at a parent.
+
+Users implement one of four traits, never `AnyWidget` directly:
+
+```rust
+trait StatelessWidget: 'static { fn build(&self, cx: &mut BuildCx<'_>) -> Widget; }
+
+trait StatefulWidget: 'static {
+    type State: State<Self>;
+    fn create_state(&self) -> Self::State;
+}
+trait State<W>: 'static {
+    fn init_state(&mut self, _w: &W, _cx: &mut BuildCx<'_>) {}
+    fn did_update_widget(&mut self, _old: &W, _new: &W) {}
+    fn did_change_dependencies(&mut self, _cx: &mut BuildCx<'_>) {}
+    fn build(&mut self, w: &W, cx: &mut BuildCx<'_>) -> Widget;
+    fn dispose(&mut self) {}
+}
+
+trait InheritedWidget: 'static {
+    fn child(&self) -> &Widget;
+    fn update_should_notify(&self, old: &Self) -> bool;
+}
+
+trait RenderObjectWidget: 'static {
+    type Render: RenderObject;
+    fn create_render_object(&self, cx: &mut BuildCx<'_>) -> Self::Render;
+    fn update_render_object(&self, cx: &mut BuildCx<'_>, render: &mut Self::Render);
+    fn children(&self) -> Children<'_>;          // None, One(&Widget), Many(&[Widget])
+    fn parent_data(&self) -> Option<..> { None } // for Expanded, Positioned
+}
+```
+
+Conversion to the `Widget` handle is `IntoWidget<Marker>` with one blanket
+impl per trait and a distinct marker type each, so a type that implements
+exactly one of the four traits converts with `.into_widget()` and child
+parameters can take `impl IntoWidget<M>`. Keys are an optional
+`Key` (`ValueKey`, `UniqueKey`, later `GlobalKey`) on the handle.
+`can_update(old, new)` is "same concrete type and equal key".
+
+### Elements
+
+```rust
+slotmap::new_key_type! { pub struct ElementId; }
+
+struct ElementNode {
+    widget: Widget,
+    kind: ElementKind,          // Stateless | Stateful { state: Option<Box<dyn AnyState>> }
+                                // | Inherited { dependents } | Render { render: RenderId }
+    dirty: bool,
+    depth: usize,
+    inherited: Option<Rc<InheritedMap>>,  // TypeId -> ElementId, shared down the tree
+    dependencies: SmallSet<ElementId>,
+}
+
+pub struct BuildOwner {
+    elements: Tree<ElementId, ElementNode>,
+    render: RenderTree,
+    dirty: Vec<ElementId>,
+    root: Option<ElementId>,
+}
+```
+
+State lives in the element node. `build` takes the state box out of the node
+for the duration of the call, the same trick layout uses.
+
+### setState without shared mutable cells
+
+A `State` gets a typed, copyable `StateHandle<S> { element: ElementId }`
+from `cx.handle()`. Callbacks are `Rc<dyn Fn(&mut EventCx<'_>)>`. Inside one:
+
+```rust
+let handle = cx.handle();
+Button::new("+", move |ecx| handle.set_state(ecx, |s| s.count += 1))
+```
+
+`set_state` looks the element up in the arena, downcasts the state, runs the
+closure and marks the element dirty. A handle to an unmounted element is a
+no-op that returns false. No `Rc<RefCell<State>>` anywhere.
+
+### Reconciliation
+
+`BuildOwner::build_scope` rebuilds dirty elements in depth order. Child
+reconciliation follows Flutter's `updateChild` and the keyed
+`updateChildren` list diff: same type and key updates in place, otherwise
+unmount and inflate. Render-object elements attach their render object under
+the nearest render-object ancestor with `insert_child_after(parent, child,
+previous_sibling_render)`, which is exactly Flutter's slot model.
+
+`InheritedWidget`: `cx.depend_on::<T>() -> Option<Rc<T>>` records a
+dependency. When an inherited widget updates and `update_should_notify`
+is true, its dependents are marked dirty.
+
+### Frame pipeline
+
+`build_scope` -> `flush_layout` -> `flush_paint` -> encode to a scene.
+`molt_widgets` has a headless test harness (`WidgetTester`: pump a widget,
+find by type or key, tap at a position, read render sizes) that needs no GPU.
+
 ## molt_harness
+
+`molt_harness` depends only on `vello`. Crates that want visual tests take it
+as a dev-dependency.
 
 - `GpuContext::new()` picks an adapter, falling back to a software adapter
   (lavapipe). No adapter is a hard error, not a skipped test.
