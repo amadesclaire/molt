@@ -427,6 +427,11 @@ impl ApplicationHandler for WindowShell {
                 self.send(AppEvent::CloseRequested);
                 event_loop.exit();
             }
+            WindowEvent::Destroyed => {
+                // Destroyed from outside, without a close request.
+                self.active = None;
+                event_loop.exit();
+            }
             WindowEvent::Resized(size) => self.send(AppEvent::Resized {
                 logical_size: logical_size(size, scale_factor),
                 scale_factor,
