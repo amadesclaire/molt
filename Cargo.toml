@@ -21,6 +21,8 @@ slotmap = "1.1"
 vello = "0.12"
 pollster = "1.0"
 png = "0.18"
+parley = "0.14"
+molt_text = { path = "crates/molt_text" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

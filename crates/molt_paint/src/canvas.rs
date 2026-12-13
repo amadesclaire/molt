@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use molt_core::{Affine, Offset, RRect, Rect};
 
-use crate::{DisplayList, DrawOp, Paint, Path};
+use crate::{DisplayList, DrawOp, GlyphRun, Paint, Path};
 
 /// Records drawing commands into a [`DisplayList`].
 ///
@@ -151,6 +151,15 @@ impl Canvas {
     pub fn draw_path(&mut self, path: &Path, paint: &Paint) {
         self.ops.push(DrawOp::DrawPath {
             path: path.clone(),
+            paint: *paint,
+        });
+    }
+
+    /// Draws a glyph run with its origin at `origin`.
+    pub fn draw_glyph_run(&mut self, run: &GlyphRun, origin: Offset, paint: &Paint) {
+        self.ops.push(DrawOp::DrawGlyphRun {
+            run: run.clone(),
+            origin,
             paint: *paint,
         });
     }

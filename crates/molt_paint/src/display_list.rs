@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use molt_core::{Affine, Offset, RRect, Rect};
 
-use crate::{Paint, PaintStyle, Path};
+use crate::{GlyphRun, Paint, PaintStyle, Path};
 
 /// One recorded drawing command.
 ///
@@ -73,6 +73,15 @@ pub enum DrawOp {
         /// The path.
         path: Path,
         /// How to draw it.
+        paint: Paint,
+    },
+    /// Draws a run of positioned glyphs, filled with the paint's color.
+    DrawGlyphRun {
+        /// The glyphs.
+        run: GlyphRun,
+        /// Where the run origin sits in local coordinates.
+        origin: Offset,
+        /// How to draw it. Only the color is used for now.
         paint: Paint,
     },
     /// Plays back another display list under the current transform and clip.
@@ -169,6 +178,14 @@ impl DisplayList {
                 DrawOp::DrawPath { path, paint } => {
                     if !path.is_empty() {
                         state.add(&mut acc, path.bounds(), paint);
+                    }
+                }
+                DrawOp::DrawGlyphRun { run, origin, .. } => {
+                    if !run.glyphs.is_empty() {
+                        state.add_mapped(
+                            &mut acc,
+                            state.transform.transform_rect_bbox(run.bounds.shift(*origin)),
+                        );
                     }
                 }
                 DrawOp::DrawDisplayList(list) => {
