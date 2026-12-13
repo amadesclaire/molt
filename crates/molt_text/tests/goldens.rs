@@ -4,6 +4,8 @@
 //! Goldens go under `tests/goldens/paragraph/`. Run with `UPDATE_GOLDENS=1`
 //! to regenerate them.
 
+#![allow(clippy::unwrap_used, reason = "test helpers fail the test on a broken tree")]
+
 use molt_core::{Affine, Axis, BoxConstraints, Color, CrossAxisAlignment, EdgeInsets, MainAxisSize, Size};
 use molt_harness::{assert_golden, render_scene_to_rgba};
 use molt_render::{
@@ -174,13 +176,11 @@ fn max_lines_two_with_ellipsis() {
 }
 
 /// One line of 22 px text with `style` merged in, padded by 8.
-fn decorated_line(text: &str, style: TextStyle, width: u32, height: u32) -> Vec<u8> {
+fn decorated_line(text: &str, style: &TextStyle, width: u32, height: u32) -> Vec<u8> {
     let mut t = tree();
     let p = paragraph(
         &mut t,
-        ParagraphConfig::new(
-            TextSpan::text(text).styled(TextStyle::new().with_font_size(22.0).merge(&style)),
-        ),
+        ParagraphConfig::new(TextSpan::text(text).styled(TextStyle::new().with_font_size(22.0).merge(style))),
     );
     let root = node(&mut t, RenderPadding::new(EdgeInsets::all(8.0)), &[p]);
     render(&mut t, root, width, height)
@@ -194,7 +194,7 @@ fn underline_and_line_through() {
             TextDecoration::LINE_THROUGH,
         ]))
         .with_decoration_color(Color::RED);
-    let rgba = decorated_line("Struck and under", style, 200, 46);
+    let rgba = decorated_line("Struck and under", &style, 200, 46);
     assert_golden!("paragraph/underline_and_line_through", rgba, 200, 46);
 }
 
@@ -204,7 +204,7 @@ fn double_underline() {
         .with_decoration(TextDecoration::UNDERLINE)
         .with_decoration_style(TextDecorationStyle::Double)
         .with_decoration_color(TEAL);
-    let rgba = decorated_line("Double underline", style, 200, 46);
+    let rgba = decorated_line("Double underline", &style, 200, 46);
     assert_golden!("paragraph/double_underline", rgba, 200, 46);
 }
 

@@ -657,16 +657,3 @@ fn image_with_blend_mode() {
     assert_close(pixel(&rgba, 65, 30), BACK_A.to_rgba8());
     assert_eq!(pixel(&rgba, 45, 30), [0, 0, 0, 255]);
 }
-
-#[test]
-fn zz_dump_blur_row() {
-    let rgba = render_with(|c| {
-        c.draw_rect(
-            Rect::from_ltwh(70.0, 70.0, 60.0, 60.0),
-            &Paint::fill(Color::BLACK).with_mask_blur(6.0),
-        );
-    });
-    let row: Vec<u8> = (50..150).map(|x| pixel(&rgba, x, 100)[0]).collect();
-    let col: Vec<u8> = (50..150).map(|y| pixel(&rgba, 100, y)[0]).collect();
-    println!("row {row:?}\ncol {col:?}");
-}

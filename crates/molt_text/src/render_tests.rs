@@ -1,5 +1,7 @@
 //! [`RenderParagraph`] in a real [`RenderTree`], with the bundled fonts.
 
+#![allow(clippy::unwrap_used, reason = "test helpers fail the test on a broken tree")]
+
 use molt_core::{Axis, BoxConstraints, Color, CrossAxisAlignment, EdgeInsets, Offset, Size};
 use molt_paint::{DisplayList, DrawOp};
 use molt_render::{RenderFlex, RenderId, RenderPadding, RenderTree, TextBaseline};

@@ -510,7 +510,7 @@ fn gradient_conversion() {
     );
     let d = to_peniko_gradient(&decal, 1.0).unwrap();
     assert_eq!(d.extend, Extend::Pad);
-    assert_eq!(stop_offsets(&d), vec![0.0, 0.0, 0.25, 0.75, 1.0, 1.0]);
+    assert_eq!(stop_offsets(&d), vec![0.0, 0.0, 0.25, 0.75, DECAL_END, 1.0]);
     let alphas: Vec<f32> = d.stops.iter().map(|s| s.color.components[3]).collect();
     assert_eq!(alphas, vec![0.0, 1.0, 1.0, 1.0, 1.0, 0.0]);
 

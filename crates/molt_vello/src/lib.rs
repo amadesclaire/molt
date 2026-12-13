@@ -266,8 +266,9 @@ pub fn to_peniko_blend(mode: BlendMode) -> peniko::BlendMode {
 /// [`TileMode::Clamp`], [`Repeated`](TileMode::Repeated) and
 /// [`Mirror`](TileMode::Mirror) map to [`Extend::Pad`], [`Extend::Repeat`]
 /// and [`Extend::Reflect`]. peniko has no decal mode, so
-/// [`TileMode::Decal`] pads with fully transparent stops placed at offsets
-/// `0` and `1`, which ends the gradient sharply at both ends.
+/// [`TileMode::Decal`] pads with fully transparent stops at offsets `0` and
+/// `1`, which ends the gradient sharply at both ends; the last color stops
+/// at `510 / 511`, one sample of vello's color ramp early.
 pub fn to_peniko_gradient(gradient: &Gradient, alpha: f32) -> Option<peniko::Gradient> {
     let mut stops: Vec<(f32, peniko::Color)> = Vec::with_capacity(gradient.stops().len() + 4);
     let mut last = 0.0_f32;
@@ -285,12 +286,19 @@ pub fn to_peniko_gradient(gradient: &Gradient, alpha: f32) -> Option<peniko::Gra
         TileMode::Repeated => Extend::Repeat,
         TileMode::Mirror => Extend::Reflect,
         TileMode::Decal => {
-            // Inside 0..=1 the end colors still continue to the ends.
+            // Inside 0..=1 the end colors still continue to the ends. vello
+            // samples the ramp at `i / 511` and takes the first stop at an
+            // offset, so a transparent stop at 0 before the first color
+            // wins at 0, but at 1 the last color would win. The last color
+            // therefore ends one ramp sample early.
+            for stop in &mut stops {
+                stop.0 = stop.0.min(DECAL_END);
+            }
             if first_offset > 0.0 {
                 stops.insert(0, (0.0, first));
             }
-            if last_offset < 1.0 {
-                stops.push((1.0, last_color));
+            if last_offset < DECAL_END {
+                stops.push((DECAL_END, last_color));
             }
             stops.insert(0, (0.0, first.with_alpha(0.0)));
             stops.push((1.0, last_color.with_alpha(0.0)));
@@ -330,6 +338,10 @@ pub fn to_peniko_gradient(gradient: &Gradient, alpha: f32) -> Option<peniko::Gra
             .with_stops(stops.as_slice()),
     )
 }
+
+/// Where the last color of a decal gradient ends: one sample of vello's
+/// 512-sample color ramp before `1.0`.
+const DECAL_END: f32 = 510.0 / 511.0;
 
 /// Narrows to `f32` for vello, which stores gradient geometry and stops in
 /// single precision.
@@ -465,19 +477,11 @@ fn draw_with_brush(
     let layered = paint.blend_mode != BlendMode::SrcOver;
     match (style, paint.effective_blur_sigma(), blur) {
         (Style::Fill(_), Some(sigma), Some(blur)) => {
-            let extent = blur.rect.inflate(3.0 * sigma, 3.0 * sigma);
             if layered {
+                let extent = blur_extent(transform, blur.rect, sigma);
                 scene.push_layer(Fill::NonZero, blend, 1.0, transform, &extent);
             }
-            scene.draw_blurred_rounded_rect_in(
-                &extent,
-                transform,
-                blur.rect,
-                blur_color(paint),
-                blur.radius,
-                sigma,
-                false,
-            );
+            draw_blurred(scene, transform, blur, blur_color(paint), sigma);
         }
         (Style::Fill(rule), ..) => {
             if layered {
@@ -508,6 +512,35 @@ fn draw_with_brush(
     if layered {
         scene.pop_layer();
     }
+}
+
+/// The area a blurred rectangle visibly covers: `rect` grown by three
+/// sigmas and one more device pixel for the half-pixel correction in
+/// [`draw_blurred`].
+fn blur_extent(transform: kurbo::Affine, rect: kurbo::Rect, sigma: f64) -> kurbo::Rect {
+    let reach = 3.0 * sigma + hairline_width(transform);
+    rect.inflate(reach, reach)
+}
+
+/// Draws `blur` blurred with standard deviation `sigma` in `color`.
+///
+/// vello's blur shader evaluates the blur at the top-left corner of each
+/// pixel rather than at its center (vello 0.12 `fine.wgsl`, `CMD_BLUR_RECT`,
+/// unlike its image sampling), which shifts the result half a pixel down
+/// and right. Drawing under a device-space shift of half a pixel up and
+/// left puts it back, so a blurred rectangle is centered where a sharp one
+/// is.
+fn draw_blurred(scene: &mut Scene, transform: kurbo::Affine, blur: BlurShape, color: peniko::Color, sigma: f64) {
+    let corrected = kurbo::Affine::translate((-0.5, -0.5)) * transform;
+    scene.draw_blurred_rounded_rect_in(
+        &blur_extent(transform, blur.rect, sigma),
+        corrected,
+        blur.rect,
+        color,
+        blur.radius,
+        sigma,
+        false,
+    );
 }
 
 /// The style a paint asks for: fill with the nonzero rule, or stroke.
@@ -765,17 +798,8 @@ impl SceneEncoder {
             } => {
                 if !path.is_empty() {
                     for layer in shadow_layers(path.bounds(), *color, *elevation) {
-                        let rect = to_kurbo_rect(layer.rect).abs();
-                        let reach = 3.0 * layer.sigma;
-                        scene.draw_blurred_rounded_rect_in(
-                            &rect.inflate(reach, reach),
-                            transform,
-                            rect,
-                            to_peniko_color(layer.color),
-                            0.0,
-                            layer.sigma,
-                            false,
-                        );
+                        let blur = BlurShape::rect(to_kurbo_rect(layer.rect).abs());
+                        draw_blurred(scene, transform, blur, to_peniko_color(layer.color), layer.sigma);
                     }
                 }
             }
