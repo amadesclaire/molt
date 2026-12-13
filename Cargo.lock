@@ -1127,6 +1127,7 @@ dependencies = [
  "molt_render",
  "molt_vello",
  "parley",
+ "unicode-segmentation",
  "vello",
 ]
 

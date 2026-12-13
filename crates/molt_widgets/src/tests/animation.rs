@@ -600,7 +600,7 @@ fn a_ticker_moves_with_its_state_under_a_global_key() {
             log: log.clone(),
             child: None,
         }
-        .with_key(&key)
+        .with_key(key)
     };
     let mut t = WidgetTester::new();
     t.pump_widget(Center::new().child(ticking(&log))).unwrap();
