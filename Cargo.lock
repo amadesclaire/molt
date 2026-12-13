@@ -675,6 +675,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "molt_animation"
+version = "0.1.0"
+dependencies = [
+ "molt_core",
+]
+
+[[package]]
 name = "molt_core"
 version = "0.1.0"
 dependencies = [
