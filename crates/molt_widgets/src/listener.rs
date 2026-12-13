@@ -16,6 +16,7 @@ use std::rc::Rc;
 use molt_core::{BoxConstraints, Offset, Size};
 use molt_gestures::PointerEvent;
 use molt_render::{BaselineCtx, HitTestCtx, IntrinsicCtx, LayoutCtx, RenderObject, TextBaseline};
+use molt_semantics::{SemanticsActions, SemanticsConfiguration};
 
 use crate::context::{BuildCx, EventCx, owner_of_mut};
 use crate::element::ElementId;
@@ -149,17 +150,31 @@ pub struct RenderPointerListener {
     pub element: ElementId,
     /// How hit testing treats this box.
     pub behavior: HitTestBehavior,
+    /// The semantics actions this target handles (a
+    /// [`GestureDetector`](crate::GestureDetector)'s tap and long press),
+    /// added to the semantics of the enclosing node. Empty by default.
+    pub semantics_actions: SemanticsActions,
 }
 
 impl RenderPointerListener {
     /// A target for `element`.
     pub fn new(element: ElementId, behavior: HitTestBehavior) -> Self {
-        Self { element, behavior }
+        Self {
+            element,
+            behavior,
+            semantics_actions: SemanticsActions::EMPTY,
+        }
     }
 }
 
 impl RenderObject for RenderPointerListener {
     proxy_box!();
+
+    fn describe_semantics_configuration(&self, config: &mut SemanticsConfiguration) {
+        for action in self.semantics_actions.iter() {
+            config.actions.insert(action);
+        }
+    }
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         behavior_hit_test(ctx, position, self.behavior)

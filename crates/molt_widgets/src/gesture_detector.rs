@@ -27,6 +27,8 @@ use crate::context::{BuildCx, Callback, EventCx, owner_of_mut};
 use crate::input::GestureHandler;
 use crate::listener::{HitTestBehavior, RenderPointerListener};
 use crate::widget::{Children, IntoWidget, RenderMut, RenderObjectWidget, Widget};
+use crate::semantics::SemanticsHandlers;
+use molt_semantics::{SemanticsAction, SemanticsActions};
 
 /// A gesture callback with details, such as `on_pan_update`.
 pub type GestureCallback<T> = Rc<dyn Fn(&mut EventCx<'_>, &T)>;
@@ -412,6 +414,9 @@ pub struct GestureDetector {
     pub drag_start_behavior: DragStartBehavior,
     /// The child.
     pub child: Option<Widget>,
+    /// Whether to leave out the tap and long press semantics actions this
+    /// detector otherwise contributes. Default false.
+    pub exclude_from_semantics: bool,
 }
 
 /// Builder methods for plain callbacks.
@@ -513,6 +518,46 @@ impl GestureDetector {
         self
     }
 
+    /// Sets `exclude_from_semantics`.
+    pub fn exclude_from_semantics(mut self, exclude: bool) -> Self {
+        self.exclude_from_semantics = exclude;
+        self
+    }
+
+    /// The semantics callbacks and actions this detector contributes:
+    /// [`SemanticsAction::Tap`] runs `on_tap`, and
+    /// [`SemanticsAction::LongPress`] runs `on_long_press` then
+    /// `on_long_press_up`, like Flutter's `GestureDetector` semantics
+    /// (the callbacks that take details are not called).
+    fn semantics(&self) -> (SemanticsHandlers, SemanticsActions) {
+        let mut handlers = SemanticsHandlers::default();
+        let mut actions = SemanticsActions::EMPTY;
+        if self.exclude_from_semantics {
+            return (handlers, actions);
+        }
+        if let Some(on_tap) = &self.callbacks.on_tap {
+            handlers.push(SemanticsAction::Tap, Rc::clone(on_tap));
+            actions.insert(SemanticsAction::Tap);
+        }
+        let long_press = self.callbacks.on_long_press.clone();
+        let long_press_up = self.callbacks.on_long_press_up.clone();
+        if long_press.is_some() || long_press_up.is_some() {
+            handlers.push(
+                SemanticsAction::LongPress,
+                Rc::new(move |cx: &mut EventCx<'_>| {
+                    if let Some(f) = &long_press {
+                        f(cx);
+                    }
+                    if let Some(f) = &long_press_up {
+                        f(cx);
+                    }
+                }),
+            );
+            actions.insert(SemanticsAction::LongPress);
+        }
+        (handlers, actions)
+    }
+
     /// The behavior in effect.
     pub fn effective_behavior(&self) -> HitTestBehavior {
         self.behavior.unwrap_or(if self.child.is_some() {
@@ -595,6 +640,7 @@ impl fmt::Debug for GestureDetector {
         f.debug_struct("GestureDetector")
             .field("behavior", &self.behavior)
             .field("drag_start_behavior", &self.drag_start_behavior)
+            .field("exclude_from_semantics", &self.exclude_from_semantics)
             .field("child", &self.child)
             .finish_non_exhaustive()
     }
@@ -605,15 +651,26 @@ impl RenderObjectWidget for GestureDetector {
 
     fn create_render_object(&self, cx: &mut BuildCx<'_>) -> RenderPointerListener {
         let element = cx.element();
-        owner_of_mut(cx).sync_recognizers(element, &self.factories());
-        RenderPointerListener::new(element, self.effective_behavior())
+        let (handlers, actions) = self.semantics();
+        let owner = owner_of_mut(cx);
+        owner.sync_recognizers(element, &self.factories());
+        owner.set_semantics_handlers(element, handlers);
+        let mut render = RenderPointerListener::new(element, self.effective_behavior());
+        render.semantics_actions = actions;
+        render
     }
 
     fn update_render_object(&self, cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderPointerListener>) {
         let element = cx.element();
-        owner_of_mut(cx).sync_recognizers(element, &self.factories());
+        let (handlers, actions) = self.semantics();
+        let owner = owner_of_mut(cx);
+        owner.sync_recognizers(element, &self.factories());
+        owner.set_semantics_handlers(element, handlers);
         let behavior = self.effective_behavior();
         render.paint_if(|r| r.behavior != behavior, |r| r.behavior = behavior);
+        if render.get().is_some_and(|r| r.semantics_actions != actions) {
+            render.semantics(|r| r.semantics_actions = actions);
+        }
     }
 
     fn children(&self) -> Children<'_> {

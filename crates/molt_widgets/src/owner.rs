@@ -75,7 +75,16 @@ pub struct BuildOwner {
     pub(crate) input: InputState,
     /// Keyboard focus and held keys.
     pub(crate) focus: crate::focus::FocusManager,
+    /// Mounted scrollables, lazy slivers and controllers.
+    pub(crate) scroll: crate::scrollable::ScrollRegistry,
+    /// Semantics action callbacks by element.
+    pub(crate) semantics_handlers: HashMap<ElementId, crate::semantics::SemanticsHandlers>,
 }
+
+/// How many build and layout rounds one [`BuildOwner::pump`] runs at most
+/// before it paints what it has and reports
+/// [`FrameError::LayoutDidNotSettle`].
+pub const MAX_LAYOUT_ROUNDS: usize = 16;
 
 impl Default for BuildOwner {
     fn default() -> Self {
@@ -97,9 +106,12 @@ impl fmt::Debug for BuildOwner {
 impl BuildOwner {
     /// Creates an owner with empty trees.
     pub fn new() -> Self {
+        let mut render = RenderTree::new();
+        render.insert_service(molt_render::SliverChildRequests::new());
+        render.insert_service(crate::layout_builder::LayoutBuilderRequests::new());
         Self {
             elements: Tree::new(),
-            render: RenderTree::new(),
+            render,
             dirty: Vec::new(),
             dirty_needs_resort: false,
             inactive: Vec::new(),
@@ -112,6 +124,8 @@ impl BuildOwner {
             tickers: HashMap::new(),
             input: InputState::default(),
             focus: crate::focus::FocusManager::default(),
+            scroll: crate::scrollable::ScrollRegistry::default(),
+            semantics_handlers: HashMap::new(),
         }
     }
 
@@ -272,8 +286,29 @@ impl BuildOwner {
         self.run_scope(|_| {})
     }
 
-    /// Runs one frame: [`build_scope`](Self::build_scope), layout of the
-    /// root render object with `constraints`, and paint.
+    /// Runs one frame: build, layout and paint, with a loop between build
+    /// and layout for the work layout discovers.
+    ///
+    /// 1. Scroll notifications queued since the last event are delivered.
+    /// 2. Each round: [`build_scope`](Self::build_scope); every
+    ///    scrollable's pixels are copied to its viewport; layout of the
+    ///    root render object with `constraints`; then the owner takes the
+    ///    work layout left behind: scroll positions take the new viewport
+    ///    and content extents (a corrected position goes back to the
+    ///    viewport), lazy slivers get the children they asked for through
+    ///    [`SliverChildRequests`](molt_render::SliverChildRequests), layout
+    ///    builders get their new constraints, and scroll notifications are
+    ///    delivered. If any of that dirtied an element or a render object,
+    ///    another round runs.
+    /// 3. After at most [`MAX_LAYOUT_ROUNDS`] rounds the frame paints. A
+    ///    frame cut off this way reports
+    ///    [`FrameError::LayoutDidNotSettle`], and the next frame carries on.
+    ///
+    /// A frame where nothing asks for more work runs one round, as before.
+    /// Lazy lists and layout builders whose constraints changed add a
+    /// round each time they need new children or a rebuild.
+    /// [`last_frame_layout_rounds`](Self::last_frame_layout_rounds) tells
+    /// how many rounds the last frame took.
     ///
     /// All phases run even if an earlier one reports an error, so the trees
     /// stay usable.
@@ -282,30 +317,84 @@ impl BuildOwner {
     ///
     /// The first error of the frame, build errors first.
     pub fn pump(&mut self, constraints: BoxConstraints) -> Result<FrameOutput, FrameError> {
-        let build = self.build_scope();
+        self.dispatch_scroll_notifications();
+        let mut build_error: Option<BuildError> = None;
+        let mut layout_error = None;
+        let mut rounds = 0;
+        let mut settled = true;
+        loop {
+            rounds += 1;
+            if let Err(e) = self.build_scope() {
+                build_error.get_or_insert(e);
+            }
+            let Some(root) = self.render.root() else {
+                self.last_layout = None;
+                self.scroll.last_frame_rounds = rounds;
+                return match build_error {
+                    Some(e) => Err(e.into()),
+                    None => Ok(FrameOutput {
+                        display_list: Arc::new(DisplayList::default()),
+                        size: Size::ZERO,
+                    }),
+                };
+            };
+            self.sync_scroll_offsets();
+            let layout = if self.last_layout == Some((root, constraints)) {
+                self.render.flush_layout()
+            } else {
+                self.render.layout(root, constraints).map(|_| ())
+            };
+            self.last_layout = Some((root, constraints));
+            if let Err(e) = layout {
+                layout_error.get_or_insert(e);
+            }
+            let mut work = self.apply_scroll_dimensions();
+            work |= self.fulfil_sliver_requests();
+            work |= self.fulfil_layout_builder_requests();
+            self.dispatch_scroll_notifications();
+            work |= self.needs_build();
+            if !work {
+                break;
+            }
+            if rounds >= MAX_LAYOUT_ROUNDS {
+                settled = false;
+                // Lay out what the last round changed, so paint sees a
+                // laid out tree.
+                if let Err(e) = self.render.flush_layout() {
+                    layout_error.get_or_insert(e);
+                }
+                break;
+            }
+        }
+        self.scroll.last_frame_rounds = rounds;
         let Some(root) = self.render.root() else {
-            self.last_layout = None;
-            build?;
             return Ok(FrameOutput {
                 display_list: Arc::new(DisplayList::default()),
                 size: Size::ZERO,
             });
         };
-        let layout = if self.last_layout == Some((root, constraints)) {
-            self.render.flush_layout()
-        } else {
-            self.render.layout(root, constraints).map(|_| ())
-        };
-        self.last_layout = Some((root, constraints));
         let paint = self.render.flush_paint(root);
         self.post_frame_mouse_check();
-        build?;
-        layout?;
+        if let Some(e) = build_error {
+            return Err(e.into());
+        }
+        if let Some(e) = layout_error {
+            return Err(e.into());
+        }
         let display_list = paint?;
+        if !settled {
+            return Err(FrameError::LayoutDidNotSettle { rounds });
+        }
         Ok(FrameOutput {
             display_list,
             size: self.render.size(root).unwrap_or(Size::ZERO),
         })
+    }
+
+    /// How many build and layout rounds the last [`pump`](Self::pump)
+    /// ran (see there). 1 when layout asked for nothing.
+    pub fn last_frame_layout_rounds(&self) -> usize {
+        self.scroll.last_frame_rounds
     }
 
     /// Hit tests the render tree from its root at `position`.
@@ -324,6 +413,7 @@ impl BuildOwner {
     /// Work that follows every input event: applies pending focus changes.
     pub(crate) fn after_input(&mut self) {
         self.apply_focus_changes();
+        self.dispatch_scroll_notifications();
     }
 
     pub(crate) fn record(&mut self, error: BuildError) {
@@ -999,6 +1089,8 @@ impl BuildOwner {
         self.tickers.remove(&element);
         self.input_element_unmounted(element);
         self.focus_element_unmounted(element);
+        self.scroll_element_unmounted(element);
+        self.semantics_handlers.remove(&element);
         match node.kind {
             ElementKind::Stateful {
                 state: Some(mut state),

@@ -382,7 +382,7 @@ pub(crate) struct ViewportDims {
 }
 
 impl ViewportRef {
-    fn classify(tree: &RenderTree, id: RenderId) -> Option<Self> {
+    pub(crate) fn classify(tree: &RenderTree, id: RenderId) -> Option<Self> {
         if tree.object::<RenderViewport>(id).is_some() {
             Some(Self::Sliver(id))
         } else if tree.object::<RenderShrinkWrappingViewport>(id).is_some() {

@@ -363,7 +363,8 @@ pub enum TextContent {
 /// A run of text in one style, merged onto the enclosing
 /// [`DefaultTextStyle`]. Flutter's `Text`.
 ///
-/// Builds a [`RichText`] whose base style is the default style merged with
+/// Builds a [`RichText`], inside a [`Semantics`](crate::Semantics) that
+/// labels it with the plain text, whose base style is the default style merged with
 /// [`style`](Self::style). Unset settings come from the `DefaultTextStyle`
 /// (alignment, soft wrap, overflow, line limit) and from
 /// [`Directionality`] (direction).
@@ -383,8 +384,9 @@ pub struct Text {
     pub overflow: Option<TextOverflow>,
     /// The most lines to show.
     pub max_lines: Option<usize>,
-    /// Multiplier for every font size. `None` means 1. Flutter reads the
-    /// default from `MediaQuery`, which molt does not have yet.
+    /// Multiplier for every font size. `None` reads the nearest
+    /// [`MediaQuery`](crate::MediaQuery)'s text scale factor, or 1 without
+    /// one, as Flutter does.
     pub text_scale: Option<f64>,
 }
 
@@ -474,7 +476,11 @@ impl StatelessWidget for Text {
             TextContent::Plain(s) => TextSpan::text(s.clone()),
             TextContent::Rich(span) => span.clone(),
         };
-        RichText {
+        let text_scale_factor = match self.text_scale {
+            Some(scale) => scale,
+            None => crate::media_query::MediaQuery::text_scale_factor_of(cx),
+        };
+        let paragraph = RichText {
             text,
             style,
             text_align: self
@@ -485,9 +491,11 @@ impl StatelessWidget for Text {
             soft_wrap: self.soft_wrap.unwrap_or(defaults.soft_wrap),
             overflow: self.overflow.unwrap_or(defaults.overflow),
             max_lines: self.max_lines.or(defaults.max_lines),
-            text_scale_factor: self.text_scale.unwrap_or(1.0),
-        }
-        .into_widget()
+            text_scale_factor,
+        };
+        // RenderParagraph describes no semantics, so the label comes from an
+        // annotation around it.
+        crate::semantics::Semantics::label(self.data(), paragraph).into_widget()
     }
 }
 

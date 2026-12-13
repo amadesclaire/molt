@@ -68,6 +68,13 @@ pub enum FrameError {
     Layout(LayoutError),
     /// Paint reported an error.
     Paint(PaintError),
+    /// The frame's build and layout loop (lazy children, layout builders,
+    /// scroll position corrections) still had work after `rounds` rounds.
+    /// The frame painted what it had; the next frame carries on.
+    LayoutDidNotSettle {
+        /// The rounds run.
+        rounds: usize,
+    },
 }
 
 impl fmt::Display for FrameError {
@@ -76,6 +83,9 @@ impl fmt::Display for FrameError {
             Self::Build(e) => write!(f, "build failed: {e}"),
             Self::Layout(e) => write!(f, "layout failed: {e}"),
             Self::Paint(e) => write!(f, "paint failed: {e}"),
+            Self::LayoutDidNotSettle { rounds } => {
+                write!(f, "build and layout did not settle in {rounds} rounds")
+            }
         }
     }
 }
@@ -86,6 +96,7 @@ impl std::error::Error for FrameError {
             Self::Build(e) => Some(e),
             Self::Layout(e) => Some(e),
             Self::Paint(e) => Some(e),
+            Self::LayoutDidNotSettle { .. } => None,
         }
     }
 }

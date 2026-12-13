@@ -19,7 +19,10 @@ use crate::error::FrameError;
 use crate::key::Key;
 use crate::keyboard::{KeyEvent, LogicalKey};
 use crate::owner::{BuildOwner, FrameOutput};
+use crate::media_query::{MediaQuery, MediaQueryData};
+use crate::scrollable::Scrollable;
 use crate::widget::IntoWidget;
+use molt_semantics::{ActionArgs, NodeId, SemanticsAction, SemanticsOwner};
 
 /// The frame step [`WidgetTester::pump_and_settle`] uses: one frame at
 /// 60 Hz, rounded down to whole milliseconds as in Flutter's tests.
@@ -186,6 +189,8 @@ pub struct WidgetTester {
     next_pointer: u64,
     /// The connected mouse: its pointer id and last position.
     mouse: Option<(PointerId, Offset)>,
+    /// The semantics tree, flushed by [`semantics`](Self::semantics).
+    semantics: SemanticsOwner,
 }
 
 impl Default for WidgetTester {
@@ -216,6 +221,7 @@ impl WidgetTester {
             clock: Duration::ZERO,
             next_pointer: 0,
             mouse: None,
+            semantics: SemanticsOwner::new(),
         }
     }
 
@@ -360,6 +366,13 @@ impl WidgetTester {
             current = tree.parent(node);
         }
         Some(Rect::from_origin_size(origin, size))
+    }
+
+    /// The rectangle of `element`'s render object in root coordinates,
+    /// through paint transforms (so it is right inside scrolled viewports,
+    /// where [`rect`](Self::rect) is not).
+    pub fn global_rect(&self, element: ElementId) -> Option<Rect> {
+        crate::geometry::global_rect(self.owner.render_tree(), self.render_id(element)?)
     }
 
     /// Runs `f` on the state of `element` if it is an `S`.
@@ -563,6 +576,106 @@ impl WidgetTester {
         let removed = PointerEvent::new(PointerEventKind::Removed, id, position, self.clock)
             .with_device(PointerDeviceKind::Mouse);
         self.send_pointer_event(removed)
+    }
+
+    /// Sends a mouse wheel scroll of `delta` (positive scrolls down or
+    /// right) at `position`. Returns how many callbacks ran. Call
+    /// [`pump`](Self::pump) to see the effect.
+    pub fn scroll_wheel_at(&mut self, position: Offset, delta: Offset) -> usize {
+        let id = match self.mouse {
+            Some((id, _)) => id,
+            None => PointerId(self.next_pointer()),
+        };
+        let event = PointerEvent::new(PointerEventKind::Scroll { scroll_delta: delta }, id, position, self.clock)
+            .with_device(PointerDeviceKind::Mouse);
+        self.send_pointer_event(event)
+    }
+
+    // -----------------------------------------------------------------------
+    // Views, media and semantics.
+
+    /// Makes the surface a tight `size` for the following frames.
+    pub fn set_view_size(&mut self, size: Size) {
+        self.set_constraints(BoxConstraints::tight(size));
+    }
+
+    /// [`MediaQueryData`] for the current surface: its biggest size at
+    /// device pixel ratio 1.
+    pub fn media_query_data(&self) -> MediaQueryData {
+        MediaQueryData::from_view(self.constraints.biggest(), 1.0)
+    }
+
+    /// [`pump_widget`](Self::pump_widget) with `widget` inside a
+    /// [`MediaQuery`] carrying `data`, as an app's root would install.
+    ///
+    /// # Errors
+    ///
+    /// As for `pump_widget`.
+    pub fn pump_widget_with_media<M>(
+        &mut self,
+        data: MediaQueryData,
+        widget: impl IntoWidget<M>,
+    ) -> Result<FrameOutput, FrameError> {
+        self.pump_widget(MediaQuery::new(data, widget))
+    }
+
+    /// The semantics tree after the last frame: flushes the render tree's
+    /// semantics into the tester's [`SemanticsOwner`] and returns it.
+    pub fn semantics(&mut self) -> &SemanticsOwner {
+        let _ = self.owner.flush_semantics(&mut self.semantics);
+        &self.semantics
+    }
+
+    /// Performs `action` on the semantics node `node`, as a screen reader
+    /// would: resolves it with [`SemanticsOwner::perform_action`] and runs
+    /// it with [`BuildOwner::perform_semantics_action`]. Returns whether a
+    /// callback ran or a scrollable moved. Pump to see the effect.
+    pub fn perform_semantics_action(&mut self, node: NodeId, action: SemanticsAction) -> bool {
+        let _ = self.owner.flush_semantics(&mut self.semantics);
+        match self.semantics.perform_action(node, action, ActionArgs::None) {
+            Some(dispatch) => self.owner.perform_semantics_action(&dispatch),
+            None => false,
+        }
+    }
+
+    /// Scrolls the scrollable `scrollable` by `delta` pixels at a time
+    /// until `finder` finds an element whose render object is inside the
+    /// scrollable's viewport, then brings it fully into view with
+    /// [`Scrollable::ensure_visible`] and settles. Returns that element, or
+    /// `None` after `max_scrolls` steps. Flutter's `scrollUntilVisible`,
+    /// moving by jumps instead of drags.
+    ///
+    /// # Errors
+    ///
+    /// The first failed frame.
+    pub fn scroll_until_visible(
+        &mut self,
+        finder: impl Fn(&Self) -> Vec<ElementId>,
+        delta: f64,
+        scrollable: ElementId,
+        max_scrolls: usize,
+    ) -> Result<Option<ElementId>, SettleError> {
+        let handle = crate::scrollable::ScrollableHandle::new(scrollable);
+        for _ in 0..=max_scrolls {
+            let viewport = self.global_rect(scrollable);
+            let found = finder(self).into_iter().find(|&e| {
+                matches!(
+                    (self.global_rect(e), viewport),
+                    (Some(r), Some(v)) if r.left < v.right && r.right > v.left && r.top < v.bottom && r.bottom > v.top
+                )
+            });
+            if let Some(element) = found {
+                Scrollable::ensure_visible(self, element, 0.0, Duration::ZERO);
+                self.pump_and_settle()?;
+                return Ok(Some(element));
+            }
+            let Some(pixels) = handle.pixels(self) else {
+                return Ok(None);
+            };
+            handle.jump_to(self, pixels + delta);
+            self.pump()?;
+        }
+        Ok(None)
     }
 
     /// The display list of the last successful frame.

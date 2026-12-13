@@ -58,6 +58,8 @@ impl BuildOwner {
             let elapsed = timestamp.saturating_sub(start);
             self.tick_state(element, elapsed);
         }
+        // Scroll motions moved during the ticks.
+        self.dispatch_scroll_notifications();
     }
 
     /// Whether any state's ticker is active, so a shell should schedule
