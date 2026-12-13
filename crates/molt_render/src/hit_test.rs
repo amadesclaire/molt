@@ -139,6 +139,12 @@ impl<'a> HitTestCtx<'a> {
         });
     }
 
+    /// The service of type `T` stored on the tree, if any. See
+    /// [`RenderTree::insert_service`].
+    pub fn service<T: std::any::Any>(&self) -> Option<&'a T> {
+        self.tree.services.get()
+    }
+
     fn is_child(&self, child: RenderId) -> bool {
         self.tree.parent(child) == Some(self.id)
     }

@@ -53,8 +53,10 @@ use molt_core::tree::{Tree, TreeError};
 use molt_core::{BoxConstraints, Offset, Size};
 use molt_paint::DisplayList;
 
+use crate::intrinsics::IntrinsicCache;
 use crate::layout::LayoutError;
 use crate::object::RenderObject;
+use crate::services::Services;
 
 slotmap::new_key_type! {
     /// Handle to a node of a [`RenderTree`].
@@ -93,6 +95,9 @@ pub(crate) struct RenderNode {
     /// for repaint boundaries and for the node `flush_paint` was called on.
     /// Only valid while `needs_paint` is false.
     pub(crate) paint_cache: Option<Arc<DisplayList>>,
+    /// Intrinsic sizes and dry layouts computed for this node. Cleared when
+    /// it is marked as needing layout.
+    pub(crate) intrinsic_cache: IntrinsicCache,
 }
 
 impl RenderNode {
@@ -107,6 +112,7 @@ impl RenderNode {
             parent_data: None,
             needs_paint: true,
             paint_cache: None,
+            intrinsic_cache: Vec::new(),
         }
     }
 }
@@ -125,6 +131,9 @@ pub struct RenderTree {
     pub(crate) dirty: Vec<RenderId>,
     /// First error of the layout pass in progress.
     pub(crate) error: Option<LayoutError>,
+    /// Typed values shared by all nodes, such as the font collection. Empty
+    /// while an intrinsic pass holds them.
+    pub(crate) services: Services,
 }
 
 impl RenderTree {
@@ -141,6 +150,33 @@ impl RenderTree {
     /// Whether the tree holds no nodes.
     pub fn is_empty(&self) -> bool {
         self.tree.is_empty()
+    }
+
+    /// Stores `value` as the service of type `T`, such as the font
+    /// collection, and returns the previous one of that type.
+    ///
+    /// Services are things render objects need that do not belong to one
+    /// node. Objects reach them through their context, for example
+    /// [`LayoutCtx::service_mut`](crate::LayoutCtx::service_mut). Inserting
+    /// one marks nothing: call [`mark_needs_layout`](Self::mark_needs_layout)
+    /// on the nodes that depend on it if its change matters.
+    pub fn insert_service<T: Any>(&mut self, value: T) -> Option<T> {
+        self.services.insert(value)
+    }
+
+    /// The service of type `T`, if one is stored.
+    pub fn service<T: Any>(&self) -> Option<&T> {
+        self.services.get()
+    }
+
+    /// The service of type `T`, mutably, if one is stored.
+    pub fn service_mut<T: Any>(&mut self) -> Option<&mut T> {
+        self.services.get_mut()
+    }
+
+    /// Removes the service of type `T` and returns it.
+    pub fn remove_service<T: Any>(&mut self) -> Option<T> {
+        self.services.remove()
     }
 
     /// Adds a detached node holding `object`. It starts out needing layout.
@@ -519,6 +555,11 @@ impl RenderTree {
     /// subtree waits for the next [`layout`](Self::layout) call. A stale id
     /// is ignored.
     ///
+    /// Clears the cached intrinsic sizes and dry layouts of every node it
+    /// marks. A boundary that had cached ones does not stop the walk, since
+    /// its parent may have used them; the walk goes on to the parent's
+    /// boundary, which is queued instead.
+    ///
     /// Also marks `id` as needing paint (see
     /// [`mark_needs_paint`](Self::mark_needs_paint)), so painting before the
     /// next layout reports [`PaintError::NeedsLayout`](crate::PaintError::NeedsLayout)
@@ -533,7 +574,17 @@ impl RenderTree {
             };
             let was_dirty = node.needs_layout;
             node.needs_layout = true;
+            let had_intrinsics = !node.intrinsic_cache.is_empty();
+            node.intrinsic_cache.clear();
             if node.relayout_boundary == Some(current) {
+                // A parent may have read this node's intrinsic sizes, and
+                // then depends on them even across a boundary, as in
+                // Flutter's `markNeedsLayout`. Its parent's layout lays
+                // this node out again, so it is not queued itself.
+                if had_intrinsics && let Some(p) = parent {
+                    current = p;
+                    continue;
+                }
                 // A dirty boundary is always queued already, so the `contains`
                 // scan only runs as a safety net when re-marking one.
                 if !was_dirty || !self.dirty.contains(&current) {

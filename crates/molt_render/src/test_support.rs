@@ -369,3 +369,119 @@ pub(crate) fn assert_consistent(t: &RenderTree) {
     let reachable: usize = t.tree.roots().map(|r| t.tree.descendants(r).count()).sum();
     assert_eq!(reachable, t.len(), "every node belongs to exactly one tree");
 }
+
+/// A leaf that measures like a paragraph of `words` equal words, each `word`
+/// wide, wrapped into lines `line_height` tall. Its intrinsic sizes and dry
+/// layout agree with its layout. It reports `baseline` (from its top) and
+/// counts every intrinsic or dry layout computation in `computes`.
+#[derive(Debug)]
+pub(crate) struct TextLike {
+    pub(crate) word: f64,
+    pub(crate) words: f64,
+    pub(crate) line_height: f64,
+    pub(crate) baseline: Option<f64>,
+    pub(crate) computes: Counter,
+}
+
+impl TextLike {
+    pub(crate) fn new(word: f64, words: f64, line_height: f64) -> Self {
+        Self {
+            word,
+            words,
+            line_height,
+            baseline: None,
+            computes: counter(),
+        }
+    }
+
+    pub(crate) fn with_baseline(mut self, baseline: f64) -> Self {
+        self.baseline = Some(baseline);
+        self
+    }
+
+    pub(crate) fn counting(mut self, computes: Counter) -> Self {
+        self.computes = computes;
+        self
+    }
+
+    /// The height of the wrapped text at `width`. At least one word per line.
+    pub(crate) fn height_at(&self, width: f64) -> f64 {
+        let per_line = (width / self.word).floor().clamp(1.0, self.words.max(1.0));
+        (self.words / per_line).ceil() * self.line_height
+    }
+
+    fn size_for(&self, constraints: BoxConstraints) -> Size {
+        let width = constraints.constrain_width(self.word * self.words);
+        Size::new(width, constraints.constrain_height(self.height_at(width)))
+    }
+}
+
+impl RenderObject for TextLike {
+    fn perform_layout(&mut self, _ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
+        self.size_for(constraints)
+    }
+
+    fn compute_min_intrinsic_width(&self, _ctx: &mut crate::IntrinsicCtx<'_>, _height: f64) -> f64 {
+        bump(&self.computes);
+        self.word
+    }
+
+    fn compute_max_intrinsic_width(&self, _ctx: &mut crate::IntrinsicCtx<'_>, _height: f64) -> f64 {
+        bump(&self.computes);
+        self.word * self.words
+    }
+
+    fn compute_min_intrinsic_height(&self, _ctx: &mut crate::IntrinsicCtx<'_>, width: f64) -> f64 {
+        bump(&self.computes);
+        self.height_at(width)
+    }
+
+    fn compute_max_intrinsic_height(&self, _ctx: &mut crate::IntrinsicCtx<'_>, width: f64) -> f64 {
+        bump(&self.computes);
+        self.height_at(width)
+    }
+
+    fn compute_dry_layout(&self, _ctx: &mut crate::IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        bump(&self.computes);
+        self.size_for(constraints)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        _ctx: &crate::BaselineCtx<'_>,
+        _baseline: crate::TextBaseline,
+    ) -> Option<f64> {
+        self.baseline
+    }
+}
+
+/// Everything layout stores about a node, for checking that something left
+/// it alone.
+pub(crate) type LayoutState = (
+    Option<Size>,
+    Option<Offset>,
+    Option<BoxConstraints>,
+    bool,
+    bool,
+    Option<RenderId>,
+);
+
+/// The [`LayoutState`] of every node, in arena order.
+pub(crate) fn layout_snapshot(t: &RenderTree) -> Vec<(RenderId, LayoutState)> {
+    t.tree
+        .iter()
+        .map(|(id, _)| {
+            (
+                id,
+                (
+                    t.size(id),
+                    t.offset(id),
+                    t.constraints(id),
+                    t.needs_layout(id),
+                    t.needs_paint(id),
+                    t.relayout_boundary(id),
+                ),
+            )
+        })
+        .collect()
+}

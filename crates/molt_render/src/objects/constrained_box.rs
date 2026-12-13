@@ -2,8 +2,11 @@
 
 use molt_core::{BoxConstraints, Offset, Size};
 
+use crate::baseline::{BaselineCtx, TextBaseline};
+use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
+use crate::objects::proxy;
 
 /// Imposes extra constraints on its child, like Flutter's
 /// `RenderConstrainedBox` (the render object behind `ConstrainedBox` and
@@ -42,6 +45,73 @@ impl RenderObject for RenderConstrainedBox {
             // inside `constraints`, because `enforce` put every bound there.
             None => inner.normalize().constrain(Size::ZERO),
         }
+    }
+
+    // The intrinsics follow Flutter: a bounded tight extra extent answers on
+    // its own, otherwise the child's answer is clamped into the extra
+    // constraints unless their minimum is infinite.
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        let extra = self.additional_constraints;
+        if extra.has_bounded_width() && extra.has_tight_width() {
+            return extra.min_width;
+        }
+        let width = proxy::proxy_min_intrinsic_width(ctx, height);
+        constrain_unless_infinite(width, extra.min_width, extra.max_width)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        let extra = self.additional_constraints;
+        if extra.has_bounded_width() && extra.has_tight_width() {
+            return extra.min_width;
+        }
+        let width = proxy::proxy_max_intrinsic_width(ctx, height);
+        constrain_unless_infinite(width, extra.min_width, extra.max_width)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        let extra = self.additional_constraints;
+        if extra.has_bounded_height() && extra.has_tight_height() {
+            return extra.min_height;
+        }
+        let height = proxy::proxy_min_intrinsic_height(ctx, width);
+        constrain_unless_infinite(height, extra.min_height, extra.max_height)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        let extra = self.additional_constraints;
+        if extra.has_bounded_height() && extra.has_tight_height() {
+            return extra.min_height;
+        }
+        let height = proxy::proxy_max_intrinsic_height(ctx, width);
+        constrain_unless_infinite(height, extra.min_height, extra.max_height)
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        // Normalized as in `perform_layout`, where `layout_child` normalizes.
+        let inner = self.additional_constraints.enforce(constraints).normalize();
+        match ctx.child() {
+            Some(child) => ctx.child_dry_layout(child, inner),
+            None => inner.constrain(Size::ZERO),
+        }
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        proxy::proxy_baseline(ctx, baseline)
+    }
+}
+
+/// `value` clamped into `min..=max`, unless `min` is infinite (Flutter's
+/// `hasInfiniteWidth`), in which case it is returned as is.
+fn constrain_unless_infinite(value: f64, min: f64, max: f64) -> f64 {
+    if min >= f64::INFINITY {
+        value
+    } else {
+        value.min(max).max(min)
     }
 }
 

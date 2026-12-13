@@ -12,6 +12,7 @@ use std::fmt;
 
 use molt_core::{BoxConstraints, Offset, Size};
 
+use crate::baseline::TextBaseline;
 use crate::tree::{RenderId, RenderTree};
 
 /// A broken rule of the layout protocol.
@@ -226,6 +227,75 @@ impl LayoutCtx<'_> {
             return Offset::ZERO;
         }
         self.tree.tree.get(child).map_or(Offset::ZERO, |n| n.offset)
+    }
+
+    /// The min intrinsic width of `child` at `height`. See
+    /// [`RenderTree::min_intrinsic_width`]. This node's layout then depends
+    /// on it: a later change to `child` lays this node out again even if
+    /// `child` is a relayout boundary.
+    pub fn child_min_intrinsic_width(&mut self, child: RenderId, height: f64) -> f64 {
+        if !self.check_child(child) {
+            return 0.0;
+        }
+        self.tree.min_intrinsic_width(child, height)
+    }
+
+    /// The max intrinsic width of `child` at `height`. See
+    /// [`RenderTree::max_intrinsic_width`].
+    pub fn child_max_intrinsic_width(&mut self, child: RenderId, height: f64) -> f64 {
+        if !self.check_child(child) {
+            return 0.0;
+        }
+        self.tree.max_intrinsic_width(child, height)
+    }
+
+    /// The min intrinsic height of `child` at `width`. See
+    /// [`RenderTree::min_intrinsic_height`].
+    pub fn child_min_intrinsic_height(&mut self, child: RenderId, width: f64) -> f64 {
+        if !self.check_child(child) {
+            return 0.0;
+        }
+        self.tree.min_intrinsic_height(child, width)
+    }
+
+    /// The max intrinsic height of `child` at `width`. See
+    /// [`RenderTree::max_intrinsic_height`].
+    pub fn child_max_intrinsic_height(&mut self, child: RenderId, width: f64) -> f64 {
+        if !self.check_child(child) {
+            return 0.0;
+        }
+        self.tree.max_intrinsic_height(child, width)
+    }
+
+    /// The size `child` would take with `constraints`, without laying it
+    /// out. See [`RenderTree::dry_layout`].
+    pub fn child_dry_layout(&mut self, child: RenderId, constraints: BoxConstraints) -> Size {
+        if !self.check_child(child) {
+            return Size::ZERO;
+        }
+        self.tree.dry_layout(child, constraints)
+    }
+
+    /// The distance from the top of `child` to its `baseline`, in the
+    /// child's own coordinates (its offset is not added). Usable right after
+    /// [`layout_child`](Self::layout_child). `None` if the child has no such
+    /// baseline, needs layout, or is not a child.
+    pub fn child_baseline(&mut self, child: RenderId, baseline: TextBaseline) -> Option<f64> {
+        if !self.check_child(child) {
+            return None;
+        }
+        self.tree.distance_to_baseline(child, baseline)
+    }
+
+    /// The service of type `T` stored on the tree, if any. See
+    /// [`RenderTree::insert_service`].
+    pub fn service<T: Any>(&self) -> Option<&T> {
+        self.tree.services.get()
+    }
+
+    /// The service of type `T` stored on the tree, mutably, if any.
+    pub fn service_mut<T: Any>(&mut self) -> Option<&mut T> {
+        self.tree.services.get_mut()
     }
 
     fn is_child(&self, child: RenderId) -> bool {

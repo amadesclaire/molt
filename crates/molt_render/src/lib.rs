@@ -16,20 +16,28 @@
 //! - Parent data lets a parent store typed per-child data, such as a flex
 //!   factor, in the child's slot.
 
+mod baseline;
+mod debug;
 mod hit_test;
+mod intrinsics;
 mod layout;
 mod object;
 pub mod objects;
 mod paint;
+mod services;
 mod tree;
 
 #[cfg(test)]
 mod test_support;
 
+pub use baseline::{BaselineCtx, TextBaseline};
 pub use hit_test::{HitTestCtx, HitTestEntry, HitTestResult};
+pub use intrinsics::IntrinsicCtx;
 pub use layout::{LayoutCtx, LayoutError};
 pub use molt_core::tree::TreeError;
 pub use object::RenderObject;
-pub use objects::{RenderColoredBox, RenderConstrainedBox, RenderPadding, RenderRepaintBoundary};
+pub use objects::{RenderIntrinsicHeight, RenderIntrinsicWidth};
+pub use objects::{FlexParentData, RenderFlex, RenderWrap, WrapAlignment, WrapCrossAlignment};
+pub use objects::{DecorationPosition, PathClipper, RenderAspectRatio, RenderClipOval, RenderClipPath, RenderClipRRect, RenderClipRect, RenderColoredBox, RenderConstrainedBox, RenderConstrainedOverflowBox, RenderDecoratedBox, RenderFractionalTranslation, RenderFractionallySizedBox, RenderIndexedStack, RenderLimitedBox, RenderOffstage, RenderOpacity, RenderPadding, RenderPositionedBox, RenderRepaintBoundary, RenderRotatedBox, RenderSizedOverflowBox, RenderStack, RenderTransform, StackParentData};
 pub use paint::{PaintCtx, PaintError};
 pub use tree::{RemovedNode, RenderId, RenderTree};

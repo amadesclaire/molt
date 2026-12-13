@@ -5,7 +5,9 @@ use molt_paint::Paint;
 
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
-use crate::objects::proxy::proxy_layout;
+use crate::baseline::{BaselineCtx, TextBaseline};
+use crate::intrinsics::IntrinsicCtx;
+use crate::objects::proxy::{self, proxy_layout};
 use crate::paint::PaintCtx;
 
 /// Fills its area with a color and paints its child on top, like the render
@@ -46,6 +48,34 @@ impl RenderObject for RenderColoredBox {
 
     fn hit_test_self(&self, _position: Offset) -> bool {
         true
+    }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_min_intrinsic_width(ctx, height)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_max_intrinsic_width(ctx, height)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_min_intrinsic_height(ctx, width)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_max_intrinsic_height(ctx, width)
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        proxy::proxy_dry_layout(ctx, constraints)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        proxy::proxy_baseline(ctx, baseline)
     }
 }
 

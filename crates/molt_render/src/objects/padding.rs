@@ -2,8 +2,11 @@
 
 use molt_core::{BoxConstraints, EdgeInsets, Size};
 
+use crate::baseline::{BaselineCtx, TextBaseline};
+use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::object::RenderObject;
+use crate::objects::proxy::shifted_baseline;
 
 /// Insets its child by `padding`, like Flutter's `RenderPadding`.
 ///
@@ -32,6 +35,50 @@ impl RenderObject for RenderPadding {
         let child_size = ctx.layout_child(child, constraints.deflate(self.padding));
         ctx.position_child(child, self.padding.top_left());
         constraints.constrain(self.padding.inflate_size(child_size))
+    }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        let (h, v) = (self.padding.horizontal(), self.padding.vertical());
+        ctx.child()
+            .map_or(0.0, |c| ctx.child_min_intrinsic_width(c, (height - v).max(0.0)))
+            + h
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
+        let (h, v) = (self.padding.horizontal(), self.padding.vertical());
+        ctx.child()
+            .map_or(0.0, |c| ctx.child_max_intrinsic_width(c, (height - v).max(0.0)))
+            + h
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        let (h, v) = (self.padding.horizontal(), self.padding.vertical());
+        ctx.child()
+            .map_or(0.0, |c| ctx.child_min_intrinsic_height(c, (width - h).max(0.0)))
+            + v
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
+        let (h, v) = (self.padding.horizontal(), self.padding.vertical());
+        ctx.child()
+            .map_or(0.0, |c| ctx.child_max_intrinsic_height(c, (width - h).max(0.0)))
+            + v
+    }
+
+    fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        let Some(child) = ctx.child() else {
+            return constraints.constrain(self.padding.collapsed_size());
+        };
+        let child_size = ctx.child_dry_layout(child, constraints.deflate(self.padding));
+        constraints.constrain(self.padding.inflate_size(child_size))
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
+        shifted_baseline(ctx, baseline)
     }
 }
 

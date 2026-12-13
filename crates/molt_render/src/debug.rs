@@ -1,0 +1,112 @@
+//! [`RenderTree::debug_dump`], a readable picture of a subtree's layout state.
+
+use std::fmt::Write;
+
+use molt_core::BoxConstraints;
+
+use crate::tree::{RenderId, RenderTree};
+
+/// `name` without its module path. Generic arguments keep theirs.
+fn short_name(name: &str) -> &str {
+    let generics = name.find('<').unwrap_or(name.len());
+    match name[..generics].rfind("::") {
+        Some(i) => &name[i + 2..],
+        None => name,
+    }
+}
+
+/// `w=10, h=20` for tight axes, `0<=w<=100` for the others.
+fn describe_constraints(c: BoxConstraints) -> String {
+    let axis = |name: &str, min: f64, max: f64| {
+        if min == max {
+            format!("{name}={min}")
+        } else {
+            format!("{min}<={name}<={max}")
+        }
+    };
+    format!(
+        "({}, {})",
+        axis("w", c.min_width, c.max_width),
+        axis("h", c.min_height, c.max_height)
+    )
+}
+
+impl RenderTree {
+    /// An indented picture of the subtree at `root`, one line per node, two
+    /// spaces per level, for debugging and tests.
+    ///
+    /// Each line holds the node's [`debug_name`](crate::RenderObject::debug_name)
+    /// shortened to its last path segment, its size, offset and last
+    /// constraints (`-` if never laid out), then the flags that apply in
+    /// brackets: `needs-layout`, `needs-paint`, `relayout-boundary`,
+    /// `repaint-boundary`. For example:
+    ///
+    /// ```text
+    /// RenderPadding size=14x26 offset=(0, 0) constraints=(0<=w<=100, 0<=h<=100) [relayout-boundary]
+    ///   Leaf size=10x20 offset=(1, 2) constraints=(0<=w<=96, 0<=h<=94)
+    /// ```
+    ///
+    /// Empty for a stale id.
+    pub fn debug_dump(&self, root: RenderId) -> String {
+        let mut out = String::new();
+        if !self.tree.contains(root) {
+            return out;
+        }
+        let mut stack = vec![(root, 0_usize)];
+        while let Some((id, depth)) = stack.pop() {
+            let Some(node) = self.tree.get(id) else {
+                continue;
+            };
+            let name = node
+                .object
+                .as_deref()
+                .map_or("<object out>", |o| short_name(o.debug_name()));
+            let (size, constraints) = match node.constraints {
+                Some(c) => (
+                    format!("{}x{}", node.size.width, node.size.height),
+                    describe_constraints(c),
+                ),
+                None => ("-".to_owned(), "-".to_owned()),
+            };
+            let mut flags = Vec::new();
+            if node.needs_layout {
+                flags.push("needs-layout");
+            }
+            if node.needs_paint {
+                flags.push("needs-paint");
+            }
+            if node.relayout_boundary == Some(id) {
+                flags.push("relayout-boundary");
+            }
+            if node.object.as_deref().is_some_and(|o| o.is_repaint_boundary()) {
+                flags.push("repaint-boundary");
+            }
+            let _ = write!(
+                out,
+                "{:indent$}{name} size={size} offset=({}, {}) constraints={constraints}",
+                "",
+                node.offset.dx,
+                node.offset.dy,
+                indent = depth * 2
+            );
+            if !flags.is_empty() {
+                let _ = write!(out, " [{}]", flags.join(", "));
+            }
+            out.push('\n');
+            stack.extend(self.tree.children(id).rev().map(|c| (c, depth + 1)));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_names() {
+        assert_eq!(short_name("molt_render::objects::padding::RenderPadding"), "RenderPadding");
+        assert_eq!(short_name("Plain"), "Plain");
+        assert_eq!(short_name("a::b::Gen<c::D>"), "Gen<c::D>");
+    }
+}

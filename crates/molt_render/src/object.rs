@@ -5,7 +5,9 @@ use std::fmt::Debug;
 
 use molt_core::{BoxConstraints, Offset, Size};
 
+use crate::baseline::{BaselineCtx, TextBaseline};
 use crate::hit_test::HitTestCtx;
+use crate::intrinsics::IntrinsicCtx;
 use crate::layout::LayoutCtx;
 use crate::paint::PaintCtx;
 
@@ -86,5 +88,60 @@ pub trait RenderObject: Any + Debug {
     /// (transparent).
     fn hit_test_self(&self, _position: Offset) -> bool {
         false
+    }
+
+    /// The smallest width this object can take at `height` without failing
+    /// to paint its content, like Flutter's `computeMinIntrinsicWidth`.
+    /// `height` may be infinite. Ask children through `ctx`, which caches
+    /// every answer. The default is 0.
+    fn compute_min_intrinsic_width(&self, _ctx: &mut IntrinsicCtx<'_>, _height: f64) -> f64 {
+        0.0
+    }
+
+    /// The width beyond which more width does not reduce this object's
+    /// height at `height`, like Flutter's `computeMaxIntrinsicWidth`. The
+    /// default is 0.
+    fn compute_max_intrinsic_width(&self, _ctx: &mut IntrinsicCtx<'_>, _height: f64) -> f64 {
+        0.0
+    }
+
+    /// The smallest height this object can take at `width`, like Flutter's
+    /// `computeMinIntrinsicHeight`. The default is 0.
+    fn compute_min_intrinsic_height(&self, _ctx: &mut IntrinsicCtx<'_>, _width: f64) -> f64 {
+        0.0
+    }
+
+    /// The height beyond which more height does not help this object at
+    /// `width`, like Flutter's `computeMaxIntrinsicHeight`. The default is 0.
+    fn compute_max_intrinsic_height(&self, _ctx: &mut IntrinsicCtx<'_>, _width: f64) -> f64 {
+        0.0
+    }
+
+    /// The size [`perform_layout`](Self::perform_layout) would return for
+    /// `constraints`, computed without laying anything out, like Flutter's
+    /// `computeDryLayout`. Must agree with `perform_layout`. The default is
+    /// `constraints.smallest()`.
+    fn compute_dry_layout(&self, _ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
+        constraints.smallest()
+    }
+
+    /// The distance from this object's top to `baseline`, like Flutter's
+    /// `computeDistanceToActualBaseline`. Only asked after layout. Read
+    /// children through [`BaselineCtx::child_baseline`], adding their
+    /// offset. The default is `None` (no baseline).
+    fn compute_distance_to_actual_baseline(
+        &self,
+        _ctx: &BaselineCtx<'_>,
+        _baseline: TextBaseline,
+    ) -> Option<f64> {
+        None
+    }
+
+    /// The name shown for this object by
+    /// [`RenderTree::debug_dump`](crate::RenderTree::debug_dump). The default
+    /// is the full type name, which the dump shortens to its last path
+    /// segment.
+    fn debug_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
     }
 }
