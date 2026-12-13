@@ -1,1 +1,1 @@
-//! molt_paint
+//! Placeholder for `molt_paint`.

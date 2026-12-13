@@ -12,5 +12,4 @@ workspace = true
 
 [dependencies]
 molt_core.workspace = true
-molt_paint.workspace = true
 slotmap.workspace = true

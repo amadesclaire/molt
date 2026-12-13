@@ -1,1 +1,1 @@
-//! molt_vello
+//! Placeholder for `molt_vello`.

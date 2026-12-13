@@ -503,10 +503,6 @@ dependencies = [
 name = "molt_harness"
 version = "0.1.0"
 dependencies = [
- "molt_core",
- "molt_paint",
- "molt_render",
- "molt_vello",
  "png",
  "pollster",
  "vello",
@@ -524,7 +520,6 @@ name = "molt_render"
 version = "0.1.0"
 dependencies = [
  "molt_core",
- "molt_paint",
  "slotmap",
 ]
 

@@ -1,1 +1,1 @@
-//! molt_harness
+//! Placeholder for `molt_harness`.

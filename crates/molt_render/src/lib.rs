@@ -1,1 +1,1 @@
-//! molt_render
+//! Placeholder for `molt_render`.
