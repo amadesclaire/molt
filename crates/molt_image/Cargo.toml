@@ -15,3 +15,8 @@ workspace = true
 
 molt_core.workspace = true
 molt_paint.workspace = true
+image.workspace = true
+gif.workspace = true
+
+[dev-dependencies]
+png.workspace = true
