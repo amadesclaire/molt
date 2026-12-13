@@ -19,7 +19,7 @@ test-fonts = []
 [dependencies]
 molt_core.workspace = true
 molt_paint.workspace = true
-# Not inherited from the workspace so that parley's default `system` feature
-# stays off: no platform font discovery is compiled in, and layout only ever
-# sees fonts registered through `FontCollection`.
+# The workspace entry turns parley's default `system` feature off, so no
+# platform font discovery is compiled in and layout only ever sees fonts
+# registered through `FontCollection`.
 parley.workspace = true
