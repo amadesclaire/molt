@@ -16,6 +16,7 @@ use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::rc::Rc;
+use std::time::Duration;
 
 use molt_render::{RenderId, RenderObject, RenderTree};
 
@@ -176,6 +177,29 @@ pub trait State<W>: 'static {
     /// Called when the parent rebuilt with a new widget of the same type and
     /// key, before `build`.
     fn did_update_widget(&mut self, _old: &W, _new: &W) {}
+
+    /// [`did_update_widget`](Self::did_update_widget) with a context, so the
+    /// state can start or stop its ticker
+    /// ([`BuildCx::start_ticker`]) when its configuration changes. The
+    /// framework calls this one; the default calls `did_update_widget`.
+    /// Override one of the two, not both.
+    fn did_update_widget_with_cx(&mut self, old: &W, new: &W, cx: &mut BuildCx<'_>) {
+        let _ = cx;
+        self.did_update_widget(old, new);
+    }
+
+    /// Called once per frame, by
+    /// [`BuildOwner::begin_frame`](crate::BuildOwner::begin_frame), while
+    /// this state's ticker is active (see [`BuildCx::start_ticker`]).
+    ///
+    /// `elapsed` is the time since the first frame after the ticker started,
+    /// so the first call gets zero, like a Flutter `Ticker` callback. Drive
+    /// an owned `AnimationController` with `controller.tick(elapsed)`, call
+    /// [`BuildCx::mark_needs_build`] when the value changed, and
+    /// [`BuildCx::stop_ticker`] when the animation is done.
+    ///
+    /// Ticks run in tree order, before the frame's build phase.
+    fn on_tick(&mut self, _widget: &W, _cx: &mut BuildCx<'_>, _elapsed: Duration) {}
 
     /// Called after `init_state`, and before the next `build` whenever an
     /// inherited widget this state depends on changes.
@@ -607,7 +631,8 @@ pub(crate) trait AnyState {
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
     fn init_state(&mut self, widget: &dyn Any, cx: &mut BuildCx<'_>);
-    fn did_update_widget(&mut self, old: &dyn Any, new: &dyn Any);
+    fn did_update_widget(&mut self, old: &dyn Any, new: &dyn Any, cx: &mut BuildCx<'_>);
+    fn on_tick(&mut self, widget: &dyn Any, cx: &mut BuildCx<'_>, elapsed: Duration);
     fn did_change_dependencies(&mut self, cx: &mut BuildCx<'_>);
     fn build(&mut self, widget: &dyn Any, cx: &mut BuildCx<'_>) -> Option<Widget>;
     fn deactivate(&mut self);
@@ -635,9 +660,15 @@ impl<W: 'static, S: State<W>> AnyState for StateBox<W, S> {
         }
     }
 
-    fn did_update_widget(&mut self, old: &dyn Any, new: &dyn Any) {
+    fn did_update_widget(&mut self, old: &dyn Any, new: &dyn Any, cx: &mut BuildCx<'_>) {
         if let (Some(old), Some(new)) = (old.downcast_ref::<W>(), new.downcast_ref::<W>()) {
-            self.state.did_update_widget(old, new);
+            self.state.did_update_widget_with_cx(old, new, cx);
+        }
+    }
+
+    fn on_tick(&mut self, widget: &dyn Any, cx: &mut BuildCx<'_>, elapsed: Duration) {
+        if let Some(widget) = widget.downcast_ref::<W>() {
+            self.state.on_tick(widget, cx, elapsed);
         }
     }
 
