@@ -1488,6 +1488,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "molt_image"
+version = "0.1.0"
+dependencies = [
+ "molt_core",
+ "molt_paint",
+]
+
+[[package]]
 name = "molt_material"
 version = "0.1.0"
 dependencies = [

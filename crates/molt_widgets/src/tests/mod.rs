@@ -22,6 +22,7 @@ mod keyed;
 mod lifecycle;
 mod misc;
 mod render_wiring;
+mod scrolling;
 mod state;
 mod text;
 mod widgets;
