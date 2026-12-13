@@ -265,10 +265,14 @@ pub fn to_peniko_blend(mode: BlendMode) -> peniko::BlendMode {
 ///
 /// [`TileMode::Clamp`], [`Repeated`](TileMode::Repeated) and
 /// [`Mirror`](TileMode::Mirror) map to [`Extend::Pad`], [`Extend::Repeat`]
-/// and [`Extend::Reflect`]. peniko has no decal mode, so
-/// [`TileMode::Decal`] pads with fully transparent stops at offsets `0` and
-/// `1`, which ends the gradient sharply at both ends; the last color stops
-/// at `510 / 511`, one sample of vello's color ramp early.
+/// and [`Extend::Reflect`]. peniko has no decal mode. For
+/// [`TileMode::Decal`] the gradient pads, and the draw must be clipped to
+/// [`decal_clip`], the area where the gradient is inside its range. When
+/// there is no such area (a two-point radial gradient whose start circle
+/// pokes out of its end circle, or a zero-length linear gradient) the ramp
+/// instead gets fully transparent stops at offsets `0` and `1`; vello's
+/// 512-sample ramp then leaves a sliver of one sample transparent at each
+/// end.
 pub fn to_peniko_gradient(gradient: &Gradient, alpha: f32) -> Option<peniko::Gradient> {
     let mut stops: Vec<(f32, peniko::Color)> = Vec::with_capacity(gradient.stops().len() + 4);
     let mut last = 0.0_f32;
@@ -285,6 +289,7 @@ pub fn to_peniko_gradient(gradient: &Gradient, alpha: f32) -> Option<peniko::Gra
         TileMode::Clamp => Extend::Pad,
         TileMode::Repeated => Extend::Repeat,
         TileMode::Mirror => Extend::Reflect,
+        TileMode::Decal if decal_clip(gradient).is_some() => Extend::Pad,
         TileMode::Decal => {
             // Inside 0..=1 the end colors still continue to the ends. vello
             // samples the ramp at `i / 511` and takes the first stop at an
@@ -339,6 +344,73 @@ pub fn to_peniko_gradient(gradient: &Gradient, alpha: f32) -> Option<peniko::Gra
     )
 }
 
+/// How far the areas from [`decal_clip`] reach where they are unbounded, in
+/// the gradient's coordinates.
+const DECAL_EXTENT: f64 = 1.0e5;
+
+/// The area where a [`TileMode::Decal`] gradient is inside its `0..=1`
+/// range, in the gradient's own coordinates (before its transform), or
+/// `None` for other tile modes and for gradients without such an area.
+///
+/// - linear: the band between the lines through `from` and `to` across
+///   the gradient
+/// - radial: the end circle, when the focal circle lies inside it
+/// - sweep: the wedge from `start_angle` to `end_angle`
+pub fn decal_clip(gradient: &Gradient) -> Option<BezPath> {
+    if gradient.tile_mode() != TileMode::Decal {
+        return None;
+    }
+    let e = DECAL_EXTENT;
+    let mut path = BezPath::new();
+    match gradient {
+        Gradient::Linear { from, to, .. } => {
+            let (from, to) = (to_kurbo_point(*from), to_kurbo_point(*to));
+            let along = to - from;
+            let length = along.hypot();
+            if !(length > 0.0 && length.is_finite()) {
+                return None;
+            }
+            let across = kurbo::Vec2::new(-along.y, along.x) * (e / length);
+            path.move_to(from + across);
+            path.line_to(to + across);
+            path.line_to(to - across);
+            path.line_to(from - across);
+            path.close_path();
+        }
+        Gradient::Radial {
+            center,
+            radius,
+            focal,
+            focal_radius,
+            ..
+        } => {
+            let inside = focal.is_none_or(|f| (f - *center).distance() + focal_radius.max(0.0) <= *radius);
+            if !inside {
+                return None;
+            }
+            let circle = kurbo::Circle::new(to_kurbo_point(*center), radius.max(0.0));
+            path.extend(circle.path_elements(1e-3));
+        }
+        Gradient::Sweep {
+            center,
+            start_angle,
+            end_angle,
+            ..
+        } => {
+            let center = to_kurbo_point(*center);
+            let sweep = (end_angle - start_angle).clamp(-TAU, TAU);
+            let arc = kurbo::Arc::new(center, (e, e), *start_angle, sweep, 0.0);
+            path.move_to(center);
+            path.line_to(center + kurbo::Vec2::new(e * start_angle.cos(), e * start_angle.sin()));
+            for el in arc.append_iter(1.0) {
+                path.push(el);
+            }
+            path.close_path();
+        }
+    }
+    Some(path)
+}
+
 /// Where the last color of a decal gradient ends: one sample of vello's
 /// 512-sample color ramp before `1.0`.
 const DECAL_END: f32 = 510.0 / 511.0;
@@ -350,14 +422,37 @@ fn narrow(value: f64) -> f32 {
     value as f32
 }
 
-/// The brush for `paint` and its transform relative to the shape's
-/// transform, or `None` when nothing should be drawn.
+/// What a draw is painted with.
+#[derive(Clone, Debug)]
+struct Source {
+    brush: Brush,
+    /// Maps brush coordinates into the shape's coordinates.
+    transform: Option<kurbo::Affine>,
+    /// For decal gradients, the area to clip to, in brush coordinates.
+    clip: Option<BezPath>,
+}
+
+impl Source {
+    fn image(brush: Brush, transform: kurbo::Affine) -> Self {
+        Self {
+            brush,
+            transform: Some(transform),
+            clip: None,
+        }
+    }
+}
+
+/// The brush for `paint`, or `None` when nothing should be drawn.
 ///
 /// `brush_base` maps the paint's local coordinates into the coordinates of
 /// the shape, for draws whose shape is not in local coordinates.
-fn paint_brush(paint: &Paint, brush_base: Option<kurbo::Affine>) -> Option<(Brush, Option<kurbo::Affine>)> {
+fn paint_source(paint: &Paint, brush_base: Option<kurbo::Affine>) -> Option<Source> {
     match &paint.shader {
-        None => Some((Brush::Solid(to_peniko_color(paint.color)), None)),
+        None => Some(Source {
+            brush: Brush::Solid(to_peniko_color(paint.color)),
+            transform: None,
+            clip: None,
+        }),
         Some(Shader::Gradient(gradient)) => {
             let brush = to_peniko_gradient(gradient, paint.color.a.clamp(0.0, 1.0))?;
             let local = gradient.transform().map(to_kurbo_affine);
@@ -365,7 +460,11 @@ fn paint_brush(paint: &Paint, brush_base: Option<kurbo::Affine>) -> Option<(Brus
                 (Some(base), Some(local)) => Some(base * local),
                 (base, local) => base.or(local),
             };
-            Some((Brush::Gradient(brush), transform))
+            Some(Source {
+                brush: Brush::Gradient(brush),
+                transform,
+                clip: decal_clip(gradient),
+            })
         }
     }
 }
@@ -455,26 +554,30 @@ fn draw_shape(
     style: Style,
     blur: Option<BlurShape>,
 ) {
-    let Some((brush, brush_transform)) = paint_brush(paint, None) else {
+    let Some(source) = paint_source(paint, None) else {
         return;
     };
-    draw_with_brush(scene, transform, paint, &brush, brush_transform, shape, style, blur);
+    draw_with_source(scene, transform, paint, &source, shape, style, blur);
 }
 
-/// [`draw_shape`] with an explicit brush.
-#[allow(clippy::too_many_arguments)]
-fn draw_with_brush(
+/// [`draw_shape`] with an explicit source.
+fn draw_with_source(
     scene: &mut Scene,
     transform: kurbo::Affine,
     paint: &Paint,
-    brush: &Brush,
-    brush_transform: Option<kurbo::Affine>,
+    source: &Source,
     shape: &impl Shape,
     style: Style,
     blur: Option<BlurShape>,
 ) {
     let blend = to_peniko_blend(paint.blend_mode);
     let layered = paint.blend_mode != BlendMode::SrcOver;
+    let brush = &source.brush;
+    let brush_transform = source.transform;
+    let blurred = matches!(style, Style::Fill(_)) && paint.effective_blur_sigma().is_some() && blur.is_some();
+    // Decal clip inside any blend layer, so the blend still sees the
+    // backdrop. A blur ignores the shader, so it ignores the clip too.
+    let decal = source.clip.as_ref().filter(|_| !blurred);
     match (style, paint.effective_blur_sigma(), blur) {
         (Style::Fill(_), Some(sigma), Some(blur)) => {
             if layered {
@@ -491,6 +594,9 @@ fn draw_with_brush(
                     scene.push_layer(Fill::NonZero, blend, 1.0, transform, &shape.bounding_box());
                 }
             }
+            if let Some(clip) = decal {
+                scene.push_clip_layer(Fill::NonZero, transform * brush_transform.unwrap_or_default(), clip);
+            }
             scene.fill(rule, transform, brush, brush_transform, shape);
         }
         (Style::Stroke, ..) => {
@@ -506,8 +612,14 @@ fn draw_with_brush(
                     scene.push_layer(Fill::NonZero, blend, 1.0, transform, &bounds);
                 }
             }
+            if let Some(clip) = decal {
+                scene.push_clip_layer(Fill::NonZero, transform * brush_transform.unwrap_or_default(), clip);
+            }
             scene.stroke(&stroke, transform, brush, brush_transform, shape);
         }
+    }
+    if decal.is_some() {
+        scene.pop_layer();
     }
     if layered {
         scene.pop_layer();
@@ -757,13 +869,12 @@ impl SceneEncoder {
                 // keeps the local coordinates.
                 let e = UNBOUNDED_LAYER_EXTENT;
                 let everything = kurbo::Rect::new(-e, -e, e, e);
-                if let Some((brush, brush_transform)) = paint_brush(paint, Some(transform)) {
-                    draw_with_brush(
+                if let Some(source) = paint_source(paint, Some(transform)) {
+                    draw_with_source(
                         scene,
                         kurbo::Affine::IDENTITY,
                         paint,
-                        &brush,
-                        brush_transform,
+                        &source,
                         &everything,
                         Style::Fill(Fill::NonZero),
                         None,
@@ -847,12 +958,11 @@ impl SceneEncoder {
         let brush_transform = kurbo::Affine::translate((dst.left, dst.top))
             * kurbo::Affine::scale_non_uniform(dst.width() / src.width(), dst.height() / src.height())
             * kurbo::Affine::translate((-src.left, -src.top));
-        draw_with_brush(
+        draw_with_source(
             scene,
             transform,
             paint,
-            &brush,
-            Some(brush_transform),
+            &Source::image(brush, brush_transform),
             &to_kurbo_rect(dst),
             Style::Fill(Fill::NonZero),
             None,

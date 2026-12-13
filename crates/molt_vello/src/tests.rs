@@ -500,11 +500,11 @@ fn gradient_conversion() {
     let half = to_peniko_gradient(&gradient(TileMode::Clamp), 0.5).unwrap();
     assert!(half.stops.iter().all(|s| (s.color.components[3] - 0.5).abs() < 1e-6));
 
-    // Decal: transparent hard stops at both ends, and the end colors
-    // continue to 0 and 1.
+    // Decal without a clip area: transparent hard stops at both ends, and
+    // the end colors continue to 0 and 1.
     let decal = Gradient::linear(
         Offset::ZERO,
-        Offset::new(1.0, 0.0),
+        Offset::ZERO,
         ColorStop::from_colors(&[Color::RED, Color::BLUE], Some(&[0.25, 0.75])).unwrap(),
         TileMode::Decal,
     );
@@ -553,20 +553,21 @@ fn radial_and_sweep_geometry() {
 #[test]
 fn brush_transform_composes_base_and_gradient_transform() {
     let plain = Paint::fill(Color::RED);
-    let (brush, t) = paint_brush(&plain, None).unwrap();
-    assert!(matches!(brush, Brush::Solid(_)));
-    assert_eq!(t, None);
+    let source = paint_source(&plain, None).unwrap();
+    assert!(matches!(source.brush, Brush::Solid(_)));
+    assert_eq!(source.transform, None);
+    assert!(source.clip.is_none());
 
     let g = gradient(TileMode::Clamp).with_transform(Affine::scale(2.0, 1.0));
     let shaded = Paint::fill(Color::BLACK).with_shader(g);
-    let (brush, t) = paint_brush(&shaded, None).unwrap();
-    assert!(matches!(brush, Brush::Gradient(_)));
-    assert_eq!(t, Some(kurbo::Affine::scale_non_uniform(2.0, 1.0)));
+    let source = paint_source(&shaded, None).unwrap();
+    assert!(matches!(source.brush, Brush::Gradient(_)));
+    assert_eq!(source.transform, Some(kurbo::Affine::scale_non_uniform(2.0, 1.0)));
     let base = kurbo::Affine::translate((5.0, 0.0));
-    let (_, t) = paint_brush(&shaded, Some(base)).unwrap();
-    assert_eq!(t, Some(base * kurbo::Affine::scale_non_uniform(2.0, 1.0)));
-    let (_, t) = paint_brush(&Paint::fill(Color::BLACK).with_shader(gradient(TileMode::Clamp)), Some(base)).unwrap();
-    assert_eq!(t, Some(base));
+    let source = paint_source(&shaded, Some(base)).unwrap();
+    assert_eq!(source.transform, Some(base * kurbo::Affine::scale_non_uniform(2.0, 1.0)));
+    let unshifted = Paint::fill(Color::BLACK).with_shader(gradient(TileMode::Clamp));
+    assert_eq!(paint_source(&unshifted, Some(base)).unwrap().transform, Some(base));
 
     let empty = Paint::fill(Color::BLACK).with_shader(Gradient::linear(
         Offset::ZERO,
@@ -574,7 +575,36 @@ fn brush_transform_composes_base_and_gradient_transform() {
         ColorStop::evenly_spaced(&[]),
         TileMode::Clamp,
     ));
-    assert!(paint_brush(&empty, None).is_none());
+    assert!(paint_source(&empty, None).is_none());
+}
+
+#[test]
+fn decal_clips() {
+    let stops = ColorStop::evenly_spaced(&[Color::RED, Color::BLUE]);
+    assert!(decal_clip(&gradient(TileMode::Clamp)).is_none());
+
+    // Linear: the band between x = 0 and x = 10, very tall.
+    let band = decal_clip(&gradient(TileMode::Decal)).unwrap().bounding_box();
+    assert!((band.x0, band.x1) == (0.0, 10.0) && band.y0 < -1e4 && band.y1 > 1e4, "{band:?}");
+    let flat = Gradient::linear(Offset::ZERO, Offset::ZERO, Arc::clone(&stops), TileMode::Decal);
+    assert!(decal_clip(&flat).is_none());
+
+    // Radial: the end circle, unless the focal circle pokes out of it.
+    let radial = Gradient::radial(Offset::new(5.0, 5.0), 4.0, Arc::clone(&stops), TileMode::Decal);
+    let circle = decal_clip(&radial).unwrap().bounding_box();
+    assert!((circle.x0 - 1.0).abs() < 1e-6 && (circle.x1 - 9.0).abs() < 1e-6, "{circle:?}");
+    assert!(decal_clip(&radial.clone().with_focal(Offset::new(6.0, 5.0), 1.0)).is_some());
+    let poking = radial.with_focal(Offset::new(8.0, 5.0), 2.0);
+    assert!(decal_clip(&poking).is_none());
+    // Without a clip the ramp gets transparent ends; with one it just pads.
+    assert_eq!(to_peniko_gradient(&poking, 1.0).unwrap().stops.len(), 4);
+    let padded = to_peniko_gradient(&gradient(TileMode::Decal), 1.0).unwrap();
+    assert_eq!((padded.extend, padded.stops.len()), (Extend::Pad, 2));
+
+    // Sweep: a quarter-turn wedge from the center down and right.
+    let sweep = Gradient::sweep(Offset::ZERO, 0.0, std::f64::consts::FRAC_PI_2, stops, TileMode::Decal);
+    let wedge = decal_clip(&sweep).unwrap().bounding_box();
+    assert!(wedge.x0.abs() < 1e-6 && wedge.y0.abs() < 1e-6 && wedge.x1 > 1e4 && wedge.y1 > 1e4, "{wedge:?}");
 }
 
 #[test]
