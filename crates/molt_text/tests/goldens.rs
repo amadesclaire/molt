@@ -1,8 +1,9 @@
 //! Golden images of `RenderParagraph` in real render trees: layout through
 //! `RenderTree`, `RenderTree::paint`, `molt_vello::encode` and a GPU render.
 //!
-//! Goldens go under `tests/goldens/paragraph/`. Run with `UPDATE_GOLDENS=1`
-//! to regenerate them.
+//! Goldens go under `tests/goldens/paragraph/` and, for `RenderEditable`,
+//! `tests/goldens/editable/`. Run with `UPDATE_GOLDENS=1` to regenerate
+//! them.
 
 #![allow(clippy::unwrap_used, reason = "test helpers fail the test on a broken tree")]
 
@@ -13,8 +14,8 @@ use molt_render::{
     RenderPositionedBox, RenderTree,
 };
 use molt_text::{
-    FontCollection, FontWeight, ParagraphConfig, RenderParagraph, TextAlign, TextDecoration,
-    TextDecorationStyle, TextOverflow, TextSpan, TextStyle,
+    EditableConfig, FontCollection, FontWeight, ParagraphConfig, RenderEditable, RenderParagraph, TextAlign,
+    TextDecoration, TextDecorationStyle, TextOverflow, TextRange, TextSelection, TextSpan, TextStyle,
 };
 use vello::Scene;
 
@@ -315,4 +316,110 @@ fn row_of_two() {
     let root = node(&mut t, RenderPadding::new(EdgeInsets::all(8.0)), &[row]);
     let rgba = render(&mut t, root, 180, 80);
     assert_golden!("paragraph/row_of_two", rgba, 180, 80);
+}
+
+// RenderEditable.
+
+const CARET_BLUE: Color = Color::from_rgba8(25, 90, 230, 255);
+const SELECTION: Color = Color::from_rgba8(150, 200, 255, 255);
+
+/// A `RenderEditable` showing `config` at 18 px with a visible blue caret
+/// and `selection`, padded by 8 on a pale yellow box `width` x `height`.
+/// `scroll` runs on the laid out object before painting.
+fn editable_image(
+    config: EditableConfig,
+    selection: TextSelection,
+    width: u32,
+    height: u32,
+    scroll: impl FnOnce(&RenderEditable) -> f64,
+) -> Vec<u8> {
+    let mut t = tree();
+    let mut object = RenderEditable::new(config.with_style(TextStyle::new().with_font_size(18.0)));
+    object.set_selection(Some(selection));
+    object.set_show_cursor(true);
+    object.set_cursor_color(CARET_BLUE);
+    object.set_selection_color(SELECTION);
+    let e = t.insert(object);
+    let pad = node(&mut t, RenderPadding::new(EdgeInsets::all(8.0)), &[e]);
+    let root = node(&mut t, RenderColoredBox::new(PALE_YELLOW), &[pad]);
+    t.layout(
+        root,
+        BoxConstraints::tight(Size::new(f64::from(width), f64::from(height))),
+    )
+    .unwrap();
+    let offset = scroll(t.object::<RenderEditable>(e).unwrap());
+    RenderEditable::set_scroll_offset_in(&mut t, e, offset);
+    let list = t.paint(root).unwrap();
+    let mut scene = Scene::new();
+    molt_vello::encode(&list, &mut scene, Affine::IDENTITY);
+    render_scene_to_rgba(&scene, width, height)
+}
+
+#[test]
+fn editable_caret_mid_text() {
+    let rgba = editable_image(
+        EditableConfig::new("Hello editable world"),
+        TextSelection::collapsed(5),
+        220,
+        42,
+        |_| 0.0,
+    );
+    assert_golden!("editable/caret_mid_text", rgba, 220, 42);
+    // The caret column is blue.
+    assert!((10..30).any(|y| (50..70).any(|x| {
+        let [r, g, b] = pixel(&rgba, 220, x, y);
+        b > 200 && r < 60 && g < 120
+    })));
+}
+
+#[test]
+fn editable_selection_across_two_lines() {
+    let rgba = editable_image(
+        EditableConfig::new("Select across the line break here").with_max_lines(None),
+        TextSelection::new(7, 24),
+        170,
+        70,
+        |_| 0.0,
+    );
+    assert_golden!("editable/selection_two_lines", rgba, 170, 70);
+}
+
+#[test]
+fn editable_composing_underline() {
+    let rgba = editable_image(
+        EditableConfig::new("Typing compo").with_composing(Some(TextRange::new(7, 12))),
+        TextSelection::collapsed(12),
+        200,
+        42,
+        |_| 0.0,
+    );
+    assert_golden!("editable/composing_underline", rgba, 200, 42);
+}
+
+#[test]
+fn editable_obscured_text() {
+    let rgba = editable_image(
+        EditableConfig::new("hunter2!").with_obscure_text(true),
+        TextSelection::collapsed(8),
+        200,
+        42,
+        |_| 0.0,
+    );
+    assert_golden!("editable/obscured_text", rgba, 200, 42);
+}
+
+#[test]
+fn editable_single_line_scrolled() {
+    let text = "The start scrolls out of view, the end shows";
+    let rgba = editable_image(
+        EditableConfig::new(text),
+        TextSelection::collapsed(text.len()),
+        180,
+        42,
+        RenderEditable::scroll_offset_to_reveal_caret,
+    );
+    assert_golden!("editable/single_line_scrolled", rgba, 180, 42);
+    // Clipped to the editable: the 8 px padding on both sides stays clear.
+    assert!((0..42).all(|y| (0..8).all(|x| pixel(&rgba, 180, x, y) == [255, 246, 200])));
+    assert!((0..42).all(|y| (172..180).all(|x| pixel(&rgba, 180, x, y) == [255, 246, 200])));
 }

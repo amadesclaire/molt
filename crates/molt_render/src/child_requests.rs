@@ -1,31 +1,5 @@
-//! [`SliverChildRequests`]: the outbox through which lazy slivers ask the
-//! widget layer for children, since layout cannot call into it.
-//!
-//! Flutter's `RenderSliverList` calls back into its child manager in the
-//! middle of `performLayout` to build or drop children. molt layout cannot
-//! re-enter the widget layer, so a lazy sliver lays out the children it
-//! has, and when it needs others it records a [`ChildRequest`] here. The
-//! widget layer drains the service after
-//! [`flush_layout`](crate::RenderTree::flush_layout), builds or removes
-//! children, and flushes layout again until no requests remain:
-//!
-//! ```text
-//! tree.insert_service(SliverChildRequests::new());
-//! loop {
-//!     tree.flush_layout()?;
-//!     let requests = tree.service_mut::<SliverChildRequests>().map(|r| r.drain()).unwrap_or_default();
-//!     if requests.is_empty() { break; }
-//!     for (sliver, request) in requests {
-//!         // remove request.remove, then build every index in request.needed()
-//!         // that the sliver does not have yet, as children in index order,
-//!         // each with SliverMultiBoxParentData::new(index).
-//!     }
-//! }
-//! ```
-//!
-//! A sliver records nothing when it already holds exactly the children it
-//! needs, so the loop ends. Without the service, slivers lay out what they
-//! have and record nothing.
+//! [`SliverChildRequests`] and [`ChildRequest`]: the outbox through which
+//! lazy slivers ask the widget layer for children.
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
@@ -59,7 +33,34 @@ impl ChildRequest {
 }
 
 /// The outbox of [`ChildRequest`]s, one per sliver, stored as a service on
-/// the [`RenderTree`](crate::RenderTree).
+/// the [`RenderTree`](crate::RenderTree), through which lazy slivers ask the
+/// widget layer for children, since layout cannot call into it.
+///
+/// Flutter's `RenderSliverList` calls back into its child manager in the
+/// middle of `performLayout` to build or drop children. molt layout cannot
+/// re-enter the widget layer, so a lazy sliver lays out the children it
+/// has, and when it needs others it records a [`ChildRequest`] here. The
+/// widget layer drains the service after
+/// [`flush_layout`](crate::RenderTree::flush_layout), builds or removes
+/// children, and flushes layout again until no requests remain:
+///
+/// ```text
+/// tree.insert_service(SliverChildRequests::new());
+/// loop {
+///     tree.flush_layout()?;
+///     let requests = tree.service_mut::<SliverChildRequests>().map(|r| r.drain()).unwrap_or_default();
+///     if requests.is_empty() { break; }
+///     for (sliver, request) in requests {
+///         // remove request.remove, then build every index in request.needed()
+///         // that the sliver does not have yet, as children in index order,
+///         // each with SliverMultiBoxParentData::new(index).
+///     }
+/// }
+/// ```
+///
+/// A sliver records nothing when it already holds exactly the children it
+/// needs, so the loop ends. Without the service, slivers lay out what they
+/// have and record nothing.
 ///
 /// A sliver overwrites its request on every layout, and clears it when it
 /// needs nothing, so after a flush the map holds exactly the slivers that

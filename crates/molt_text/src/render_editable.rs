@@ -154,7 +154,8 @@ impl EditableConfig {
     /// The minimum line count in effect, clamped to `max_lines`.
     fn min_lines(&self) -> Option<usize> {
         let max = self.max_lines();
-        self.min_lines.map(|lines| max.map_or(lines, |max| lines.min(max)))
+        self.min_lines
+            .map(|lines| max.map_or(lines, |max| lines.min(max)))
     }
 
     /// Whether more than one line is allowed, Flutter's `_isMultiline`.
@@ -313,7 +314,13 @@ fn measure(
     constraints: BoxConstraints,
 ) -> Measured {
     let line_height = line_height(fonts, config);
-    layout_text(paragraph, fonts, config, constraints.min_width, constraints.max_width);
+    layout_text(
+        paragraph,
+        fonts,
+        config,
+        constraints.min_width,
+        constraints.max_width,
+    );
     let text = Size::new(paragraph.width(), paragraph.height());
     let margin = config.caret_margin();
     let width = if config.force_line && constraints.max_width.is_finite() {
@@ -556,7 +563,11 @@ impl RenderEditable {
 
     /// Switches the field at `id` to `new` and marks it as needing layout,
     /// only paint, or nothing. `None` if `id` is not a `RenderEditable`.
-    pub fn update_in(tree: &mut RenderTree, id: RenderId, new: EditableConfig) -> Option<RenderEditableChange> {
+    pub fn update_in(
+        tree: &mut RenderTree,
+        id: RenderId,
+        new: EditableConfig,
+    ) -> Option<RenderEditableChange> {
         let change = tree.object::<Self>(id)?.compare(&new);
         match change {
             RenderEditableChange::None => Some(change),
@@ -673,7 +684,11 @@ impl RenderEditable {
 
     /// Sets the selection of the field at `id`, marking paint only when it
     /// changed. `None` if `id` is not a `RenderEditable`.
-    pub fn set_selection_in(tree: &mut RenderTree, id: RenderId, selection: Option<TextSelection>) -> Option<bool> {
+    pub fn set_selection_in(
+        tree: &mut RenderTree,
+        id: RenderId,
+        selection: Option<TextSelection>,
+    ) -> Option<bool> {
         let object = tree.object::<Self>(id)?;
         if object.selection == selection.map(|s| s.clamped(&object.config.text)) {
             return Some(false);
@@ -966,10 +981,10 @@ impl RenderObject for RenderEditable {
             && !selection.is_collapsed()
         {
             let paint = Paint::fill(self.selection_color);
-            for b in self
-                .paragraph
-                .text_boxes_for_range(self.to_display(selection.start()), self.to_display(selection.end()))
-            {
+            for b in self.paragraph.text_boxes_for_range(
+                self.to_display(selection.start()),
+                self.to_display(selection.end()),
+            ) {
                 canvas.draw_rect(b.rect.shift(origin), &paint);
             }
         }
@@ -982,7 +997,10 @@ impl RenderObject for RenderEditable {
             let paint = Paint::fill(self.cursor_color);
             match self.cursor_radius {
                 Some(radius) if radius > 0.0 => {
-                    canvas.draw_rrect(RRect::from_rect_and_radius(rect, Radius::circular(radius)), &paint);
+                    canvas.draw_rrect(
+                        RRect::from_rect_and_radius(rect, Radius::circular(radius)),
+                        &paint,
+                    );
                 }
                 _ => canvas.draw_rect(rect, &paint),
             }

@@ -633,7 +633,9 @@ impl TextEditingValue {
             extent: adjust(value.selection.extent),
             ..value.selection
         };
-        let composing = value.composing.map(|c| TextRange::new(adjust(c.start), adjust(c.end)));
+        let composing = value
+            .composing
+            .map(|c| TextRange::new(adjust(c.start), adjust(c.end)));
         Self {
             text,
             selection,

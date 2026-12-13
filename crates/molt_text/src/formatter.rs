@@ -11,7 +11,11 @@ use crate::editing::{TextEditingValue, TextRange, TextSelection, grapheme_count}
 /// edit would produce. The result is what the field shows.
 pub trait TextInputFormatter {
     /// The value to use instead of `new_value`.
-    fn format_edit_update(&self, old_value: &TextEditingValue, new_value: &TextEditingValue) -> TextEditingValue;
+    fn format_edit_update(
+        &self,
+        old_value: &TextEditingValue,
+        new_value: &TextEditingValue,
+    ) -> TextEditingValue;
 }
 
 /// Runs `formatters` in order, each one getting the original `old_value`
@@ -21,11 +25,9 @@ pub fn format_edit_update(
     old_value: &TextEditingValue,
     new_value: &TextEditingValue,
 ) -> TextEditingValue {
-    formatters
-        .iter()
-        .fold(new_value.clone(), |value, formatter| {
-            formatter.format_edit_update(old_value, &value)
-        })
+    formatters.iter().fold(new_value.clone(), |value, formatter| {
+        formatter.format_edit_update(old_value, &value)
+    })
 }
 
 /// How [`LengthLimitingTextInputFormatter`] treats text past the limit,
@@ -94,7 +96,11 @@ impl LengthLimitingTextInputFormatter {
 }
 
 impl TextInputFormatter for LengthLimitingTextInputFormatter {
-    fn format_edit_update(&self, old_value: &TextEditingValue, new_value: &TextEditingValue) -> TextEditingValue {
+    fn format_edit_update(
+        &self,
+        old_value: &TextEditingValue,
+        new_value: &TextEditingValue,
+    ) -> TextEditingValue {
         let Some(max_length) = self.max_length else {
             return new_value.clone();
         };
@@ -217,7 +223,11 @@ impl fmt::Debug for FilteringTextInputFormatter {
 }
 
 impl TextInputFormatter for FilteringTextInputFormatter {
-    fn format_edit_update(&self, _old_value: &TextEditingValue, new_value: &TextEditingValue) -> TextEditingValue {
+    fn format_edit_update(
+        &self,
+        _old_value: &TextEditingValue,
+        new_value: &TextEditingValue,
+    ) -> TextEditingValue {
         let value = new_value.clone().clamped();
         let ranges = self.filtered_ranges(&value.text);
         if ranges.is_empty() {
@@ -252,7 +262,9 @@ impl TextInputFormatter for FilteringTextInputFormatter {
             extent: adjust(value.selection.extent),
             ..value.selection
         };
-        let composing = value.composing.map(|c| TextRange::new(adjust(c.start), adjust(c.end)));
+        let composing = value
+            .composing
+            .map(|c| TextRange::new(adjust(c.start), adjust(c.end)));
         TextEditingValue {
             text,
             selection,

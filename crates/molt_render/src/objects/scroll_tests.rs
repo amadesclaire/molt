@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use molt_core::{AxisDirection, BoxConstraints, Color, EdgeInsets, Offset, Rect, Size};
 use molt_paint::{DisplayList, DrawOp};
 
+use crate::objects::sliver_multi_box::index_to_f64;
 use crate::objects::viewport::DEFAULT_CACHE_EXTENT;
 use crate::test_support::{Counter, Fixed, Probe, assert_consistent, counter};
 use crate::{
@@ -467,7 +468,7 @@ impl FakeLayer {
 }
 
 fn varying(i: usize) -> f64 {
-    30.0 + 10.0 * (i % 5) as f64
+    30.0 + 10.0 * index_to_f64(i % 5)
 }
 
 /// Total extent of the first `n` children of [`varying`].
@@ -689,7 +690,7 @@ fn fixed_extent_list_index_math() {
             Some(Size::new(100.0, 40.0)),
             "tight to the item extent"
         );
-        assert_eq!(absolute(&t, v, id).dy, 40.0 * i as f64 - 1000.0);
+        assert_eq!(absolute(&t, v, id).dy, 40.0 * index_to_f64(i) - 1000.0);
     }
     assert_eq!(geometry(&t, l).paint_extent, 200.0);
 
@@ -840,6 +841,20 @@ fn padding_sliver() {
     assert_eq!(geometry(&t, lone).scroll_extent, 30.0);
 }
 
+/// A box 300 tall that reports that as its max intrinsic height.
+#[derive(Debug)]
+struct Tall;
+
+impl RenderObject for Tall {
+    fn perform_layout(&mut self, _ctx: &mut LayoutCtx<'_>, c: BoxConstraints) -> Size {
+        c.constrain(Size::new(0.0, 300.0))
+    }
+
+    fn compute_max_intrinsic_height(&self, _ctx: &mut crate::IntrinsicCtx<'_>, _w: f64) -> f64 {
+        300.0
+    }
+}
+
 #[test]
 fn fill_remaining_both_modes() {
     for (has_scroll_body, child_extent, max_scroll) in [(false, 120.0, 0.0), (true, 120.0, 80.0)] {
@@ -859,16 +874,6 @@ fn fill_remaining_both_modes() {
         assert_eq!(absolute(&t, v, b), Offset::new(0.0, 80.0));
     }
     // A child taller than the space left keeps its intrinsic height.
-    #[derive(Debug)]
-    struct Tall;
-    impl RenderObject for Tall {
-        fn perform_layout(&mut self, _ctx: &mut LayoutCtx<'_>, c: BoxConstraints) -> Size {
-            c.constrain(Size::new(0.0, 300.0))
-        }
-        fn compute_max_intrinsic_height(&self, _ctx: &mut crate::IntrinsicCtx<'_>, _w: f64) -> f64 {
-            300.0
-        }
-    }
     let mut t = RenderTree::new();
     let v = t.insert(RenderViewport::default());
     let fill = t.insert(RenderSliverFillRemaining::new(false));

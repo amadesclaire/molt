@@ -6,8 +6,8 @@
 //!
 //! Children carry [`SliverMultiBoxParentData`] with their index. A sliver
 //! lays out the children it has, places the useful ones, and records in
-//! [`SliverChildRequests`] which indices it needs (see
-//! [`crate::child_requests`]).
+//! [`SliverChildRequests`] which indices it needs; that type's docs
+//! describe the loop the widget layer runs.
 
 use molt_core::{Axis, Offset};
 

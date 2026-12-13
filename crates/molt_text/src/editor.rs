@@ -10,8 +10,7 @@ use molt_core::{Offset, Rect, TextDirection};
 
 use crate::editing::{
     TextEditingDelta, TextEditingValue, TextRange, TextSelection, clamp_offset, is_grapheme_boundary,
-    next_grapheme_boundary,
-    next_word_end, previous_grapheme_boundary, previous_word_start, word_segment_at,
+    next_grapheme_boundary, next_word_end, previous_grapheme_boundary, previous_word_start, word_segment_at,
 };
 use crate::formatter::{TextInputFormatter, format_edit_update};
 use crate::paragraph::{Paragraph, TextPosition};

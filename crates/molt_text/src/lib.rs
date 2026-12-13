@@ -30,9 +30,9 @@ mod render_editable;
 mod render_paragraph;
 mod span;
 mod style;
-mod undo;
 #[cfg(feature = "test-fonts")]
 pub mod test_fonts;
+mod undo;
 
 pub use editing::{
     TextEditingDelta, TextEditingValue, TextRange, TextSelection, clamp_offset, floor_grapheme_boundary,
@@ -59,13 +59,13 @@ pub use style::{
 };
 pub use undo::{UNDO_THROTTLE, UndoHistory};
 
-#[cfg(all(test, feature = "test-fonts"))]
-mod render_tests;
-#[cfg(all(test, feature = "test-fonts"))]
-mod tests;
-#[cfg(test)]
-mod explore_tmp;
 #[cfg(test)]
 mod editing_tests;
 #[cfg(all(test, feature = "test-fonts"))]
 mod editor_tests;
+#[cfg(all(test, feature = "test-fonts"))]
+mod render_editable_tests;
+#[cfg(all(test, feature = "test-fonts"))]
+mod render_tests;
+#[cfg(all(test, feature = "test-fonts"))]
+mod tests;

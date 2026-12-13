@@ -413,7 +413,7 @@ fn scroll_vertical_list_mid_item() {
     // the second item is cut 26 pixels into it at the top.
     let mut b = Builder::new();
     let items: Vec<RenderId> = (0..8)
-        .map(|i| b.list_item(AxisDirection::Down, i, 40.0 + 16.0 * (i % 3) as f64))
+        .map(|i| b.list_item(AxisDirection::Down, i, [40.0, 56.0, 72.0][i % 3]))
         .collect();
     let items = b.indexed(items);
     let list = b.node(RenderSliverList::new(Some(8), 50.0), &items);

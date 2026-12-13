@@ -945,7 +945,11 @@ impl Paragraph {
                 if let Some((x0, x1, rtl)) = open.take() {
                     boxes.push(TextBox {
                         rect: Rect::from_ltrb(x0, top, x1, bottom),
-                        direction: if rtl { TextDirection::Rtl } else { TextDirection::Ltr },
+                        direction: if rtl {
+                            TextDirection::Rtl
+                        } else {
+                            TextDirection::Ltr
+                        },
                     });
                 }
             };

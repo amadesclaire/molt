@@ -132,7 +132,10 @@ fn text_boxes_across_a_wrap_one_per_line() {
     let all = p.text_boxes_for_range(0, WRAPPING.len());
     assert_eq!(all.len(), 3);
     for (i, b) in all.iter().enumerate() {
-        assert!(close(b.rect.top, LINE * f64::from(u8::try_from(i).unwrap())), "{b:?}");
+        assert!(
+            close(b.rect.top, LINE * f64::from(u8::try_from(i).unwrap())),
+            "{b:?}"
+        );
     }
     assert!(p.text_boxes_for_range(5, 5).is_empty());
     assert!(p.text_boxes_for_range(9, 3).is_empty());
@@ -216,7 +219,10 @@ fn line_boundaries_hard_and_soft() {
     // At the soft break, upstream is the end of the first line.
     assert_eq!(wrapped.line_boundary(TextPosition::upstream(10)), 0..10);
     assert_eq!(wrapped.line_boundary(TextPosition::new(10)), 10..20);
-    assert_eq!(wrapped.line_index_for_position(TextPosition::upstream(10)), Some(0));
+    assert_eq!(
+        wrapped.line_index_for_position(TextPosition::upstream(10)),
+        Some(0)
+    );
     assert_eq!(wrapped.line_index_for_position(TextPosition::new(10)), Some(1));
     assert_rect(
         wrapped.caret_rect(TextPosition::upstream(10)),
@@ -246,7 +252,11 @@ fn position_above_and_below() {
 #[test]
 fn queries_never_panic_on_bad_offsets() {
     let p = laid_out(CLUSTERS, f64::INFINITY);
-    let unlaid = Paragraph::new(&TextSpan::text(CLUSTERS), &ParagraphStyle::new(), &TextStyle::new());
+    let unlaid = Paragraph::new(
+        &TextSpan::text(CLUSTERS),
+        &ParagraphStyle::new(),
+        &TextStyle::new(),
+    );
     for q in [&p, &unlaid] {
         for offset in [2, 5, 6, 22, 27, 28, 999, usize::MAX] {
             for position in [TextPosition::new(offset), TextPosition::upstream(offset)] {
@@ -275,7 +285,10 @@ fn queries_never_panic_on_bad_offsets() {
         let _ = q.position_for_offset(Offset::new(-1e9, -1e9));
     }
     // Caret positions inside a cluster snap to its start.
-    assert_eq!(p.caret_rect(TextPosition::new(5)), p.caret_rect(TextPosition::new(1)));
+    assert_eq!(
+        p.caret_rect(TextPosition::new(5)),
+        p.caret_rect(TextPosition::new(1))
+    );
 }
 
 // Grapheme safety in the editor.
@@ -774,6 +787,9 @@ fn undo_and_redo_through_the_editor() {
 
 // Bad input.
 
+/// One editing operation, for table-driven tests.
+type EditorOp = fn(&mut TextEditor, &Paragraph);
+
 #[test]
 fn operations_never_panic_on_bad_selections() {
     let p = laid_out(CLUSTERS, f64::INFINITY);
@@ -783,7 +799,7 @@ fn operations_never_panic_on_bad_selections() {
         TextSelection::new(usize::MAX, 0),
         TextSelection::collapsed(23),
     ];
-    let ops: Vec<(&str, fn(&mut TextEditor, &Paragraph))> = vec![
+    let ops: Vec<(&str, EditorOp)> = vec![
         ("insert", |e, _| e.insert_text("z")),
         ("backspace", |e, _| e.delete_backward()),
         ("delete", |e, _| e.delete_forward()),
@@ -806,7 +822,9 @@ fn operations_never_panic_on_bad_selections() {
         ("select word", |e, _| e.select_word_at(9999)),
         ("select line", |e, p| e.select_line_at(p, 7)),
         ("compose", |e, _| e.set_composing_text("\u{e9}", Some(1))),
-        ("region", |e, _| e.set_composing_region(Some(TextRange::new(3, 999)))),
+        ("region", |e, _| {
+            e.set_composing_region(Some(TextRange::new(3, 999)));
+        }),
         ("commit", |e, _| e.commit_text("q")),
         ("clear", |e, _| e.clear_composing()),
         ("cut", |e, _| {
