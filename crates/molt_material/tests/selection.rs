@@ -18,7 +18,7 @@ use molt_material::{
 };
 use molt_paint::PaintStyle;
 use molt_widgets::testing::WidgetTester;
-use molt_widgets::{LogicalKey, SizedBox, StatefulBuilder, Widget};
+use molt_widgets::{IntoWidget, LogicalKey, SizedBox, StatefulBuilder, Widget};
 
 fn scheme() -> ColorScheme {
     ColorScheme::light()
@@ -42,18 +42,9 @@ fn live_checkbox(tristate: bool, log: Rc<RefCell<Vec<Option<bool>>>>) -> Widget 
                 log.borrow_mut().push(v);
                 handle.set_state(cx, |s| s.value = v);
             })
-            .into_widget_for_test()
+            .into_widget()
     })
-    .into_widget_for_test()
-}
-
-trait IntoW {
-    fn into_widget_for_test(self) -> Widget;
-}
-impl<T: molt_widgets::IntoWidget<M>, M> IntoW for T {
-    fn into_widget_for_test(self) -> Widget {
-        self.into_widget()
-    }
+    .into_widget()
 }
 
 #[test]
@@ -208,10 +199,12 @@ fn radio_group_selects_by_tap_and_animates() {
     let group = StatefulBuilder::new(Some(0_u8), |_cx, value: &Option<u8>, handle| {
         let radio = |v: u8| {
             Radio::new(v, *value)
-                .on_changed(move |cx, nv| handle.set_state(cx, |s| s.value = nv))
-                .into_widget_for_test()
+                .on_changed(move |cx, nv| {
+                    handle.set_state(cx, |s| s.value = nv);
+                })
+                .into_widget()
         };
-        molt_widgets::Row::new([radio(0), radio(1), radio(2)]).into_widget_for_test()
+        molt_widgets::Row::new([radio(0), radio(1), radio(2)]).into_widget()
     });
     t.pump_widget(app(group)).unwrap();
     let radios = t.find_by_type::<Radio<u8>>();
@@ -275,7 +268,7 @@ fn switch_toggles_by_tap_and_key_and_slides() {
                 l.borrow_mut().push(nv);
                 handle.set_state(cx, |s| s.value = nv);
             })
-            .into_widget_for_test()
+            .into_widget()
     })))
     .unwrap();
     t.tap_at(Offset::new(30.0, 24.0));
@@ -327,7 +320,7 @@ fn live_slider(t: &mut WidgetTester, value: f64, divisions: Option<u32>, label: 
             if label {
                 slider = slider.label(format!("{:.0}", v * 100.0));
             }
-            slider.into_widget_for_test()
+            slider.into_widget()
         },
     ))))
     .unwrap();
