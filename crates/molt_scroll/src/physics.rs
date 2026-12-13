@@ -9,7 +9,9 @@
 
 use std::fmt;
 
-use molt_animation::{FrictionSimulation, ScrollSpringSimulation, Simulation, SpringDescription, SpringSimulation, Tolerance};
+use molt_animation::{
+    FrictionSimulation, ScrollSpringSimulation, Simulation, SpringDescription, SpringSimulation, Tolerance,
+};
 
 use crate::metrics::{FixedScrollMetrics, ScrollMetrics};
 use crate::page::page_from_pixels;
@@ -140,7 +142,8 @@ pub trait ScrollPhysics: fmt::Debug {
 
     /// The spring used to settle.
     fn spring(&self) -> SpringDescription {
-        self.parent().map_or_else(default_scroll_spring, ScrollPhysics::spring)
+        self.parent()
+            .map_or_else(default_scroll_spring, ScrollPhysics::spring)
     }
 
     /// When a settling motion counts as stopped.
@@ -153,7 +156,8 @@ pub trait ScrollPhysics: fmt::Debug {
 
     /// Shortest drag that can be a fling.
     fn min_fling_distance(&self) -> f64 {
-        self.parent().map_or(TOUCH_SLOP, ScrollPhysics::min_fling_distance)
+        self.parent()
+            .map_or(TOUCH_SLOP, ScrollPhysics::min_fling_distance)
     }
 
     /// Slowest release that counts as a fling.
@@ -655,7 +659,11 @@ impl PageScrollPhysics {
 
     fn page(&self, position: &FixedScrollMetrics) -> f64 {
         page_from_pixels(
-            clamp_double(position.pixels, position.min_scroll_extent, position.max_scroll_extent),
+            clamp_double(
+                position.pixels,
+                position.min_scroll_extent,
+                position.max_scroll_extent,
+            ),
             position.viewport_dimension,
             self.viewport_fraction,
         )
@@ -775,7 +783,9 @@ impl ScrollPhysics for FixedExtentScrollPhysics {
         let settling_pixels = settling_index * self.item_extent;
         let tolerance = self.tolerance_for(position);
         // Scenario 3: already there and at rest.
-        if velocity.abs() < tolerance.velocity && (settling_pixels - position.pixels).abs() < tolerance.distance {
+        if velocity.abs() < tolerance.velocity
+            && (settling_pixels - position.pixels).abs() < tolerance.distance
+        {
             return None;
         }
         // Scenario 4: too slow to leave the current item: spring back to it.

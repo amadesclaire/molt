@@ -107,15 +107,21 @@ fn thumb_extent(metrics: &FixedScrollMetrics, config: &ScrollbarConfig) -> f64 {
 
 /// The track and thumb for `metrics`, or `None` when Flutter paints no
 /// scrollbar: no scroll range, no room for the thumb, or infinite content.
-pub fn scrollbar_geometry(metrics: &FixedScrollMetrics, config: &ScrollbarConfig) -> Option<ScrollbarGeometry> {
+pub fn scrollbar_geometry(
+    metrics: &FixedScrollMetrics,
+    config: &ScrollbarConfig,
+) -> Option<ScrollbarGeometry> {
     let config = config.sanitized();
     let scrollable = metrics.max_scroll_extent - metrics.min_scroll_extent;
-    // `!(x > tol)` also refuses NaN.
-    if !(scrollable > PRECISION_ERROR_TOLERANCE) {
+    if scrollable.is_nan() || scrollable <= PRECISION_ERROR_TOLERANCE {
         return None;
     }
     let traversable = traversable_track_extent(metrics, &config);
-    if !(traversable > 0.0) || metrics.max_scroll_extent.is_infinite() || !metrics.pixels.is_finite() {
+    if traversable.is_nan()
+        || traversable <= 0.0
+        || metrics.max_scroll_extent.is_infinite()
+        || !metrics.pixels.is_finite()
+    {
         return None;
     }
     let thumb_extent = thumb_extent(metrics, &config);
@@ -228,7 +234,9 @@ mod tests {
     fn no_scrollbar_cases() {
         let config = ScrollbarConfig::default();
         assert!(scrollbar_geometry(&FixedScrollMetrics::new(0.0, 0.0, 0.0, 500.0), &config).is_none());
-        assert!(scrollbar_geometry(&FixedScrollMetrics::new(0.0, f64::INFINITY, 0.0, 500.0), &config).is_none());
+        assert!(
+            scrollbar_geometry(&FixedScrollMetrics::new(0.0, f64::INFINITY, 0.0, 500.0), &config).is_none()
+        );
         assert!(scrollbar_geometry(&FixedScrollMetrics::new(0.0, 100.0, 0.0, 0.0), &config).is_none());
         assert!(scrollbar_geometry(&FixedScrollMetrics::new(0.0, f64::NAN, 0.0, 500.0), &config).is_none());
         assert!(scrollbar_geometry(&FixedScrollMetrics::new(0.0, 100.0, f64::NAN, 500.0), &config).is_none());
@@ -245,9 +253,18 @@ mod tests {
     fn track_to_scroll() {
         let m = FixedScrollMetrics::new(0.0, 1500.0, 0.0, 500.0);
         // Thumb 125, movable 375: moving the thumb 375 scrolls the whole 1500.
-        assert_eq!(scrollbar_track_to_scroll(&m, &ScrollbarConfig::default(), 375.0), 1500.0);
-        assert_eq!(scrollbar_track_to_scroll(&m, &ScrollbarConfig::default(), 75.0), 300.0);
+        assert_eq!(
+            scrollbar_track_to_scroll(&m, &ScrollbarConfig::default(), 375.0),
+            1500.0
+        );
+        assert_eq!(
+            scrollbar_track_to_scroll(&m, &ScrollbarConfig::default(), 75.0),
+            300.0
+        );
         let fits = FixedScrollMetrics::new(0.0, 0.0, 0.0, 500.0);
-        assert_eq!(scrollbar_track_to_scroll(&fits, &ScrollbarConfig::default(), 10.0), 0.0);
+        assert_eq!(
+            scrollbar_track_to_scroll(&fits, &ScrollbarConfig::default(), 10.0),
+            0.0
+        );
     }
 }

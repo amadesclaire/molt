@@ -292,7 +292,9 @@ impl ScrollDragController {
     fn maybe_lose_momentum(&mut self, offset: f64, timestamp: Option<Duration>) {
         if self.retain_momentum
             && offset == 0.0
-            && timestamp.is_none_or(|ts| self.elapsed_more_than(ts, Self::MOMENTUM_RETAIN_STATIONARY_DURATION_THRESHOLD))
+            && timestamp.is_none_or(|ts| {
+                self.elapsed_more_than(ts, Self::MOMENTUM_RETAIN_STATIONARY_DURATION_THRESHOLD)
+            })
         {
             self.retain_momentum = false;
         }
@@ -342,8 +344,8 @@ impl ScrollDragController {
         self.last_details = LastDragDetails::End(details);
         if self.retain_momentum {
             let same_direction = sign(velocity) == sign(self.carried_velocity);
-            let not_much_less =
-                velocity.abs() > self.carried_velocity.abs() * Self::MOMENTUM_RETAIN_VELOCITY_THRESHOLD_FACTOR;
+            let not_much_less = velocity.abs()
+                > self.carried_velocity.abs() * Self::MOMENTUM_RETAIN_VELOCITY_THRESHOLD_FACTOR;
             if same_direction && not_much_less {
                 velocity += self.carried_velocity;
             }

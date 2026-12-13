@@ -137,7 +137,12 @@ pub struct FixedScrollMetrics {
 impl FixedScrollMetrics {
     /// Metrics for a vertical (`AxisDirection::Down`) scrollable at device
     /// pixel ratio 1.
-    pub const fn new(min_scroll_extent: f64, max_scroll_extent: f64, pixels: f64, viewport_dimension: f64) -> Self {
+    pub const fn new(
+        min_scroll_extent: f64,
+        max_scroll_extent: f64,
+        pixels: f64,
+        viewport_dimension: f64,
+    ) -> Self {
         Self {
             min_scroll_extent,
             max_scroll_extent,

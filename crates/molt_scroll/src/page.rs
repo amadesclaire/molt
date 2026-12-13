@@ -152,10 +152,12 @@ mod tests {
         // Each page is 0.8 * 500 = 400 long.
         assert_eq!(page_from_pixels(600.0, 500.0, 0.8), 1.5);
         assert_eq!(pixels_from_page(2.0, 500.0, 0.8), 800.0);
-        // Fraction 1.2: pages are 600 long and offset by 500 * 0.2 / 2 = 50.
-        assert_eq!(initial_page_offset(500.0, 1.2), 50.0);
-        assert_eq!(pixels_from_page(1.0, 500.0, 1.2), 650.0);
-        assert_eq!(page_from_pixels(650.0, 500.0, 1.2), 1.0);
+        // Fraction 1.5: pages are 600 long and offset by 400 * 0.5 / 2 = 100.
+        assert_eq!(initial_page_offset(400.0, 1.5), 100.0);
+        assert_eq!(pixels_from_page(1.0, 400.0, 1.5), 700.0);
+        assert_eq!(page_from_pixels(700.0, 400.0, 1.5), 1.0);
+        // Before the offset counts as page 0.
+        assert_eq!(page_from_pixels(50.0, 400.0, 1.5), 0.0);
     }
 
     #[test]

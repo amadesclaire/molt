@@ -321,8 +321,16 @@ mod tests {
         let duration = r * 0.35 * (1000.0 / v_ref).powf(1.0 / (r - 1.0));
         let sim = ClampingScrollSimulation::new(100.0, 1000.0);
         assert_eq!(sim.duration(), duration);
-        assert!((sim.duration() - 0.458_230_734_5).abs() < 1e-8, "{}", sim.duration());
-        assert!((sim.distance() - 194.313_621_3).abs() < 1e-6, "{}", sim.distance());
+        assert!(
+            (sim.duration() - 0.458_230_734_5).abs() < 1e-8,
+            "{}",
+            sim.duration()
+        );
+        assert!(
+            (sim.distance() - 194.313_621_3).abs() < 1e-6,
+            "{}",
+            sim.distance()
+        );
         // The distance equals Android's getSplineFlingDistance:
         // friction * coeff * exp(ln(v / v_ref) * r / (r - 1)).
         let android = 0.015 * CLAMPING_PHYSICAL_COEFF * ((1000.0 / v_ref).ln() * r / (r - 1.0)).exp();
@@ -415,15 +423,8 @@ mod tests {
 
     #[test]
     fn bouncing_starting_out_of_range_springs_back() {
-        let sim = BouncingScrollSimulation::new(
-            -80.0,
-            0.0,
-            0.0,
-            1000.0,
-            default_spring(),
-            0.0,
-            scroll_tolerance(),
-        );
+        let sim =
+            BouncingScrollSimulation::new(-80.0, 0.0, 0.0, 1000.0, default_spring(), 0.0, scroll_tolerance());
         assert_eq!(sim.spring_time(), f64::NEG_INFINITY);
         assert_eq!(sim.x(0.0), -80.0);
         let done = (0..10_000)
@@ -446,15 +447,8 @@ mod tests {
 
     #[test]
     fn bouncing_fast_rate_uses_constant_deceleration() {
-        let normal = BouncingScrollSimulation::new(
-            0.0,
-            1000.0,
-            0.0,
-            1e9,
-            default_spring(),
-            0.0,
-            scroll_tolerance(),
-        );
+        let normal =
+            BouncingScrollSimulation::new(0.0, 1000.0, 0.0, 1e9, default_spring(), 0.0, scroll_tolerance());
         let fast = BouncingScrollSimulation::new(
             0.0,
             1000.0,
@@ -480,15 +474,8 @@ mod tests {
 
     #[test]
     fn bouncing_reversed_range_does_not_panic() {
-        let sim = BouncingScrollSimulation::new(
-            50.0,
-            10.0,
-            100.0,
-            0.0,
-            default_spring(),
-            0.0,
-            scroll_tolerance(),
-        );
+        let sim =
+            BouncingScrollSimulation::new(50.0, 10.0, 100.0, 0.0, default_spring(), 0.0, scroll_tolerance());
         assert_eq!(sim.extents(), (100.0, 100.0));
         assert!(sim.x(0.0).is_finite());
         assert_eq!(Still.x(1.0), 0.0);

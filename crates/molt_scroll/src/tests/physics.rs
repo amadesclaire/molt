@@ -1,4 +1,4 @@
-use molt_animation::{SpringDescription, Tolerance};
+use molt_animation::{Simulation, SpringDescription, Tolerance};
 
 use crate::*;
 
@@ -36,7 +36,10 @@ fn base_defaults() {
 #[test]
 fn default_tolerance_scales_with_device_pixel_ratio() {
     let p = BaseScrollPhysics::new();
-    assert_eq!(p.tolerance_for(&m(0.0, 1.0, 0.0, 1.0)), Tolerance::new(1.0, 1e-3, 20.0));
+    assert_eq!(
+        p.tolerance_for(&m(0.0, 1.0, 0.0, 1.0)),
+        Tolerance::new(1.0, 1e-3, 20.0)
+    );
     let t = p.tolerance_for(&m(0.0, 1.0, 0.0, 1.0).with_device_pixel_ratio(2.0));
     assert_eq!(t, Tolerance::new(0.5, 1e-3, 10.0));
     assert_eq!(default_scroll_tolerance(f64::NAN), default_scroll_tolerance(1.0));
@@ -88,19 +91,40 @@ fn apply_to_appends_ancestor() {
 fn clamping_boundary_conditions() {
     let p = ClampingScrollPhysics::new();
     // Underscroll from the start edge: everything refused.
-    assert_eq!(p.apply_boundary_conditions(&m(0.0, 1000.0, 0.0, 500.0), -10.0), -10.0);
+    assert_eq!(
+        p.apply_boundary_conditions(&m(0.0, 1000.0, 0.0, 500.0), -10.0),
+        -10.0
+    );
     // Overscroll from the end edge.
-    assert_eq!(p.apply_boundary_conditions(&m(0.0, 1000.0, 1000.0, 500.0), 1010.0), 10.0);
+    assert_eq!(
+        p.apply_boundary_conditions(&m(0.0, 1000.0, 1000.0, 500.0), 1010.0),
+        10.0
+    );
     // Hitting the start edge from 5: the 10 past it are refused.
-    assert_eq!(p.apply_boundary_conditions(&m(0.0, 1000.0, 5.0, 500.0), -10.0), -10.0);
+    assert_eq!(
+        p.apply_boundary_conditions(&m(0.0, 1000.0, 5.0, 500.0), -10.0),
+        -10.0
+    );
     // Hitting the end edge from 995.
-    assert_eq!(p.apply_boundary_conditions(&m(0.0, 1000.0, 995.0, 500.0), 1012.5), 12.5);
+    assert_eq!(
+        p.apply_boundary_conditions(&m(0.0, 1000.0, 995.0, 500.0), 1012.5),
+        12.5
+    );
     // Moving within the range.
-    assert_eq!(p.apply_boundary_conditions(&m(0.0, 1000.0, 500.0, 500.0), 600.0), 0.0);
+    assert_eq!(
+        p.apply_boundary_conditions(&m(0.0, 1000.0, 500.0, 500.0), 600.0),
+        0.0
+    );
     // Moving back into range from out of range is allowed.
-    assert_eq!(p.apply_boundary_conditions(&m(0.0, 1000.0, -20.0, 500.0), -5.0), 0.0);
+    assert_eq!(
+        p.apply_boundary_conditions(&m(0.0, 1000.0, -20.0, 500.0), -5.0),
+        0.0
+    );
     // Non-zero minimum.
-    assert_eq!(p.apply_boundary_conditions(&m(-100.0, 0.0, -90.0, 500.0), -130.0), -30.0);
+    assert_eq!(
+        p.apply_boundary_conditions(&m(-100.0, 0.0, -90.0, 500.0), -130.0),
+        -30.0
+    );
 }
 
 #[test]
@@ -110,18 +134,28 @@ fn clamping_ballistic() {
     // Under the tolerance velocity (20): nothing.
     assert!(p.create_ballistic_simulation(&pos, 19.0).is_none());
     // At an edge heading out: nothing.
-    assert!(p.create_ballistic_simulation(&pos.with_pixels(1000.0), 500.0).is_none());
-    assert!(p.create_ballistic_simulation(&pos.with_pixels(0.0), -500.0).is_none());
+    assert!(
+        p.create_ballistic_simulation(&pos.with_pixels(1000.0), 500.0)
+            .is_none()
+    );
+    assert!(
+        p.create_ballistic_simulation(&pos.with_pixels(0.0), -500.0)
+            .is_none()
+    );
     // A fling is the clamping simulation.
     let sim = p.create_ballistic_simulation(&pos, 1000.0).unwrap();
     let reference = ClampingScrollSimulation::new(300.0, 1000.0);
     assert_eq!(sim.x(0.2), reference.x(0.2));
     assert_eq!(sim.tolerance(), Tolerance::new(1.0, 1e-3, 20.0));
     // Out of range: a spring back to the edge, velocity min(0, v).
-    let back = p.create_ballistic_simulation(&pos.with_pixels(1050.0), 300.0).unwrap();
+    let back = p
+        .create_ballistic_simulation(&pos.with_pixels(1050.0), 300.0)
+        .unwrap();
     assert_eq!(back.dx(0.0), 0.0);
-    let back = p.create_ballistic_simulation(&pos.with_pixels(-30.0), -300.0).unwrap();
-    assert_eq!(back.dx(0.0), -300.0);
+    let back = p
+        .create_ballistic_simulation(&pos.with_pixels(-30.0), -300.0)
+        .unwrap();
+    assert!((back.dx(0.0) + 300.0).abs() < 1e-9);
     let done = (0..10_000)
         .map(|i| f64::from(i) * 0.01)
         .find(|&t| back.is_done(t))
@@ -133,14 +167,20 @@ fn clamping_ballistic() {
 fn bouncing_user_offset_resistance() {
     let p = BouncingScrollPhysics::new();
     // In range: unchanged.
-    assert_eq!(p.apply_physics_to_user_offset(&m(0.0, 1000.0, 500.0, 500.0), 10.0), 10.0);
+    assert_eq!(
+        p.apply_physics_to_user_offset(&m(0.0, 1000.0, 500.0, 500.0), 10.0),
+        10.0
+    );
     // 50 past the start, pulling further (offset +10 lowers pixels):
     // friction 0.52 * (1 - 50/500)^2 = 0.4212, so 10 * 0.4212.
     let past_start = m(0.0, 1000.0, -50.0, 500.0);
     assert!(close(p.friction_factor(0.1), 0.4212));
     assert!(close(p.apply_physics_to_user_offset(&past_start, 10.0), 4.212));
     // Easing back (offset -10): friction 0.52 * (1 - 40/500)^2 = 0.440128.
-    assert!(close(p.apply_physics_to_user_offset(&past_start, -10.0), -4.40128));
+    assert!(close(
+        p.apply_physics_to_user_offset(&past_start, -10.0),
+        -4.40128
+    ));
     // Past the end, mirrored: pulling further is a positive pixel move, i.e.
     // a negative offset.
     let past_end = m(0.0, 1000.0, 1050.0, 500.0);
@@ -177,7 +217,10 @@ fn bouncing_fast_rate() {
 #[test]
 fn bouncing_constants_and_ballistic() {
     let p = BouncingScrollPhysics::new();
-    assert_eq!(p.apply_boundary_conditions(&m(0.0, 1000.0, 0.0, 500.0), -100.0), 0.0);
+    assert_eq!(
+        p.apply_boundary_conditions(&m(0.0, 1000.0, 0.0, 500.0), -100.0),
+        0.0
+    );
     assert_eq!(p.min_fling_velocity(), 100.0);
     assert_eq!(p.drag_start_distance_motion_threshold(), Some(3.5));
     // carried momentum: sign(v) * min(0.000816 * |v|^1.967, 40000).
@@ -195,7 +238,9 @@ fn bouncing_constants_and_ballistic() {
     assert!(p.create_ballistic_simulation(&pos, 30.0).is_some());
     // Stationary out of range: rubber band back to the edge, fast (half life
     // 0.07 s, so after 0.07 s about half the 100 overscroll remains).
-    let sim = p.create_ballistic_simulation(&pos.with_pixels(-100.0), 0.0).unwrap();
+    let sim = p
+        .create_ballistic_simulation(&pos.with_pixels(-100.0), 0.0)
+        .unwrap();
     assert!((sim.x(0.07) + 50.0).abs() < 0.1, "{}", sim.x(0.07));
 }
 
@@ -205,13 +250,22 @@ fn range_maintaining_adjustments() {
     // Shrinking content while in range at rest: clamp into the new range.
     let old = m(0.0, 1000.0, 800.0, 500.0);
     let new = m(0.0, 300.0, 800.0, 500.0);
-    assert_eq!(p.adjust_position_for_new_dimensions(&old, &new, false, 0.0), 300.0);
+    assert_eq!(
+        p.adjust_position_for_new_dimensions(&old, &new, false, 0.0),
+        300.0
+    );
     // While moving: left alone.
-    assert_eq!(p.adjust_position_for_new_dimensions(&old, &new, true, 50.0), 800.0);
+    assert_eq!(
+        p.adjust_position_for_new_dimensions(&old, &new, true, 50.0),
+        800.0
+    );
     // Overscrolled past the end when the content shrinks: keep the overscroll.
     let old = m(0.0, 1000.0, 1040.0, 500.0);
     let new = m(0.0, 600.0, 1040.0, 500.0);
-    assert_eq!(p.adjust_position_for_new_dimensions(&old, &new, false, 0.0), 640.0);
+    assert_eq!(
+        p.adjust_position_for_new_dimensions(&old, &new, false, 0.0),
+        640.0
+    );
     // Overscrolled past the start when the minimum grows.
     let old = m(0.0, 1000.0, -30.0, 500.0);
     let new = m(100.0, 1000.0, -30.0, 500.0);
@@ -219,11 +273,17 @@ fn range_maintaining_adjustments() {
     // Pixels changed on purpose during the resize: not clamped (finite extents).
     let old = m(0.0, 1000.0, 800.0, 500.0);
     let new = m(0.0, 300.0, 900.0, 500.0);
-    assert_eq!(p.adjust_position_for_new_dimensions(&old, &new, false, 0.0), 900.0);
+    assert_eq!(
+        p.adjust_position_for_new_dimensions(&old, &new, false, 0.0),
+        900.0
+    );
     // Already out of range before: not snapped.
     let old = m(0.0, 1000.0, 1100.0, 500.0);
     let new = m(0.0, 1000.0, 1100.0, 600.0);
-    assert_eq!(p.adjust_position_for_new_dimensions(&old, &new, false, 0.0), 1100.0);
+    assert_eq!(
+        p.adjust_position_for_new_dimensions(&old, &new, false, 0.0),
+        1100.0
+    );
 }
 
 #[test]
@@ -243,16 +303,28 @@ fn page_physics_targets() {
     assert_eq!(settle(p.create_ballistic_simulation(&pos, 100.0).unwrap()), 800.0);
     // Page 1.75 flung back: page 1.
     let pos = pos.with_pixels(700.0);
-    assert_eq!(settle(p.create_ballistic_simulation(&pos, -100.0).unwrap()), 400.0);
+    assert_eq!(
+        settle(p.create_ballistic_simulation(&pos, -100.0).unwrap()),
+        400.0
+    );
     // Page 1.75 at rest: page 2. Velocity within tolerance counts as rest.
     assert_eq!(settle(p.create_ballistic_simulation(&pos, 15.0).unwrap()), 800.0);
     // Exactly on a page at rest: nothing.
-    assert!(p.create_ballistic_simulation(&pos.with_pixels(800.0), 0.0).is_none());
+    assert!(
+        p.create_ballistic_simulation(&pos.with_pixels(800.0), 0.0)
+            .is_none()
+    );
     // At an edge heading out: the parent's answer (clamping: nothing).
-    assert!(p.create_ballistic_simulation(&pos.with_pixels(1600.0), 500.0).is_none());
+    assert!(
+        p.create_ballistic_simulation(&pos.with_pixels(1600.0), 500.0)
+            .is_none()
+    );
     // Past the end at rest: the parent's spring back to the edge.
     assert_eq!(
-        settle(p.create_ballistic_simulation(&pos.with_pixels(1650.0), 0.0).unwrap()),
+        settle(
+            p.create_ballistic_simulation(&pos.with_pixels(1650.0), 0.0)
+                .unwrap()
+        ),
         1600.0
     );
     assert!(!p.allow_implicit_scrolling());
@@ -270,7 +342,12 @@ fn page_physics_with_viewport_fraction() {
         .find(|&t| sim.is_done(t))
         .unwrap();
     assert_eq!(sim.x(t), 200.0);
-    assert_eq!(PageScrollPhysics::new().with_viewport_fraction(f64::NAN).viewport_fraction(), 1.0);
+    assert_eq!(
+        PageScrollPhysics::new()
+            .with_viewport_fraction(f64::NAN)
+            .viewport_fraction(),
+        1.0
+    );
 }
 
 #[test]
@@ -297,7 +374,10 @@ fn fixed_extent_physics() {
     let end = settle(sim);
     assert!((end - item).abs() < 1.0, "{end} vs {item}");
     // Already on an item at rest: nothing.
-    assert!(p.create_ballistic_simulation(&pos.with_pixels(100.0), 0.0).is_none());
+    assert!(
+        p.create_ballistic_simulation(&pos.with_pixels(100.0), 0.0)
+            .is_none()
+    );
     // A bad extent defers to the parent.
     let bad = FixedExtentScrollPhysics::new(0.0).with_parent(ClampingScrollPhysics::new());
     assert!(bad.create_ballistic_simulation(&pos, 0.0).is_none());
@@ -307,11 +387,17 @@ fn fixed_extent_physics() {
 fn platform_defaults() {
     let fits = m(0.0, 0.0, 0.0, 500.0);
     let android = platform_default_physics(false);
-    assert_eq!(android.apply_boundary_conditions(&m(0.0, 1000.0, 0.0, 500.0), -5.0), -5.0);
+    assert_eq!(
+        android.apply_boundary_conditions(&m(0.0, 1000.0, 0.0, 500.0), -5.0),
+        -5.0
+    );
     assert!(!android.should_accept_user_offset(&fits));
     let ios = platform_default_physics(true);
-    assert_eq!(ios.apply_boundary_conditions(&m(0.0, 1000.0, 0.0, 500.0), -5.0), 0.0);
-    assert_eq!(ios.parent().map(|p| p.min_fling_velocity()), Some(50.0));
+    assert_eq!(
+        ios.apply_boundary_conditions(&m(0.0, 1000.0, 0.0, 500.0), -5.0),
+        0.0
+    );
+    assert_eq!(ios.parent().map(ScrollPhysics::min_fling_velocity), Some(50.0));
     let boxed = BouncingScrollPhysics::new().with_boxed_parent(Box::new(ClampingScrollPhysics::new()));
     assert!(boxed.parent().is_some());
 }

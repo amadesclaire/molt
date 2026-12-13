@@ -8,7 +8,9 @@ use std::time::Duration;
 use molt_animation::Curve;
 use molt_core::Axis;
 
-use crate::activity::{BallisticActivity, DrivenActivity, LastDragDetails, ScrollActivity, ScrollDragController};
+use crate::activity::{
+    BallisticActivity, DrivenActivity, LastDragDetails, ScrollActivity, ScrollDragController,
+};
 use crate::metrics::{AxisDirection, FixedScrollMetrics, ScrollMetrics};
 use crate::notification::{
     DragEndDetails, DragStartDetails, DragUpdateDetails, ScrollDirection, ScrollNotification,
@@ -34,7 +36,12 @@ pub enum ScrollPositionAlignmentPolicy {
 /// edge with the viewport's, 0.5 centers it. `target_leading` is the target's
 /// leading edge in scroll offset coordinates (its distance from the start of
 /// the content). The core of Flutter's `RenderViewport.getOffsetToReveal`.
-pub fn offset_to_reveal(target_leading: f64, target_extent: f64, viewport_dimension: f64, alignment: f64) -> f64 {
+pub fn offset_to_reveal(
+    target_leading: f64,
+    target_extent: f64,
+    viewport_dimension: f64,
+    alignment: f64,
+) -> f64 {
     target_leading - (viewport_dimension - target_extent) * alignment
 }
 
@@ -97,7 +104,11 @@ pub struct ScrollPosition {
 impl ScrollPosition {
     /// A position at `initial_pixels` (NaN or infinite means 0), idle, with no
     /// dimensions yet.
-    pub fn new<P: ScrollPhysics + 'static>(physics: P, initial_pixels: f64, axis_direction: AxisDirection) -> Self {
+    pub fn new<P: ScrollPhysics + 'static>(
+        physics: P,
+        initial_pixels: f64,
+        axis_direction: AxisDirection,
+    ) -> Self {
         Self::with_boxed_physics(Box::new(physics), initial_pixels, axis_direction)
     }
 
@@ -170,7 +181,10 @@ impl ScrollPosition {
 
     /// Whether the activity needs [`tick`](Self::tick) calls.
     pub const fn is_animating(&self) -> bool {
-        matches!(self.activity, ScrollActivity::Ballistic(_) | ScrollActivity::Driven(_))
+        matches!(
+            self.activity,
+            ScrollActivity::Ballistic(_) | ScrollActivity::Driven(_)
+        )
     }
 
     /// Velocity of the current motion, pixels per second.
@@ -431,8 +445,12 @@ impl ScrollPosition {
         let policy = if self.axis_direction.is_reversed() {
             match policy {
                 ScrollPositionAlignmentPolicy::Explicit => ScrollPositionAlignmentPolicy::Explicit,
-                ScrollPositionAlignmentPolicy::KeepVisibleAtEnd => ScrollPositionAlignmentPolicy::KeepVisibleAtStart,
-                ScrollPositionAlignmentPolicy::KeepVisibleAtStart => ScrollPositionAlignmentPolicy::KeepVisibleAtEnd,
+                ScrollPositionAlignmentPolicy::KeepVisibleAtEnd => {
+                    ScrollPositionAlignmentPolicy::KeepVisibleAtStart
+                }
+                ScrollPositionAlignmentPolicy::KeepVisibleAtStart => {
+                    ScrollPositionAlignmentPolicy::KeepVisibleAtEnd
+                }
             }
         } else {
             policy
@@ -580,9 +598,14 @@ impl ScrollPosition {
             return;
         }
         let ignore = self.should_ignore_pointer();
-        match self.physics.create_ballistic_simulation(&self.metrics(), velocity) {
+        match self
+            .physics
+            .create_ballistic_simulation(&self.metrics(), velocity)
+        {
             Some(simulation) => {
-                self.begin_activity(ScrollActivity::Ballistic(BallisticActivity::new(simulation, ignore)));
+                self.begin_activity(ScrollActivity::Ballistic(BallisticActivity::new(
+                    simulation, ignore,
+                )));
             }
             None => self.go_idle(),
         }
@@ -650,7 +673,9 @@ impl ScrollPosition {
             return 0.0;
         }
         let delta = new_pixels - self.pixels;
-        let mut overscroll = self.physics.apply_boundary_conditions(&self.metrics(), new_pixels);
+        let mut overscroll = self
+            .physics
+            .apply_boundary_conditions(&self.metrics(), new_pixels);
         if !overscroll.is_finite() {
             overscroll = 0.0;
         }

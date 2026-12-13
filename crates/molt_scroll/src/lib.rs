@@ -46,7 +46,8 @@ mod util;
 mod tests;
 
 pub use activity::{
-    BallisticActivity, DrivenActivity, LastDragDetails, ScrollActivity, ScrollActivityKind, ScrollDragController,
+    BallisticActivity, DrivenActivity, LastDragDetails, ScrollActivity, ScrollActivityKind,
+    ScrollDragController,
 };
 pub use metrics::{AxisDirection, FixedScrollMetrics, ScrollMetrics};
 pub use notification::{
