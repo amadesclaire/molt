@@ -729,6 +729,7 @@ dependencies = [
  "molt_core",
  "molt_harness",
  "molt_paint",
+ "molt_text",
  "vello",
 ]
 

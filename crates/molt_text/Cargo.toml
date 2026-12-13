@@ -22,4 +22,4 @@ molt_paint.workspace = true
 # Not inherited from the workspace so that parley's default `system` feature
 # stays off: no platform font discovery is compiled in, and layout only ever
 # sees fonts registered through `FontCollection`.
-parley = { version = "0.14", default-features = false, features = ["std"] }
+parley.workspace = true

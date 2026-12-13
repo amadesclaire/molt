@@ -179,10 +179,7 @@ impl TextStyle {
         Self {
             color: other.color.or(self.color),
             font_size: other.font_size.or(self.font_size),
-            font_family: other
-                .font_family
-                .clone()
-                .or_else(|| self.font_family.clone()),
+            font_family: other.font_family.clone().or_else(|| self.font_family.clone()),
             font_weight: other.font_weight.or(self.font_weight),
             font_style: other.font_style.or(self.font_style),
             letter_spacing: other.letter_spacing.or(self.letter_spacing),

@@ -17,3 +17,4 @@ vello.workspace = true
 
 [dev-dependencies]
 molt_harness.workspace = true
+molt_text.workspace = true

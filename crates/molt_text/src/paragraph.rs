@@ -8,9 +8,8 @@ use molt_core::{Color, Offset, Rect};
 use molt_paint::{Canvas, Glyph, GlyphRun, Paint};
 use parley::fontique::GenericFamily;
 use parley::{
-    Affinity, Alignment, AlignmentOptions, BaseDirection, BoundingBox, Cluster, Cursor,
-    FontFamily, FontFamilyName, Layout, LineHeight, PositionedLayoutItem, Selection,
-    StyleProperty, YieldData,
+    Affinity, Alignment, AlignmentOptions, BaseDirection, BoundingBox, Cluster, Cursor, FontFamily,
+    FontFamilyName, Layout, LineHeight, PositionedLayoutItem, Selection, StyleProperty, YieldData,
 };
 
 use crate::convert::{to_f32, to_f64, width_to_f32};
@@ -154,7 +153,7 @@ pub struct Paragraph {
     /// The parley brush of every run is an index into this table.
     styles: Vec<ResolvedStyle>,
     pieces: Vec<Range<usize>>,
-    paragraph_style: ParagraphStyle,
+    style: ParagraphStyle,
     layout: Layout<u32>,
     /// Identity and generation of the collection the layout was shaped with.
     shaped_with: Option<(u64, u64)>,
@@ -189,7 +188,7 @@ impl Paragraph {
             text,
             styles,
             pieces,
-            paragraph_style: style.clone(),
+            style: style.clone(),
             layout: Layout::new(),
             shaped_with: None,
             laid_out_width: None,
@@ -208,7 +207,7 @@ impl Paragraph {
 
     /// The paragraph-wide style.
     pub fn paragraph_style(&self) -> &ParagraphStyle {
-        &self.paragraph_style
+        &self.style
     }
 
     /// Breaks the text into lines no wider than `max_width`.
@@ -239,14 +238,13 @@ impl Paragraph {
     /// Shapes the text with `fonts`, replacing the parley layout.
     fn shape(&mut self, fonts: &mut FontCollection) {
         let default_family = fonts.default_family().map(str::to_owned);
-        let direction = match self.paragraph_style.text_direction {
+        let direction = match self.style.text_direction {
             TextDirection::Ltr => BaseDirection::Ltr,
             TextDirection::Rtl => BaseDirection::Rtl,
         };
-        let mut builder =
-            fonts
-                .layout_cx
-                .ranged_builder(&mut fonts.font_cx, &self.text, 1.0, false);
+        let mut builder = fonts
+            .layout_cx
+            .ranged_builder(&mut fonts.font_cx, &self.text, 1.0, false);
         builder.set_base_direction(direction);
         let root_families = family_list(&self.styles[0], default_family.as_deref());
         for property in properties(&self.styles[0], &root_families, 0) {
@@ -269,7 +267,7 @@ impl Paragraph {
     /// Breaks and aligns lines at `width`, honoring `max_lines`.
     fn break_lines(&mut self, width: f64) {
         let advance = width_to_f32(width);
-        let alignment = match self.paragraph_style.text_align {
+        let alignment = match self.style.text_align {
             TextAlign::Left => Alignment::Left,
             TextAlign::Right => Alignment::Right,
             TextAlign::Center => Alignment::Center,
@@ -277,10 +275,9 @@ impl Paragraph {
             TextAlign::Start => Alignment::Start,
             TextAlign::End => Alignment::End,
         };
-        self.layout
-            .set_alignment(alignment, AlignmentOptions::default());
+        self.layout.set_alignment(alignment, AlignmentOptions::default());
         self.did_exceed_max_lines = false;
-        let Some(max_lines) = self.paragraph_style.max_lines else {
+        let Some(max_lines) = self.style.max_lines else {
             self.layout.break_all_lines(Some(advance));
             return;
         };
@@ -314,10 +311,14 @@ impl Paragraph {
                     continue;
                 };
                 let run = glyph_run.run();
-                let style = self
-                    .styles
-                    .get(usize::try_from(glyph_run.style().brush).unwrap_or(0))
-                    .unwrap_or(&self.styles[0]);
+                let style_index = usize::try_from(glyph_run.style().brush).unwrap_or(0);
+                let style = self.styles.get(style_index).unwrap_or(&self.styles[0]);
+                // A shaped run can span several pieces that differ only in
+                // color, so narrow its range to this glyph run's piece.
+                let mut text_range = run.text_range();
+                if let Some(piece) = style_index.checked_sub(1).and_then(|i| self.pieces.get(i)) {
+                    text_range = text_range.start.max(piece.start)..text_range.end.min(piece.end);
+                }
                 let origin_x = glyph_run.offset();
                 let baseline = glyph_run.baseline();
                 let advance = glyph_run.advance();
@@ -364,11 +365,7 @@ impl Paragraph {
                         font: fonts.font_blob(run.font()),
                         font_size: run.font_size(),
                         glyphs,
-                        normalized_coords: run
-                            .normalized_coords()
-                            .iter()
-                            .map(|c| c.to_bits())
-                            .collect(),
+                        normalized_coords: run.normalized_coords().iter().map(|c| c.to_bits()).collect(),
                         synthetic_skew: synthesis.skew().map(f32::to_radians),
                         hint: false,
                         bounds,
@@ -376,7 +373,7 @@ impl Paragraph {
                     origin,
                     advance: to_f64(advance),
                     color: style.color,
-                    text_range: run.text_range(),
+                    text_range,
                     line_index,
                     synthetic_embolden: synthesis.embolden(),
                 });
@@ -556,20 +553,14 @@ impl Paragraph {
             canvas.draw_glyph_run(&run.run, run.origin + offset, &Paint::fill(run.color));
         }
         for decoration in &self.decorations {
-            canvas.draw_rect(
-                decoration.rect.shift(offset),
-                &Paint::fill(decoration.color),
-            );
+            canvas.draw_rect(decoration.rect.shift(offset), &Paint::fill(decoration.color));
         }
     }
 }
 
 /// The family fallback list for a style: its own family, then the default
 /// family, then generic sans-serif.
-fn family_list<'a>(
-    style: &'a ResolvedStyle,
-    default_family: Option<&'a str>,
-) -> Vec<FontFamilyName<'a>> {
+fn family_list<'a>(style: &'a ResolvedStyle, default_family: Option<&'a str>) -> Vec<FontFamilyName<'a>> {
     let mut families = Vec::with_capacity(3);
     if let Some(family) = style.font_family.as_deref() {
         families.push(FontFamilyName::Named(Cow::Borrowed(family)));
@@ -600,9 +591,7 @@ fn properties<'a>(
     [
         StyleProperty::FontFamily(FontFamily::List(Cow::Borrowed(families))),
         StyleProperty::FontSize(to_f32(style.font_size)),
-        StyleProperty::FontWeight(parley::FontWeight::new(f32::from(
-            style.font_weight.value(),
-        ))),
+        StyleProperty::FontWeight(parley::FontWeight::new(f32::from(style.font_weight.value()))),
         StyleProperty::FontStyle(font_style),
         StyleProperty::LetterSpacing(to_f32(style.letter_spacing)),
         StyleProperty::WordSpacing(to_f32(style.word_spacing)),
@@ -624,10 +613,7 @@ fn decoration_rect(
     // line; layout y grows downward.
     let (top, thickness) = match decoration {
         TextDecoration::None => return None,
-        TextDecoration::Underline => (
-            baseline - metrics.underline_offset,
-            metrics.underline_size,
-        ),
+        TextDecoration::Underline => (baseline - metrics.underline_offset, metrics.underline_size),
         TextDecoration::Overline => (baseline - metrics.ascent, metrics.underline_size),
         TextDecoration::LineThrough => (
             baseline - metrics.strikethrough_offset,

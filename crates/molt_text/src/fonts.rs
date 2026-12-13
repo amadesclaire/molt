@@ -85,10 +85,9 @@ impl FontCollection {
         }
         // Make generic sans-serif resolve to something, so styles that do not
         // name a family still find a font.
-        self.font_cx.collection.append_generic_families(
-            GenericFamily::SansSerif,
-            registered.iter().map(|(id, _)| *id),
-        );
+        self.font_cx
+            .collection
+            .append_generic_families(GenericFamily::SansSerif, registered.iter().map(|(id, _)| *id));
         if self.default_family.is_none() {
             self.default_family = names.first().cloned();
         }

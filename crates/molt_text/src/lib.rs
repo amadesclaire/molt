@@ -24,9 +24,7 @@ pub mod test_fonts;
 pub use fonts::FontCollection;
 pub use paragraph::{LineMetrics, Paragraph, PositionedGlyphRun, TextAffinity, TextPosition};
 pub use span::TextSpan;
-pub use style::{
-    FontStyle, FontWeight, ParagraphStyle, TextAlign, TextDecoration, TextDirection, TextStyle,
-};
+pub use style::{FontStyle, FontWeight, ParagraphStyle, TextAlign, TextDecoration, TextDirection, TextStyle};
 
 #[cfg(all(test, feature = "test-fonts"))]
 mod tests;
