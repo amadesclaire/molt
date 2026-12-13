@@ -468,7 +468,7 @@ fn stroked_text_is_hollow() {
     let filled = render_with(w, h, |c| paint_runs(c, &p, at, &Paint::fill(Color::BLACK)));
     let (x0, y0, x1, y1) = ink_bounds(&filled, w, h).expect("text left ink");
     assert!(x1 - x0 >= 6, "stem only {} px wide", x1 - x0);
-    let (cx, cy) = ((x0 + x1) / 2, (y0 + y1) / 2);
+    let (cx, cy) = (u32::midpoint(x0, x1), u32::midpoint(y0, y1));
     assert_eq!(px(&filled, w, cx, cy), [0, 0, 0]);
     let stroked = render_with(w, h, |c| paint_runs(c, &p, at, &Paint::stroke(Color::BLACK, 1.0)));
     assert_eq!(px(&stroked, w, cx, cy), [255, 255, 255]);
@@ -595,7 +595,7 @@ fn text_color_alpha_scales_a_gradient() {
         );
     });
     let (x0, y0, x1, y1) = ink_bounds(&rgba, w, h).expect("text left ink");
-    let center = px(&rgba, w, (x0 + x1) / 2, (y0 + y1) / 2);
+    let center = px(&rgba, w, u32::midpoint(x0, x1), u32::midpoint(y0, y1));
     assert!(
         center
             .iter()

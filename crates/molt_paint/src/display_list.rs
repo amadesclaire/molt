@@ -80,13 +80,18 @@ pub enum DrawOp {
         /// How to draw it.
         paint: Paint,
     },
-    /// Draws a run of positioned glyphs, filled with the paint's color.
+    /// Draws a run of positioned glyphs with a paint.
+    ///
+    /// The paint's color (with its alpha) or shader, blend mode and style
+    /// apply: a stroke paint outlines the glyphs. A shader is in the
+    /// canvas's local coordinates, not the run's. Mask blur does not apply
+    /// to glyphs: backends draw them sharp.
     DrawGlyphRun {
         /// The glyphs.
         run: GlyphRun,
         /// Where the run origin sits in local coordinates.
         origin: Offset,
-        /// How to draw it. Only the color is used for now.
+        /// How to draw it.
         paint: Paint,
     },
     /// Fills the whole current clip with a paint, Flutter's `drawPaint`.
@@ -278,12 +283,13 @@ impl DisplayList {
                         state.add(&mut acc, path.bounds(), paint);
                     }
                 }
-                DrawOp::DrawGlyphRun { run, origin, .. } => {
+                DrawOp::DrawGlyphRun { run, origin, paint } => {
                     if !run.glyphs.is_empty() {
-                        state.add_mapped(
-                            &mut acc,
-                            state.transform.transform_rect_bbox(run.bounds.shift(*origin)),
-                        );
+                        // Stroked text grows like a stroked shape. Glyphs
+                        // are never blurred (see `DrawOp::DrawGlyphRun`).
+                        let mut sharp = paint.clone();
+                        sharp.mask_blur_sigma = None;
+                        state.add(&mut acc, run.bounds.shift(*origin), &sharp);
                     }
                 }
                 DrawOp::DrawPaint { .. } => state.add_mapped(&mut acc, Self::UNBOUNDED),
@@ -382,6 +388,41 @@ mod tests {
 
     fn list(ops: Vec<DrawOp>) -> DisplayList {
         DisplayList::from_ops(ops)
+    }
+
+    #[test]
+    fn glyph_run_bounds_follow_the_stroke_but_not_blur() {
+        let run = GlyphRun {
+            font: crate::FontBlob::new(vec![0_u8; 4], 0),
+            font_size: 10.0,
+            glyphs: vec![crate::Glyph {
+                id: 1,
+                x: 0.0,
+                y: 0.0,
+            }]
+            .into(),
+            normalized_coords: Vec::new().into(),
+            synthetic_skew: None,
+            hint: false,
+            bounds: Rect::from_ltrb(0.0, -8.0, 20.0, 2.0),
+        };
+        let op = |paint: Paint| DrawOp::DrawGlyphRun {
+            run: run.clone(),
+            origin: Offset::new(10.0, 20.0),
+            paint,
+        };
+        assert_eq!(
+            list(vec![op(fill())]).bounds(),
+            Rect::from_ltrb(10.0, 12.0, 30.0, 22.0)
+        );
+        assert_eq!(
+            list(vec![op(Paint::stroke(Color::RED, 4.0))]).bounds(),
+            Rect::from_ltrb(8.0, 10.0, 32.0, 24.0)
+        );
+        assert_eq!(
+            list(vec![op(fill().with_mask_blur(5.0))]).bounds(),
+            Rect::from_ltrb(10.0, 12.0, 30.0, 22.0)
+        );
     }
 
     #[test]

@@ -1146,16 +1146,16 @@ impl SceneEncoder {
                 y: g.y,
             })
         };
+        // Without bounds, a device-space rectangle far larger than any
+        // surface.
+        let e = UNBOUNDED_LAYER_EXTENT;
+        let (layer_transform, layer_clip) = bounds
+            .map_or((kurbo::Affine::IDENTITY, kurbo::Rect::new(-e, -e, e, e)), |b| {
+                (at, b)
+            });
         for pass in passes(paint, &source) {
             if let Some(blend) = pass.blend {
-                match bounds {
-                    Some(b) => scene.push_layer(Fill::NonZero, blend, 1.0, at, &b),
-                    None => {
-                        let e = UNBOUNDED_LAYER_EXTENT;
-                        let everything = kurbo::Rect::new(-e, -e, e, e);
-                        scene.push_layer(Fill::NonZero, blend, 1.0, kurbo::Affine::IDENTITY, &everything);
-                    }
-                }
+                scene.push_layer(Fill::NonZero, blend, 1.0, layer_transform, &layer_clip);
             }
             if let Some(clip) = &source.clip {
                 scene.push_clip_layer(

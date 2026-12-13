@@ -146,7 +146,7 @@ fn long_press_fires_after_the_timeout_and_beats_the_tap() {
     );
     t.pump_duration(ms(400)).unwrap();
     assert!(take(&log).is_empty());
-    t.pump_duration(LONG_PRESS_TIMEOUT - ms(400)).unwrap();
+    t.pump_duration(LONG_PRESS_TIMEOUT.saturating_sub(ms(400))).unwrap();
     assert_eq!(take(&log), ["start Offset { dx: 20.0, dy: 20.0 }", "long"]);
     g.up(&mut t);
     assert_eq!(take(&log), ["up"]);

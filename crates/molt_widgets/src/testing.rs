@@ -60,10 +60,10 @@ fn drag_steps(offset: Offset, slop_x: f64, slop_y: f64) -> Vec<Offset> {
         if dy.abs() <= slop_y {
             steps.push(Offset::new(dx - signed_slop_x, dy - diff_y));
         } else {
-            let diff_y2 = signed_slop_y - diff_y;
-            let diff_x2 = inverse_offset_slope * diff_y2;
-            steps.push(Offset::new(diff_x2, diff_y2));
-            steps.push(Offset::new(dx - diff_x2 - signed_slop_x, dy - signed_slop_y));
+            let rest_y = signed_slop_y - diff_y;
+            let rest_x = inverse_offset_slope * rest_y;
+            steps.push(Offset::new(rest_x, rest_y));
+            steps.push(Offset::new(dx - rest_x - signed_slop_x, dy - signed_slop_y));
         }
         steps
     } else {
@@ -73,10 +73,10 @@ fn drag_steps(offset: Offset, slop_x: f64, slop_y: f64) -> Vec<Offset> {
         if dx.abs() <= slop_x {
             steps.push(Offset::new(dx - diff_x, dy - signed_slop_y));
         } else {
-            let diff_x2 = signed_slop_x - diff_x;
-            let diff_y2 = offset_slope * diff_x2;
-            steps.push(Offset::new(diff_x2, diff_y2));
-            steps.push(Offset::new(dx - signed_slop_x, dy - diff_y2 - signed_slop_y));
+            let rest_x = signed_slop_x - diff_x;
+            let rest_y = offset_slope * rest_x;
+            steps.push(Offset::new(rest_x, rest_y));
+            steps.push(Offset::new(dx - signed_slop_x, dy - rest_y - signed_slop_y));
         }
         steps
     }
@@ -439,7 +439,7 @@ impl WidgetTester {
     /// through paint transforms.
     pub fn center(&self, element: ElementId) -> Option<Offset> {
         let id = self.render_id(element)?;
-        crate::geometry::global_rect(self.owner.render_tree(), id).map(|r| r.center())
+        crate::geometry::global_rect(self.owner.render_tree(), id).map(molt_core::Rect::center)
     }
 
     /// Presses at `position` long enough for a long press (Flutter's long
@@ -511,15 +511,14 @@ impl WidgetTester {
     /// Returns how many callbacks ran.
     pub fn hover_at(&mut self, position: Offset) -> usize {
         let mut ran = 0;
-        let (id, last) = match self.mouse {
-            Some(mouse) => mouse,
-            None => {
-                let id = PointerId(self.next_pointer());
-                let added = PointerEvent::new(PointerEventKind::Added, id, position, self.clock)
-                    .with_device(PointerDeviceKind::Mouse);
-                ran += self.send_pointer_event(added);
-                (id, position)
-            }
+        let (id, last) = if let Some(mouse) = self.mouse {
+            mouse
+        } else {
+            let id = PointerId(self.next_pointer());
+            let added = PointerEvent::new(PointerEventKind::Added, id, position, self.clock)
+                .with_device(PointerDeviceKind::Mouse);
+            ran += self.send_pointer_event(added);
+            (id, position)
         };
         self.mouse = Some((id, position));
         let hover = PointerEvent::new(PointerEventKind::Hover, id, position, self.clock)

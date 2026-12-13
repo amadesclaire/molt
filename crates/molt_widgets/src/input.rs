@@ -57,6 +57,7 @@ pub type GestureHandler = Rc<dyn Fn(&mut EventCx<'_>, &GestureEvent) -> bool>;
 
 /// The raw pointer callbacks of a [`Listener`](crate::Listener).
 #[derive(Clone, Default)]
+#[allow(clippy::struct_field_names)] // Flutter's callback names.
 pub(crate) struct ListenerCallbacks {
     pub(crate) on_pointer_down: Option<PointerEventCallback>,
     pub(crate) on_pointer_move: Option<PointerEventCallback>,

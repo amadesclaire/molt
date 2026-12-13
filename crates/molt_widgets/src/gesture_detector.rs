@@ -31,6 +31,9 @@ use crate::widget::{Children, IntoWidget, RenderMut, RenderObjectWidget, Widget}
 /// A gesture callback with details, such as `on_pan_update`.
 pub type GestureCallback<T> = Rc<dyn Fn(&mut EventCx<'_>, &T)>;
 
+/// How a [`RecognizerFactory`] configures its recognizer.
+type ConfigureFn = dyn Fn(&mut GestureSystem, RecognizerId);
+
 /// Describes one recognizer of a [`RawGestureDetector`]: how to create it,
 /// how to configure it on every update, and how to turn its gestures into
 /// callbacks. Flutter's `GestureRecognizerFactory` plus the callbacks its
@@ -42,7 +45,7 @@ pub type GestureCallback<T> = Rc<dyn Fn(&mut EventCx<'_>, &T)>;
 pub struct RecognizerFactory {
     pub(crate) key: TypeId,
     pub(crate) create: Rc<dyn Fn() -> Box<dyn GestureRecognizer>>,
-    pub(crate) configure: Rc<dyn Fn(&mut GestureSystem, RecognizerId)>,
+    pub(crate) configure: Rc<ConfigureFn>,
     pub(crate) handler: GestureHandler,
 }
 
@@ -139,6 +142,7 @@ impl RenderObjectWidget for RawGestureDetector {
 
 /// Every callback a [`GestureDetector`] can have.
 #[derive(Clone, Default)]
+#[allow(clippy::struct_field_names)] // Flutter's callback names.
 struct GestureCallbacks {
     on_tap_down: Option<GestureCallback<TapDownDetails>>,
     on_tap_up: Option<GestureCallback<TapUpDetails>>,

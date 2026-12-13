@@ -486,6 +486,6 @@ mod tests {
         assert_eq!(PhysicalKey::from_logical(&LogicalKey::Tab), PhysicalKey::TAB);
         assert_eq!(KeyEvent::down(LogicalKey::Space).text.as_deref(), Some(" "));
         assert!(LogicalKey::MetaRight.is_modifier());
-        assert_eq!((Modifiers::SHIFT | Modifiers::ALT).alt(), true);
+        assert!((Modifiers::SHIFT | Modifiers::ALT).alt());
     }
 }
