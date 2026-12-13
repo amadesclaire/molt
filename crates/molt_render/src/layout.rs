@@ -7,6 +7,7 @@
 //! duration of its `perform_layout` and put back afterwards. While it is out,
 //! the context holds the whole tree mutably.
 
+use std::any::Any;
 use std::fmt;
 
 use molt_core::{BoxConstraints, Offset, Size};
@@ -186,13 +187,29 @@ impl LayoutCtx<'_> {
         }
     }
 
-    /// Sets the position of `child` in this node's coordinates.
+    /// Sets the position of `child` in this node's coordinates. A changed
+    /// position marks this node as needing paint.
     pub fn position_child(&mut self, child: RenderId, offset: Offset) {
         if self.check_child(child)
             && let Some(node) = self.tree.tree.get_mut(child)
+            && node.offset != offset
         {
             node.offset = offset;
+            self.tree.mark_needs_paint(self.id);
         }
+    }
+
+    /// The parent data of `child`, if it is a `T`.
+    ///
+    /// `None` if there is none, it is another type, or `child` is not a
+    /// direct child of this node. Unlike the other child methods this one
+    /// does not record an error for a foreign id, so it can borrow `self`
+    /// immutably.
+    pub fn child_parent_data<T: Any>(&self, child: RenderId) -> Option<&T> {
+        if !self.is_child(child) {
+            return None;
+        }
+        self.tree.parent_data(child)
     }
 
     /// The size of `child` from its last layout.
@@ -375,7 +392,12 @@ impl RenderTree {
         let boundary_changed = node.relayout_boundary.is_some_and(|old| old != boundary);
         node.relayout_boundary = Some(boundary);
         node.constraints = Some(constraints);
-        let Some(mut object) = node.object.take() else {
+        // Mark paint before the object is taken out: `mark_needs_paint` may
+        // stop early at a dirty node whose object is out, because such a node
+        // marked all of its ancestors here. Marking on every layout covers a
+        // changed size, and positions the object changes during its layout.
+        self.mark_needs_paint(id);
+        let Some(mut object) = self.tree.get_mut(id).and_then(|n| n.object.take()) else {
             return Size::ZERO;
         };
         if boundary_changed {

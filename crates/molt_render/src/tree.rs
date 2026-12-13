@@ -26,11 +26,32 @@
 //! node it passes, and stops at the first node that is its own boundary. A
 //! node with no recorded boundary is passed through to its parent, so a
 //! cleared record can never stop the walk early.
+//!
+//! # Paint invalidation
+//!
+//! Every node has a `needs_paint` flag, and a node that owns a cached display
+//! list (a repaint boundary, or the node [`RenderTree::flush_paint`] was
+//! called on) keeps it next to the flag. A cache is valid only while its node
+//! is clean.
+//!
+//! [`RenderTree::mark_needs_paint`] marks the node and *every* ancestor up to
+//! the top, not just up to the nearest repaint boundary. The nearest boundary
+//! has to re-record, and each boundary above it embeds the old list by `Arc`,
+//! so each of them has to re-record too. Re-recording an ancestor is cheap:
+//! clean boundaries below it are embedded again by `Arc` without calling
+//! their `paint`. Only the non-boundary nodes on the way are painted again.
+//!
+//! Layout marks paint as well: [`RenderTree::mark_needs_layout`] marks paint,
+//! and so does every node right before it runs `perform_layout`, which
+//! covers size and child offset changes. Tree mutations, `update` and
+//! `set_parent_data` all go through `mark_needs_layout`.
 
 use std::any::Any;
+use std::sync::Arc;
 
 use molt_core::tree::{Tree, TreeError};
 use molt_core::{BoxConstraints, Offset, Size};
+use molt_paint::DisplayList;
 
 use crate::layout::LayoutError;
 use crate::object::RenderObject;
@@ -62,6 +83,16 @@ pub(crate) struct RenderNode {
     pub(crate) needs_layout: bool,
     /// The nearest relayout boundary at or above this node, as of its last layout.
     pub(crate) relayout_boundary: Option<RenderId>,
+    /// What the parent stores about this child slot. Cleared when the node
+    /// leaves its parent.
+    pub(crate) parent_data: Option<Box<dyn Any>>,
+    /// Whether the node's paint output may have changed since it was last
+    /// painted. Starts true.
+    pub(crate) needs_paint: bool,
+    /// The display list this node recorded with its origin at (0, 0), kept
+    /// for repaint boundaries and for the node `flush_paint` was called on.
+    /// Only valid while `needs_paint` is false.
+    pub(crate) paint_cache: Option<Arc<DisplayList>>,
 }
 
 impl RenderNode {
@@ -73,6 +104,9 @@ impl RenderNode {
             constraints: None,
             needs_layout: true,
             relayout_boundary: None,
+            parent_data: None,
+            needs_paint: true,
+            paint_cache: None,
         }
     }
 }
@@ -210,20 +244,125 @@ impl RenderTree {
     }
 
     /// Runs `f` on the object at `id` if it is a `T`, then marks the node as
-    /// needing layout, as a Flutter property setter does.
+    /// needing layout and paint, as a Flutter property setter does.
     ///
     /// Returns false, without calling `f` or marking anything, for a stale id
     /// or a type mismatch.
     pub fn update<T: RenderObject>(&mut self, id: RenderId, f: impl FnOnce(&mut T)) -> bool {
-        let Some(object) = self.tree.get_mut(id).and_then(|n| n.object.as_deref_mut()) else {
+        if !self.modify(id, f) {
+            return false;
+        }
+        self.mark_needs_layout(id);
+        true
+    }
+
+    /// Like [`update`](Self::update), but only marks the node as needing
+    /// paint. For properties that change how a node looks but not its
+    /// layout, such as a color.
+    ///
+    /// Returns false, without calling `f` or marking anything, for a stale id
+    /// or a type mismatch.
+    pub fn update_paint_only<T: RenderObject>(&mut self, id: RenderId, f: impl FnOnce(&mut T)) -> bool {
+        if !self.modify(id, f) {
+            return false;
+        }
+        self.mark_needs_paint(id);
+        true
+    }
+
+    /// Runs `f` on the object at `id` if it is a `T`. Drops the node's cached
+    /// display list if `f` changed whether it is a repaint boundary. The
+    /// caller marks paint, which reaches the parent boundary too.
+    fn modify<T: RenderObject>(&mut self, id: RenderId, f: impl FnOnce(&mut T)) -> bool {
+        let Some(node) = self.tree.get_mut(id) else {
+            return false;
+        };
+        let Some(object) = node.object.as_deref_mut() else {
             return false;
         };
         let Some(object) = (object as &mut dyn Any).downcast_mut::<T>() else {
             return false;
         };
+        let was_boundary = object.is_repaint_boundary();
         f(object);
-        self.mark_needs_layout(id);
+        if object.is_repaint_boundary() != was_boundary {
+            node.paint_cache = None;
+        }
         true
+    }
+
+    /// Whether `id` must be painted again before its paint output is up to
+    /// date. False for a stale id.
+    pub fn needs_paint(&self, id: RenderId) -> bool {
+        self.tree.get(id).is_some_and(|n| n.needs_paint)
+    }
+
+    /// Marks `id` and every ancestor as needing paint, which invalidates the
+    /// cached display list of the nearest repaint boundary and of every
+    /// boundary above it, since each embeds the list below it. A stale id is
+    /// ignored.
+    ///
+    /// Clean repaint boundaries elsewhere keep their lists and are reused by
+    /// [`flush_paint`](Self::flush_paint) without being painted again.
+    pub fn mark_needs_paint(&mut self, id: RenderId) {
+        let mut current = id;
+        loop {
+            let parent = self.tree.parent(current);
+            let Some(node) = self.tree.get_mut(current) else {
+                return;
+            };
+            // A node mid-layout that is already dirty was marked, with all of
+            // its ancestors, right before its `perform_layout` started, and
+            // nothing clears paint flags during layout. So the rest of the
+            // walk would change nothing.
+            if node.needs_paint && node.object.is_none() {
+                return;
+            }
+            node.needs_paint = true;
+            match parent {
+                Some(p) => current = p,
+                None => return,
+            }
+        }
+    }
+
+    /// Stores `data` as the parent data of `child` and marks its parent, if
+    /// any, as needing layout and paint. Replaces any earlier data, of any
+    /// type. Returns false for a stale id.
+    ///
+    /// Parent data belongs to the child's slot in its parent: it is cleared
+    /// when the child leaves its parent ([`detach`](Self::detach),
+    /// [`reparent`](Self::reparent) to another parent, or removal of the
+    /// parent's subtree takes it along). Reordering among the same siblings
+    /// keeps it. Data set on a detached node is kept when it is attached.
+    pub fn set_parent_data<T: Any>(&mut self, child: RenderId, data: T) -> bool {
+        let Some(node) = self.tree.get_mut(child) else {
+            return false;
+        };
+        node.parent_data = Some(Box::new(data));
+        if let Some(parent) = self.tree.parent(child) {
+            self.mark_needs_layout(parent);
+        }
+        true
+    }
+
+    /// The parent data of `child`, if it is a `T`. `None` for a stale id, no
+    /// data, or a type mismatch.
+    pub fn parent_data<T: Any>(&self, child: RenderId) -> Option<&T> {
+        self.tree.get(child)?.parent_data.as_deref()?.downcast_ref::<T>()
+    }
+
+    /// Removes the parent data of `child`. If there was any and the child is
+    /// attached, marks the parent as needing layout and paint.
+    pub fn clear_parent_data(&mut self, child: RenderId) {
+        let had_data = self
+            .tree
+            .get_mut(child)
+            .and_then(|n| n.parent_data.take())
+            .is_some();
+        if had_data && let Some(parent) = self.tree.parent(child) {
+            self.mark_needs_layout(parent);
+        }
     }
 
     /// Marks `id` as the root of the tree.
@@ -294,6 +433,7 @@ impl RenderTree {
     pub fn detach(&mut self, child: RenderId) -> Result<Option<RenderId>, TreeError> {
         let old = self.tree.detach(child)?;
         if let Some(old) = old {
+            self.drop_parent_data(child);
             self.parent_changed(child);
             self.mark_needs_layout(old);
         }
@@ -303,6 +443,9 @@ impl RenderTree {
     /// Moves `child`, with its subtree, to the end of `new_parent`'s children.
     /// Marks the old parent, if any, and the new parent as needing layout.
     ///
+    /// The child's parent data is cleared if it had a different parent
+    /// before. Moving it to the end of its own parent keeps it.
+    ///
     /// # Errors
     ///
     /// Same as [`Tree::reparent`]: [`TreeError::MissingNode`] or
@@ -311,6 +454,9 @@ impl RenderTree {
         let old = self.tree.parent(child);
         self.tree.reparent(child, new_parent)?;
         if let Some(old) = old {
+            if old != new_parent {
+                self.drop_parent_data(child);
+            }
             self.mark_needs_layout(old);
         }
         self.adopted(new_parent, child);
@@ -369,7 +515,13 @@ impl RenderTree {
     /// it was never laid out, or it moved since), nothing is queued and the
     /// subtree waits for the next [`layout`](Self::layout) call. A stale id
     /// is ignored.
+    ///
+    /// Also marks `id` as needing paint (see
+    /// [`mark_needs_paint`](Self::mark_needs_paint)), so painting before the
+    /// next layout reports [`PaintError::NeedsLayout`](crate::PaintError::NeedsLayout)
+    /// instead of returning a stale cached list.
     pub fn mark_needs_layout(&mut self, id: RenderId) {
+        self.mark_needs_paint(id);
         let mut current = id;
         loop {
             let parent = self.tree.parent(current);
@@ -400,6 +552,13 @@ impl RenderTree {
         }
         self.parent_changed(child);
         self.mark_needs_layout(parent);
+    }
+
+    /// Drops the parent data of `id`, which belonged to its old parent slot.
+    fn drop_parent_data(&mut self, id: RenderId) {
+        if let Some(node) = self.tree.get_mut(id) {
+            node.parent_data = None;
+        }
     }
 
     /// Forgets layout state that depended on `id`'s old parent: its offset
