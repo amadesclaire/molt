@@ -3,10 +3,10 @@
 use molt_core::{BoxConstraints, Color, Offset, Rect, Size};
 use molt_paint::Paint;
 
-use crate::layout::LayoutCtx;
-use crate::object::RenderObject;
 use crate::baseline::{BaselineCtx, TextBaseline};
 use crate::intrinsics::IntrinsicCtx;
+use crate::layout::LayoutCtx;
+use crate::object::RenderObject;
 use crate::objects::proxy::{self, proxy_layout};
 use crate::paint::PaintCtx;
 

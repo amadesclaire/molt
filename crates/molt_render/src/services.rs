@@ -68,7 +68,11 @@ mod tests {
         let mut t = RenderTree::new();
         assert_eq!(t.service::<Tally>(), None);
         assert_eq!(t.insert_service(Tally(1)), None);
-        assert_eq!(t.insert_service(Tally(2)), Some(Tally(1)), "replacing returns the old one");
+        assert_eq!(
+            t.insert_service(Tally(2)),
+            Some(Tally(1)),
+            "replacing returns the old one"
+        );
         assert_eq!(t.service::<Tally>(), Some(&Tally(2)));
         if let Some(tally) = t.service_mut::<Tally>() {
             tally.0 += 1;
@@ -165,7 +169,11 @@ mod tests {
         assert_eq!(t.service::<Tally>(), Some(&Tally(32)));
         // Cached: no more counting.
         assert_eq!(t.min_intrinsic_width(root, 5.0), 2.0);
-        assert_eq!(t.min_intrinsic_width(child, 1.0), 1.0, "cached from the layout pass");
+        assert_eq!(
+            t.min_intrinsic_width(child, 1.0),
+            1.0,
+            "cached from the layout pass"
+        );
         assert_eq!(t.service::<Tally>(), Some(&Tally(32)));
         assert_eq!(t.services.len(), 1);
     }

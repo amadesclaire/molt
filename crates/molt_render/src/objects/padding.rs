@@ -179,4 +179,48 @@ mod tests {
         );
         assert_eq!(t.size(c), Some(Size::ZERO));
     }
+
+    fn intrinsics(t: &mut RenderTree, id: RenderId, arg: f64) -> [f64; 4] {
+        [
+            t.min_intrinsic_width(id, arg),
+            t.max_intrinsic_width(id, arg),
+            t.min_intrinsic_height(id, arg),
+            t.max_intrinsic_height(id, arg),
+        ]
+    }
+
+    #[test]
+    fn intrinsics_add_the_padding() {
+        let mut t = RenderTree::new();
+        let pad = EdgeInsets::ltrb(1.0, 2.0, 3.0, 4.0);
+        let (lone, _) = padded(&mut t, pad, None);
+        assert_eq!(intrinsics(&mut t, lone, 50.0), [4.0, 4.0, 6.0, 6.0]);
+
+        // Ten words 10 wide, lines 5 tall.
+        let p = t.insert(RenderPadding::new(pad));
+        let c = t.insert(crate::test_support::TextLike::new(10.0, 10.0, 5.0));
+        t.append_child(p, c).unwrap();
+        assert_eq!(t.min_intrinsic_width(p, 50.0), 14.0);
+        assert_eq!(t.max_intrinsic_width(p, f64::INFINITY), 104.0);
+        // 34 wide leaves 30 for the child: 3 words a line, 4 lines.
+        assert_eq!(t.min_intrinsic_height(p, 34.0), 26.0);
+        // The child's width is clamped at zero: 1 word a line, 10 lines.
+        assert_eq!(t.max_intrinsic_height(p, 2.0), 56.0);
+        assert_eq!(t.max_intrinsic_height(p, f64::INFINITY), 11.0);
+    }
+
+    #[test]
+    fn baseline_adds_the_child_offset() {
+        use crate::TextBaseline::Alphabetic;
+        let mut t = RenderTree::new();
+        let p = t.insert(RenderPadding::new(EdgeInsets::ltrb(1.0, 2.0, 3.0, 4.0)));
+        let c = t.insert(crate::test_support::TextLike::new(10.0, 1.0, 5.0).with_baseline(4.0));
+        t.append_child(p, c).unwrap();
+        assert_eq!(t.distance_to_baseline(p, Alphabetic), None, "not laid out yet");
+        t.layout(p, BoxConstraints::UNBOUNDED).unwrap();
+        assert_eq!(t.distance_to_baseline(p, Alphabetic), Some(6.0));
+        let (lone, _) = padded(&mut t, EdgeInsets::all(3.0), None);
+        t.layout(lone, BoxConstraints::UNBOUNDED).unwrap();
+        assert_eq!(t.distance_to_baseline(lone, Alphabetic), None);
+    }
 }

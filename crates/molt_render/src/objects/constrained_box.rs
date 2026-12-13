@@ -216,4 +216,53 @@ mod tests {
         let size = t.layout(nan, outer).unwrap();
         assert!(size.is_finite() && outer.is_satisfied_by(size));
     }
+
+    fn intrinsics(t: &mut RenderTree, extra: BoxConstraints, with_child: bool, arg: f64) -> [f64; 4] {
+        let b = t.insert(RenderConstrainedBox::new(extra));
+        if with_child {
+            // Ten words 10 wide, lines 5 tall.
+            let c = t.insert(crate::test_support::TextLike::new(10.0, 10.0, 5.0));
+            t.append_child(b, c).unwrap();
+        }
+        [
+            t.min_intrinsic_width(b, arg),
+            t.max_intrinsic_width(b, arg),
+            t.min_intrinsic_height(b, arg),
+            t.max_intrinsic_height(b, arg),
+        ]
+    }
+
+    #[test]
+    fn intrinsics_follow_flutter() {
+        let mut t = RenderTree::new();
+        // A bounded tight width answers alone; heights come from the child at
+        // the same width (25: 2 words a line, 5 lines).
+        assert_eq!(
+            intrinsics(&mut t, BoxConstraints::tight_for(Some(50.0), None), true, 25.0),
+            [50.0, 50.0, 25.0, 25.0]
+        );
+        // Loose extra constraints clamp the child's answers.
+        assert_eq!(
+            intrinsics(&mut t, BoxConstraints::new(20.0, 40.0, 0.0, 12.0), true, 25.0),
+            [20.0, 40.0, 12.0, 12.0]
+        );
+        assert_eq!(
+            intrinsics(&mut t, BoxConstraints::new(20.0, 40.0, 0.0, 12.0), true, 100.0),
+            [20.0, 40.0, 5.0, 5.0]
+        );
+        // An infinite minimum width leaves the child's widths unclamped.
+        assert_eq!(
+            intrinsics(&mut t, BoxConstraints::expand(None, Some(30.0)), true, 25.0),
+            [10.0, 100.0, 30.0, 30.0]
+        );
+        assert_eq!(
+            intrinsics(&mut t, BoxConstraints::expand(None, None), false, 25.0),
+            [0.0, 0.0, 0.0, 0.0]
+        );
+        // Without a child, zero clamped into the extra constraints.
+        assert_eq!(
+            intrinsics(&mut t, BoxConstraints::new(5.0, 15.0, 7.0, 9.0), false, 25.0),
+            [5.0, 5.0, 7.0, 7.0]
+        );
+    }
 }

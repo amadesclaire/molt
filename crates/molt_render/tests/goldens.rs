@@ -1,0 +1,369 @@
+//! Golden images of real render trees: layout, paint, encode with
+//! `molt_vello` and render on the GPU. Run with `UPDATE_GOLDENS=1` to
+//! regenerate them.
+
+use std::f64::consts::FRAC_PI_4;
+use std::fmt::Debug;
+
+use molt_core::{
+    Affine, Alignment, BorderRadius, BoxConstraints, BoxFit, Clip, Color, EdgeInsets, Offset, Size,
+};
+use molt_harness::{assert_golden, render_scene_to_rgba};
+use molt_paint::{Border, BorderSide, BoxDecoration, BoxShadow, BoxShape, Path};
+use molt_render::{
+    RenderClipOval, RenderClipPath, RenderClipRRect, RenderClipRect, RenderColoredBox, RenderConstrainedBox,
+    RenderConstrainedOverflowBox, RenderDecoratedBox, RenderFittedBox, RenderId, RenderObject, RenderOpacity,
+    RenderPadding, RenderPositionedBox, RenderStack, RenderTransform, RenderTree, StackParentData,
+};
+
+/// Width and height of every image.
+const SIZE: u32 = 200;
+
+const PALE: Color = Color::from_rgba8(230, 230, 240, 255);
+const TEAL: Color = Color::from_rgba8(0, 128, 128, 255);
+const ORANGE: Color = Color::from_rgba8(255, 140, 0, 255);
+const YELLOW: Color = Color::from_rgba8(255, 230, 120, 255);
+const GREEN: Color = Color::from_rgba8(0, 160, 0, 255);
+
+/// Unwraps a result, panicking with the error. Clippy only allows
+/// `unwrap` inside `#[test]` functions, and these are helpers.
+fn ok<T, E: Debug>(result: Result<T, E>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("{error:?}"),
+    }
+}
+
+/// A small builder over a render tree.
+struct Builder {
+    tree: RenderTree,
+}
+
+impl Builder {
+    fn new() -> Self {
+        Self {
+            tree: RenderTree::new(),
+        }
+    }
+
+    /// Inserts `object` with `children`, in order.
+    fn node(&mut self, object: impl RenderObject, children: &[RenderId]) -> RenderId {
+        let id = self.tree.insert(object);
+        for &child in children {
+            ok(self.tree.append_child(id, child));
+        }
+        id
+    }
+
+    /// A box of exactly `width` x `height` around `child`.
+    fn sized(&mut self, width: f64, height: f64, child: RenderId) -> RenderId {
+        self.node(
+            RenderConstrainedBox::new(BoxConstraints::tight(Size::new(width, height))),
+            &[child],
+        )
+    }
+
+    /// A solid `width` x `height` box of `color`.
+    fn swatch(&mut self, width: f64, height: f64, color: Color) -> RenderId {
+        let fill = self.node(RenderColoredBox::new(color), &[]);
+        self.sized(width, height, fill)
+    }
+
+    /// `child` centered on a pale background filling the image.
+    fn scene(&mut self, child: RenderId) -> RenderId {
+        let center = self.node(RenderPositionedBox::center(), &[child]);
+        self.node(RenderColoredBox::new(PALE), &[center])
+    }
+
+    /// Lays out `root` at the image size, paints it and renders it.
+    fn render(mut self, root: RenderId) -> Vec<u8> {
+        let size = f64::from(SIZE);
+        ok(self
+            .tree
+            .layout(root, BoxConstraints::tight(Size::new(size, size))));
+        let list = ok(self.tree.paint(root));
+        let mut scene = vello::Scene::new();
+        molt_vello::encode(&list, &mut scene, Affine::IDENTITY);
+        render_scene_to_rgba(&scene, SIZE, SIZE)
+    }
+}
+
+/// A `width` x `height` decorated box centered on the pale background.
+fn decorated_scene(width: f64, height: f64, object: RenderDecoratedBox) -> Vec<u8> {
+    let mut b = Builder::new();
+    let deco = b.node(object, &[]);
+    let sized = b.sized(width, height, deco);
+    let root = b.scene(sized);
+    b.render(root)
+}
+
+#[test]
+fn decorated_box_color_radius_border() {
+    let deco = BoxDecoration::new()
+        .with_color(TEAL)
+        .with_border_radius(BorderRadius::circular(24.0))
+        .with_border(Border::all(BorderSide::new(Color::BLACK, 6.0)));
+    let rgba = decorated_scene(140.0, 100.0, RenderDecoratedBox::background(deco));
+    assert_golden!("objects/decorated_box_color_radius_border", rgba, SIZE, SIZE);
+}
+
+#[test]
+fn decorated_box_non_uniform_border() {
+    let border = Border::all(BorderSide::new(Color::RED, 4.0))
+        .with_right(BorderSide::new(GREEN, 12.0))
+        .with_bottom(BorderSide::new(Color::BLUE, 20.0))
+        .with_left(BorderSide::new(ORANGE, 2.0));
+    let deco = BoxDecoration::new().with_color(YELLOW).with_border(border);
+    let rgba = decorated_scene(140.0, 100.0, RenderDecoratedBox::background(deco));
+    assert_golden!("objects/decorated_box_non_uniform_border", rgba, SIZE, SIZE);
+}
+
+#[test]
+fn decorated_box_circle() {
+    // A 160 x 110 box holds a circle of diameter 110.
+    let deco = BoxDecoration::new()
+        .with_color(ORANGE)
+        .with_shape(BoxShape::Circle)
+        .with_border(Border::all(BorderSide::new(Color::BLACK, 5.0)));
+    let rgba = decorated_scene(160.0, 110.0, RenderDecoratedBox::background(deco));
+    assert_golden!("objects/decorated_box_circle", rgba, SIZE, SIZE);
+}
+
+#[test]
+fn decorated_box_shadow() {
+    // A hard shadow down-right and a blurred (approximated) one up-left.
+    let deco = BoxDecoration::new()
+        .with_color(Color::WHITE)
+        .with_border_radius(BorderRadius::circular(12.0))
+        .with_shadow(BoxShadow::new(
+            Color::from_rgba8(0, 0, 0, 160),
+            Offset::new(10.0, 10.0),
+            0.0,
+            0.0,
+        ))
+        .with_shadow(BoxShadow::new(
+            Color::from_rgba8(0, 0, 255, 200),
+            Offset::new(-8.0, -8.0),
+            12.0,
+            2.0,
+        ));
+    let rgba = decorated_scene(110.0, 90.0, RenderDecoratedBox::background(deco));
+    assert_golden!("objects/decorated_box_shadow", rgba, SIZE, SIZE);
+}
+
+#[test]
+fn decorated_box_foreground() {
+    // A thick border in front of a child that fills the box. As a background
+    // the child would hide it.
+    let mut b = Builder::new();
+    let child = b.node(RenderColoredBox::new(TEAL), &[]);
+    let deco = b.node(
+        RenderDecoratedBox::foreground(BoxDecoration::new().with_border(Border::all(BorderSide::new(
+            Color::from_rgba8(255, 0, 0, 180),
+            16.0,
+        )))),
+        &[child],
+    );
+    let sized = b.sized(120.0, 120.0, deco);
+    let root = b.scene(sized);
+    assert_golden!("objects/decorated_box_foreground", b.render(root), SIZE, SIZE);
+}
+
+/// A 140 x 100 `clip` around a 180 x 180 orange child with a teal stripe
+/// across it, which would overflow the clip on every side.
+fn clip_scene(clip: impl RenderObject) -> Vec<u8> {
+    let mut b = Builder::new();
+    let stripe = b.swatch(180.0, 30.0, TEAL);
+    let stripe_center = b.node(RenderPositionedBox::center(), &[stripe]);
+    let fill = b.node(RenderColoredBox::new(ORANGE), &[stripe_center]);
+    let big = b.sized(180.0, 180.0, fill);
+    let overflow = b.node(
+        RenderConstrainedOverflowBox::new()
+            .with_width(Some(180.0), Some(180.0))
+            .with_height(Some(180.0), Some(180.0)),
+        &[big],
+    );
+    let clipped = b.node(clip, &[overflow]);
+    let sized = b.sized(140.0, 100.0, clipped);
+    let root = b.scene(sized);
+    b.render(root)
+}
+
+#[test]
+fn clip_rect() {
+    assert_golden!(
+        "objects/clip_rect",
+        clip_scene(RenderClipRect::default()),
+        SIZE,
+        SIZE
+    );
+}
+
+#[test]
+fn clip_rrect() {
+    let clip = RenderClipRRect::new(BorderRadius::circular(30.0), Clip::AntiAlias);
+    assert_golden!("objects/clip_rrect", clip_scene(clip), SIZE, SIZE);
+}
+
+#[test]
+fn clip_oval() {
+    assert_golden!(
+        "objects/clip_oval",
+        clip_scene(RenderClipOval::default()),
+        SIZE,
+        SIZE
+    );
+}
+
+#[test]
+fn clip_path() {
+    // A triangle pointing up, with its apex at the middle of the top edge.
+    let triangle = |size: Size| {
+        let mut p = Path::new();
+        p.move_to(Offset::new(size.width / 2.0, 0.0))
+            .line_to(Offset::new(size.width, size.height))
+            .line_to(Offset::new(0.0, size.height))
+            .close();
+        p
+    };
+    let clip = RenderClipPath::new(triangle, Clip::AntiAlias);
+    assert_golden!("objects/clip_path", clip_scene(clip), SIZE, SIZE);
+}
+
+#[test]
+fn opacity_group() {
+    // Two overlapping squares at half opacity as a group: where they overlap
+    // only the top (blue) one shows, faded, with no red showing through.
+    let mut b = Builder::new();
+    let red = b.swatch(90.0, 90.0, Color::RED);
+    let blue = b.swatch(90.0, 90.0, Color::BLUE);
+    let stack = b.node(RenderStack::default(), &[red, blue]);
+    let place = |b: &mut Builder, id, left, top| {
+        b.tree.set_parent_data(
+            id,
+            StackParentData {
+                left: Some(left),
+                top: Some(top),
+                ..StackParentData::default()
+            },
+        );
+    };
+    place(&mut b, red, 0.0, 0.0);
+    place(&mut b, blue, 50.0, 50.0);
+    let sized = b.sized(140.0, 140.0, stack);
+    let faded = b.node(RenderOpacity::new(0.5), &[sized]);
+    let root = b.scene(faded);
+    assert_golden!("objects/opacity_group", b.render(root), SIZE, SIZE);
+}
+
+/// A 100 x 100 box with a thick top border, so its orientation shows,
+/// transformed by `transform` about its center.
+fn transform_scene(transform: Affine) -> Vec<u8> {
+    let mut b = Builder::new();
+    let deco = b.node(
+        RenderDecoratedBox::background(BoxDecoration::new().with_color(TEAL).with_border(
+            Border::all(BorderSide::new(Color::BLACK, 2.0)).with_top(BorderSide::new(Color::RED, 20.0)),
+        )),
+        &[],
+    );
+    let sized = b.sized(100.0, 100.0, deco);
+    let transformed = b.node(
+        RenderTransform::new(transform).with_alignment(Alignment::CENTER),
+        &[sized],
+    );
+    let root = b.scene(transformed);
+    b.render(root)
+}
+
+#[test]
+fn transform_rotate_about_center() {
+    let rgba = transform_scene(Affine::rotate(FRAC_PI_4));
+    assert_golden!("objects/transform_rotate", rgba, SIZE, SIZE);
+}
+
+#[test]
+fn transform_scale_about_center() {
+    let rgba = transform_scene(Affine::scale(1.6, 0.6));
+    assert_golden!("objects/transform_scale", rgba, SIZE, SIZE);
+}
+
+/// A 60 x 30 bordered child fitted into a 160 x 100 yellow box.
+fn fitted_scene(fit: BoxFit) -> Vec<u8> {
+    let mut b = Builder::new();
+    let dot = b.node(
+        RenderDecoratedBox::background(
+            BoxDecoration::new()
+                .with_color(ORANGE)
+                .with_shape(BoxShape::Circle),
+        ),
+        &[],
+    );
+    let dot = b.sized(16.0, 16.0, dot);
+    let dot = b.node(RenderPositionedBox::center(), &[dot]);
+    let deco = b.node(
+        RenderDecoratedBox::background(
+            BoxDecoration::new()
+                .with_color(TEAL)
+                .with_border(Border::all(BorderSide::new(Color::BLACK, 4.0))),
+        ),
+        &[dot],
+    );
+    let child = b.sized(60.0, 30.0, deco);
+    let fitted = b.node(
+        RenderFittedBox::new(fit, Alignment::CENTER, Clip::HardEdge),
+        &[child],
+    );
+    let sized = b.sized(160.0, 100.0, fitted);
+    let back = b.node(RenderColoredBox::new(YELLOW), &[sized]);
+    let root = b.scene(back);
+    b.render(root)
+}
+
+#[test]
+fn fitted_box_contain() {
+    assert_golden!(
+        "objects/fitted_box_contain",
+        fitted_scene(BoxFit::Contain),
+        SIZE,
+        SIZE
+    );
+}
+
+#[test]
+fn fitted_box_cover() {
+    assert_golden!(
+        "objects/fitted_box_cover",
+        fitted_scene(BoxFit::Cover),
+        SIZE,
+        SIZE
+    );
+}
+
+#[test]
+fn composition() {
+    // Colored box > align (bottom right) > decorated box > padding > swatch.
+    let mut b = Builder::new();
+    let swatch = b.swatch(70.0, 40.0, TEAL);
+    let padded = b.node(
+        RenderPadding::new(EdgeInsets::ltrb(16.0, 12.0, 16.0, 12.0)),
+        &[swatch],
+    );
+    let card = b.node(
+        RenderDecoratedBox::background(
+            BoxDecoration::new()
+                .with_color(Color::WHITE)
+                .with_border_radius(BorderRadius::circular(10.0))
+                .with_border(Border::all(BorderSide::new(ORANGE, 3.0)))
+                .with_shadow(BoxShadow::new(
+                    Color::from_rgba8(0, 0, 0, 90),
+                    Offset::new(4.0, 6.0),
+                    0.0,
+                    0.0,
+                )),
+        ),
+        &[padded],
+    );
+    let align = b.node(RenderPositionedBox::new(Alignment::new(0.6, 0.6)), &[card]);
+    let root = b.node(RenderColoredBox::new(PALE), &[align]);
+    assert_golden!("objects/composition", b.render(root), SIZE, SIZE);
+}

@@ -115,7 +115,12 @@ pub(crate) fn run_query(tree: &mut RenderTree, id: RenderId, query: IntrinsicQue
 
 /// The answer for `id`: cached in the node, computed earlier in this pass,
 /// or computed now. Zero for a stale id or a node whose object is out.
-fn answer(tree: &RenderTree, pass: &mut IntrinsicPass, id: RenderId, query: IntrinsicQuery) -> IntrinsicAnswer {
+fn answer(
+    tree: &RenderTree,
+    pass: &mut IntrinsicPass,
+    id: RenderId,
+    query: IntrinsicQuery,
+) -> IntrinsicAnswer {
     let query = match query {
         IntrinsicQuery::DryLayout(c) if !c.is_normalized() => IntrinsicQuery::DryLayout(c.normalize()),
         q => q,
@@ -234,31 +239,36 @@ impl<'a> IntrinsicCtx<'a> {
     /// The smallest width `child` can take at `height` without failing to
     /// paint its content. Zero if `child` is not a child.
     pub fn child_min_intrinsic_width(&mut self, child: RenderId, height: f64) -> f64 {
-        self.child_answer(child, IntrinsicQuery::MinWidth(height)).extent()
+        self.child_answer(child, IntrinsicQuery::MinWidth(height))
+            .extent()
     }
 
     /// The width beyond which more width does not shrink `child`'s height at
     /// `height`. Zero if `child` is not a child.
     pub fn child_max_intrinsic_width(&mut self, child: RenderId, height: f64) -> f64 {
-        self.child_answer(child, IntrinsicQuery::MaxWidth(height)).extent()
+        self.child_answer(child, IntrinsicQuery::MaxWidth(height))
+            .extent()
     }
 
     /// The smallest height `child` can take at `width`. Zero if `child` is
     /// not a child.
     pub fn child_min_intrinsic_height(&mut self, child: RenderId, width: f64) -> f64 {
-        self.child_answer(child, IntrinsicQuery::MinHeight(width)).extent()
+        self.child_answer(child, IntrinsicQuery::MinHeight(width))
+            .extent()
     }
 
     /// The height beyond which more height does not help `child` at
     /// `width`. Zero if `child` is not a child.
     pub fn child_max_intrinsic_height(&mut self, child: RenderId, width: f64) -> f64 {
-        self.child_answer(child, IntrinsicQuery::MaxHeight(width)).extent()
+        self.child_answer(child, IntrinsicQuery::MaxHeight(width))
+            .extent()
     }
 
     /// The size `child` would take if laid out with `constraints`, without
     /// laying it out. Zero if `child` is not a child.
     pub fn child_dry_layout(&mut self, child: RenderId, constraints: BoxConstraints) -> Size {
-        self.child_answer(child, IntrinsicQuery::DryLayout(constraints)).size()
+        self.child_answer(child, IntrinsicQuery::DryLayout(constraints))
+            .size()
     }
 
     fn child_answer(&mut self, child: RenderId, query: IntrinsicQuery) -> IntrinsicAnswer {
@@ -393,7 +403,11 @@ mod tests {
         assert_eq!(t.min_intrinsic_height(pad, 32.0), 22.0);
         assert_eq!(computes.get(), 1);
         assert_eq!(t.min_intrinsic_height(pad, 32.0), 22.0);
-        assert_eq!(t.min_intrinsic_height(leaf, 30.0), 20.0, "the child's answer was cached too");
+        assert_eq!(
+            t.min_intrinsic_height(leaf, 30.0),
+            20.0,
+            "the child's answer was cached too"
+        );
         assert_eq!(computes.get(), 1);
         // Another argument or another kind is another entry.
         assert_eq!(t.min_intrinsic_height(pad, 52.0), 12.0);
@@ -458,7 +472,10 @@ mod tests {
         assert_eq!(t.size(leaf), Some(Size::new(30.0, 10.0)));
 
         // Without cached intrinsics a boundary stops the walk as before.
-        let plain = t.insert(crate::test_support::Wrapper::tight(Size::new(30.0, 30.0), counter()));
+        let plain = t.insert(crate::test_support::Wrapper::tight(
+            Size::new(30.0, 30.0),
+            counter(),
+        ));
         let inner = t.insert(text());
         t.append_child(plain, inner).unwrap();
         t.layout(plain, BoxConstraints::UNBOUNDED).unwrap();
@@ -490,7 +507,10 @@ mod tests {
         let asker = t.insert(Asker { foreign });
         assert_eq!(
             t.layout(asker, BoxConstraints::UNBOUNDED),
-            Err(LayoutError::NotAChild { parent: asker, child: foreign })
+            Err(LayoutError::NotAChild {
+                parent: asker,
+                child: foreign
+            })
         );
         assert!(t.tree.get(foreign).is_some_and(|n| n.intrinsic_cache.is_empty()));
     }
@@ -515,7 +535,13 @@ mod tests {
                 while let Some(c) = next {
                     let scale = ctx.child_parent_data::<f64>(c).copied().unwrap_or(1.0);
                     sum += scale * ctx.child_max_intrinsic_width(c, height);
-                    assert_eq!(ctx.prev_sibling(c), ids.iter().position(|&i| i == c).and_then(|i| i.checked_sub(1)).map(|i| ids[i]));
+                    assert_eq!(
+                        ctx.prev_sibling(c),
+                        ids.iter()
+                            .position(|&i| i == c)
+                            .and_then(|i| i.checked_sub(1))
+                            .map(|i| ids[i])
+                    );
                     next = ctx.next_sibling(c);
                 }
                 assert_eq!(ctx.id(), ctx.tree.parent(ids[0]).unwrap_or(ctx.id()));
@@ -541,7 +567,14 @@ mod tests {
             let before = layout_snapshot(t);
             let dry = t.dry_layout(root, c);
             assert_eq!(layout_snapshot(t), before, "dry layout changed layout state");
-            assert_eq!(t.layout(root, c), Ok(dry), "dry and real layout disagree for {c:?}");
+            // Invalid extra constraints are reported, then laid out normalized.
+            if let Err(error) = t.layout(root, c) {
+                assert!(
+                    matches!(error, LayoutError::ConstraintsNotNormalized { .. }),
+                    "{error}"
+                );
+            }
+            assert_eq!(t.size(root), Some(dry), "dry and real layout disagree for {c:?}");
         }
     }
 
@@ -558,10 +591,19 @@ mod tests {
         let objects: Vec<Box<dyn RenderObject>> = vec![
             Box::new(RenderPadding::new(EdgeInsets::ltrb(1.0, 2.0, 3.0, 4.0))),
             Box::new(RenderPadding::new(EdgeInsets::all(30.0))),
-            Box::new(RenderConstrainedBox::new(BoxConstraints::tight(Size::new(50.0, 20.0)))),
-            Box::new(RenderConstrainedBox::new(BoxConstraints::new(30.0, 60.0, 0.0, 25.0))),
-            Box::new(RenderConstrainedBox::new(BoxConstraints::expand(None, Some(40.0)))),
-            Box::new(RenderConstrainedBox::new(BoxConstraints::new(30.0, 10.0, 0.0, 10.0))),
+            Box::new(RenderConstrainedBox::new(BoxConstraints::tight(Size::new(
+                50.0, 20.0,
+            )))),
+            Box::new(RenderConstrainedBox::new(BoxConstraints::new(
+                30.0, 60.0, 0.0, 25.0,
+            ))),
+            Box::new(RenderConstrainedBox::new(BoxConstraints::expand(
+                None,
+                Some(40.0),
+            ))),
+            Box::new(RenderConstrainedBox::new(BoxConstraints::new(
+                30.0, 10.0, 0.0, 10.0,
+            ))),
             Box::new(RenderColoredBox::new(Color::RED)),
             Box::new(RenderRepaintBoundary::new()),
             Box::new(RenderIntrinsicWidth::new(None, None)),

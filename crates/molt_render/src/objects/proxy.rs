@@ -3,7 +3,7 @@
 //!
 //! A proxy object implements the protocol methods by calling these:
 //!
-//! ```ignore
+//! ```text
 //! fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
 //!     proxy_min_intrinsic_width(ctx, height)
 //! }

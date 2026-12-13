@@ -4,6 +4,7 @@ use std::fmt::Write;
 
 use molt_core::BoxConstraints;
 
+use crate::object::RenderObject;
 use crate::tree::{RenderId, RenderTree};
 
 /// `name` without its module path. Generic arguments keep theirs.
@@ -78,7 +79,11 @@ impl RenderTree {
             if node.relayout_boundary == Some(id) {
                 flags.push("relayout-boundary");
             }
-            if node.object.as_deref().is_some_and(|o| o.is_repaint_boundary()) {
+            if node
+                .object
+                .as_deref()
+                .is_some_and(RenderObject::is_repaint_boundary)
+            {
                 flags.push("repaint-boundary");
             }
             let _ = write!(
@@ -101,11 +106,52 @@ impl RenderTree {
 
 #[cfg(test)]
 mod tests {
+    use molt_core::{EdgeInsets, Size};
+
     use super::*;
+    use crate::test_support::TextLike;
+    use crate::{RenderPadding, RenderRepaintBoundary};
+
+    #[test]
+    fn dumps_an_indented_tree() {
+        let mut t = RenderTree::new();
+        let root = t.insert(RenderRepaintBoundary::new());
+        let pad = t.insert(RenderPadding::new(EdgeInsets::ltrb(1.0, 2.0, 3.0, 4.0)));
+        let leaf = t.insert(TextLike::new(10.0, 1.0, 20.0));
+        // The boundary only lays out its first child, so this one never is.
+        let extra = t.insert(TextLike::new(10.0, 1.0, 20.0));
+        t.append_child(root, pad).unwrap();
+        t.append_child(pad, leaf).unwrap();
+        t.append_child(root, extra).unwrap();
+        t.layout(root, BoxConstraints::loose(Size::new(100.0, 100.0)))
+            .unwrap();
+        assert_eq!(
+            t.debug_dump(root),
+            "RenderRepaintBoundary size=14x26 offset=(0, 0) constraints=(0<=w<=100, 0<=h<=100) \
+             [needs-paint, relayout-boundary, repaint-boundary]\n  \
+             RenderPadding size=14x26 offset=(0, 0) constraints=(0<=w<=100, 0<=h<=100) [needs-paint]\n    \
+             TextLike size=10x20 offset=(1, 2) constraints=(0<=w<=96, 0<=h<=94) [needs-paint]\n  \
+             TextLike size=- offset=(0, 0) constraints=- [needs-layout, needs-paint]\n"
+        );
+
+        let lone = t.insert(TextLike::new(1.0, 1.0, 1.0));
+        t.layout(lone, BoxConstraints::tight(Size::new(5.5, 6.0)))
+            .unwrap();
+        t.flush_paint(lone).unwrap();
+        assert_eq!(
+            t.debug_dump(lone),
+            "TextLike size=5.5x6 offset=(0, 0) constraints=(w=5.5, h=6) [relayout-boundary]\n"
+        );
+        t.remove_subtree(lone).unwrap();
+        assert_eq!(t.debug_dump(lone), "");
+    }
 
     #[test]
     fn short_names() {
-        assert_eq!(short_name("molt_render::objects::padding::RenderPadding"), "RenderPadding");
+        assert_eq!(
+            short_name("molt_render::objects::padding::RenderPadding"),
+            "RenderPadding"
+        );
         assert_eq!(short_name("Plain"), "Plain");
         assert_eq!(short_name("a::b::Gen<c::D>"), "Gen<c::D>");
     }
