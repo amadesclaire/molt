@@ -7,6 +7,7 @@
 
 use molt_core::{Offset, Size};
 
+use crate::sliver::{SliverConstraints, SliverGeometry};
 use crate::tree::{RenderId, RenderTree};
 
 /// One node on a hit test path.
@@ -107,9 +108,41 @@ impl<'a> HitTestCtx<'a> {
         }
     }
 
+    /// The parent data of `child`, if it is a `T` and `child` is a child.
+    pub fn child_parent_data<T: std::any::Any>(&self, child: RenderId) -> Option<&'a T> {
+        if !self.is_child(child) {
+            return None;
+        }
+        self.tree.parent_data(child)
+    }
+
+    /// The constraints of this node's last sliver layout. `None` for a box.
+    pub fn sliver_constraints(&self) -> Option<SliverConstraints> {
+        self.tree.sliver_constraints(self.id)
+    }
+
+    /// The geometry of this node's last sliver layout. `None` for a box.
+    pub fn sliver_geometry(&self) -> Option<SliverGeometry> {
+        self.tree.sliver_geometry(self.id)
+    }
+
+    /// The geometry of the sliver `child` from its last layout. `None` if it
+    /// is not a sliver or not a child.
+    pub fn child_sliver_geometry(&self, child: RenderId) -> Option<SliverGeometry> {
+        if self.is_child(child) {
+            self.tree.sliver_geometry(child)
+        } else {
+            None
+        }
+    }
+
     /// Hit tests `child` at `position`, given in the child's coordinates.
     /// Returns whether it was hit. False, testing nothing, if `child` is not
     /// a live direct child.
+    ///
+    /// For a sliver child `position` is physical, relative to the top-left
+    /// corner of the region it paints, and the tree converts it to main and
+    /// cross axis positions for [`RenderObject::hit_test_sliver`](crate::RenderObject::hit_test_sliver).
     pub fn hit_test_child(&mut self, child: RenderId, position: Offset) -> bool {
         if !self.is_child(child) {
             return false;
@@ -155,14 +188,21 @@ fn hit_test_node(tree: &RenderTree, session: &mut HitTestSession, id: RenderId, 
     let Some(node) = tree.tree.get(id) else {
         return false;
     };
-    if node.needs_layout || node.constraints.is_none() {
+    if node.needs_layout || !node.has_layout() {
         session.stale = true;
         return false;
     }
     let Some(object) = node.object.as_deref() else {
         return false;
     };
-    object.hit_test(&mut HitTestCtx { tree, session, id }, position)
+    let mut ctx = HitTestCtx { tree, session, id };
+    match node.sliver_constraints {
+        Some(constraints) => {
+            let (main, cross) = constraints.sliver_position(node.sliver_geometry.paint_extent, position);
+            object.hit_test_sliver(&mut ctx, main, cross)
+        }
+        None => object.hit_test(&mut ctx, position),
+    }
 }
 
 impl RenderTree {

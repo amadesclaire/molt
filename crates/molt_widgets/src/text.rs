@@ -10,7 +10,9 @@
 
 use molt_core::{Alignment, AlignmentDirectional, EdgeInsetsDirectional, TextDirection};
 use molt_render::{RenderPadding, RenderPositionedBox};
-use molt_text::{ParagraphConfig, RenderParagraph, RenderParagraphChange, TextAlign, TextOverflow, TextSpan, TextStyle};
+use molt_text::{
+    ParagraphConfig, RenderParagraph, RenderParagraphChange, TextAlign, TextOverflow, TextSpan, TextStyle,
+};
 
 use crate::basic::Positioned;
 use crate::context::BuildCx;
@@ -170,9 +172,7 @@ impl DefaultTextStyle {
     /// The defaults of the nearest enclosing `DefaultTextStyle`, registering
     /// a dependency, or [`DefaultTextStyleData::default`] when there is none.
     pub fn of(cx: &mut BuildCx<'_>) -> DefaultTextStyleData {
-        cx.depend_on::<Self>()
-            .map(|d| d.data.clone())
-            .unwrap_or_default()
+        cx.depend_on::<Self>().map(|d| d.data.clone()).unwrap_or_default()
     }
 }
 

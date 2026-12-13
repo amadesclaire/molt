@@ -13,6 +13,7 @@ use std::fmt;
 use molt_core::{BoxConstraints, Offset, Size};
 
 use crate::baseline::TextBaseline;
+use crate::sliver::{LayoutProtocol, SliverConstraints, SliverGeometry};
 use crate::tree::{RenderId, RenderTree};
 
 /// A broken rule of the layout protocol.
@@ -68,6 +69,35 @@ pub enum LayoutError {
     /// meaning it is in the middle of its own layout. It keeps its previous
     /// size.
     Reentrant(RenderId),
+    /// A node was laid out with a protocol it does not speak: a box object
+    /// asked for a sliver geometry, or a sliver asked for a box size. It
+    /// returned zero geometry or the smallest allowed size.
+    WrongProtocol {
+        /// The node that was misused.
+        id: RenderId,
+        /// The protocol the node speaks.
+        expected: LayoutProtocol,
+    },
+    /// A sliver was handed constraints that are not normalized. It was laid
+    /// out with [`SliverConstraints::normalize`] applied instead.
+    SliverConstraintsNotNormalized {
+        /// The node that received the constraints.
+        id: RenderId,
+        /// The constraints as handed down.
+        constraints: SliverConstraints,
+    },
+    /// A sliver returned a geometry that breaks the rules of
+    /// [`SliverGeometry::is_valid_for`]. It was replaced by
+    /// [`SliverGeometry::sanitized`].
+    InvalidSliverGeometry {
+        /// The node that returned the geometry.
+        id: RenderId,
+        /// The geometry it returned.
+        geometry: SliverGeometry,
+    },
+    /// A viewport was given unbounded constraints along its main axis, where
+    /// it needs a finite extent. It took the smallest allowed extent.
+    UnboundedViewport(RenderId),
 }
 
 impl fmt::Display for LayoutError {
@@ -99,6 +129,21 @@ impl fmt::Display for LayoutError {
                 write!(f, "render node {id:?} returned non-finite size {size:?}")
             }
             Self::Reentrant(id) => write!(f, "render node {id:?} is already being laid out"),
+            Self::WrongProtocol { id, expected } => write!(
+                f,
+                "render node {id:?} speaks the {expected:?} layout protocol but was laid out with the other one"
+            ),
+            Self::SliverConstraintsNotNormalized { id, constraints } => write!(
+                f,
+                "render node {id:?} was given non-normalized sliver constraints {constraints:?}"
+            ),
+            Self::InvalidSliverGeometry { id, geometry } => {
+                write!(f, "render node {id:?} returned invalid sliver geometry {geometry:?}")
+            }
+            Self::UnboundedViewport(id) => write!(
+                f,
+                "viewport {id:?} was given unbounded constraints along its main axis"
+            ),
         }
     }
 }
@@ -186,6 +231,62 @@ impl LayoutCtx<'_> {
         if self.check_child(child) {
             self.tree.layout_node(child, constraints, false);
         }
+    }
+
+    /// Lays out the sliver `child` with `constraints` and returns its
+    /// geometry, like Flutter's `child.layout(constraints, parentUsesSize:
+    /// true)` on a `RenderSliver`. This node depends on the geometry. A
+    /// sliver is never a relayout boundary.
+    ///
+    /// Returns the cached geometry without running the child's
+    /// `perform_sliver_layout` when the child is clean and the constraints
+    /// are unchanged. Records an error and returns zero geometry if `child`
+    /// is not a live direct child.
+    pub fn layout_sliver_child(&mut self, child: RenderId, constraints: SliverConstraints) -> SliverGeometry {
+        if !self.check_child(child) {
+            return SliverGeometry::ZERO;
+        }
+        self.tree.layout_sliver_node(child, constraints)
+    }
+
+    /// The geometry of the sliver `child` from its last layout. `None` if it
+    /// was never laid out as a sliver, or is not a direct child (which
+    /// records an error).
+    pub fn child_sliver_geometry(&mut self, child: RenderId) -> Option<SliverGeometry> {
+        if !self.check_child(child) {
+            return None;
+        }
+        self.tree.sliver_geometry(child)
+    }
+
+    /// The parent data of `child`, mutably, if it is a `T` and `child` is a
+    /// direct child. Changing it marks nothing: it is for data the parent
+    /// writes during its own layout, such as
+    /// [`SliverMultiBoxParentData::layout_offset`](crate::SliverMultiBoxParentData::layout_offset).
+    pub fn child_parent_data_mut<T: Any>(&mut self, child: RenderId) -> Option<&mut T> {
+        if !self.is_child(child) {
+            return None;
+        }
+        self.tree
+            .tree
+            .get_mut(child)?
+            .parent_data
+            .as_deref_mut()?
+            .downcast_mut::<T>()
+    }
+
+    /// Records [`LayoutError::WrongProtocol`] for this node, which speaks
+    /// `expected` but was laid out with the other protocol. Sliver objects
+    /// call this from `perform_layout`.
+    pub fn report_wrong_protocol(&mut self, expected: LayoutProtocol) {
+        self.tree.report(LayoutError::WrongProtocol { id: self.id, expected });
+    }
+
+    /// Records `error` for this pass unless an earlier error is already
+    /// recorded. For render objects that detect a broken rule themselves,
+    /// such as [`LayoutError::UnboundedViewport`].
+    pub fn report(&mut self, error: LayoutError) {
+        self.tree.report(error);
     }
 
     /// Sets the position of `child` in this node's coordinates. A changed
@@ -462,6 +563,7 @@ impl RenderTree {
         let boundary_changed = node.relayout_boundary.is_some_and(|old| old != boundary);
         node.relayout_boundary = Some(boundary);
         node.constraints = Some(constraints);
+        node.sliver_constraints = None;
         // Mark paint before the object is taken out: `mark_needs_paint` may
         // stop early at a dirty node whose object is out, because such a node
         // marked all of its ancestors here. Marking on every layout covers a
@@ -483,6 +585,73 @@ impl RenderTree {
             node.needs_layout = false;
         }
         size
+    }
+
+    /// Lays out one sliver node: the sliver counterpart of
+    /// [`layout_node`](Self::layout_node), used by
+    /// [`LayoutCtx::layout_sliver_child`].
+    ///
+    /// A sliver's parent always uses its geometry, so a sliver is never a
+    /// relayout boundary: it records its parent's boundary.
+    pub(crate) fn layout_sliver_node(&mut self, id: RenderId, constraints: SliverConstraints) -> SliverGeometry {
+        let constraints = if constraints.is_normalized() {
+            constraints
+        } else {
+            self.report(LayoutError::SliverConstraintsNotNormalized { id, constraints });
+            constraints.normalize()
+        };
+        let boundary = self
+            .tree
+            .parent(id)
+            .and_then(|p| self.tree.get(p))
+            .and_then(|p| p.relayout_boundary)
+            .unwrap_or(id);
+
+        let Some(node) = self.tree.get_mut(id) else {
+            self.report(LayoutError::MissingNode(id));
+            return SliverGeometry::ZERO;
+        };
+        if node.object.is_none() {
+            let geometry = node.sliver_geometry;
+            self.report(LayoutError::Reentrant(id));
+            return geometry;
+        }
+        if !node.needs_layout && node.sliver_constraints == Some(constraints) {
+            let geometry = node.sliver_geometry;
+            if node.relayout_boundary != Some(boundary) {
+                node.relayout_boundary = Some(boundary);
+                self.propagate_boundary(id);
+            }
+            return geometry;
+        }
+
+        let boundary_changed = node.relayout_boundary.is_some_and(|old| old != boundary);
+        node.relayout_boundary = Some(boundary);
+        node.sliver_constraints = Some(constraints);
+        node.constraints = None;
+        self.mark_needs_paint(id);
+        let Some(mut object) = self.tree.get_mut(id).and_then(|n| n.object.take()) else {
+            return SliverGeometry::ZERO;
+        };
+        if boundary_changed {
+            self.clean_descendant_boundaries(id);
+        }
+
+        let returned = object.perform_sliver_layout(&mut LayoutCtx { tree: self, id }, constraints);
+        let geometry = if returned.is_valid_for(&constraints) {
+            returned
+        } else {
+            self.report(LayoutError::InvalidSliverGeometry { id, geometry: returned });
+            returned.sanitized(&constraints)
+        };
+
+        if let Some(node) = self.tree.get_mut(id) {
+            node.object = Some(object);
+            node.sliver_geometry = geometry;
+            node.size = Size::from_axes(constraints.axis(), geometry.paint_extent, constraints.cross_axis_extent);
+            node.needs_layout = false;
+        }
+        geometry
     }
 
     /// `size` if it is finite and satisfies `constraints`, otherwise a valid

@@ -109,6 +109,17 @@ pub struct LineMetrics {
     pub end_index: usize,
 }
 
+/// A rectangle around a stretch of laid out text, with the direction of
+/// that text, Flutter's `TextBox`. Coordinates are relative to the top left
+/// of the paragraph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextBox {
+    /// The rectangle, as tall as the line.
+    pub rect: Rect,
+    /// The direction of the text inside.
+    pub direction: TextDirection,
+}
+
 /// A shaped run of glyphs with one font and style, placed in the paragraph.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PositionedGlyphRun {
@@ -902,6 +913,204 @@ impl Paragraph {
             .next_logical_word()
             .map_or(len, |next| next.text_range().start);
         start..end.max(start)
+    }
+
+    /// Like [`boxes_for_range`](Self::boxes_for_range), with the direction
+    /// of the text in each box, Flutter's `getBoxesForRange`.
+    ///
+    /// Boxes follow the visual order of each line. Neighboring clusters of
+    /// the same direction share a box, so a range of left-to-right text
+    /// gets exactly one box per line it touches, and mixed-direction text
+    /// gets one box per directional run. Line break characters and other
+    /// zero-width clusters add no box, so a selected empty line has none.
+    /// Each box is as tall as its line. Offsets are clamped to the text.
+    pub fn text_boxes_for_range(&self, start: usize, end: usize) -> Vec<TextBox> {
+        let len = self.text.len();
+        let (start, end) = (start.min(len), end.min(len));
+        let mut boxes = Vec::new();
+        if start >= end {
+            return boxes;
+        }
+        for line in self.layout.lines() {
+            let range = line.text_range();
+            if range.end <= start || range.start >= end {
+                continue;
+            }
+            let m = line.metrics();
+            let top = to_f64(m.block_min_coord.min(m.content_block_min_coord));
+            let bottom = to_f64(m.block_max_coord.max(m.content_block_max_coord));
+            let mut x = to_f64(m.offset + m.inline_min_coord);
+            let mut open: Option<(f64, f64, bool)> = None;
+            let flush = |open: &mut Option<(f64, f64, bool)>, boxes: &mut Vec<TextBox>| {
+                if let Some((x0, x1, rtl)) = open.take() {
+                    boxes.push(TextBox {
+                        rect: Rect::from_ltrb(x0, top, x1, bottom),
+                        direction: if rtl { TextDirection::Rtl } else { TextDirection::Ltr },
+                    });
+                }
+            };
+            for run in line.runs() {
+                let rtl = run.is_rtl();
+                for cluster in run.visual_clusters() {
+                    let advance = to_f64(cluster.advance());
+                    let cluster_start = cluster.text_range().start;
+                    let inside = cluster_start >= start && cluster_start < end;
+                    if inside && advance > 0.0 {
+                        match &mut open {
+                            Some((_, x1, open_rtl)) if *open_rtl == rtl && (x - *x1).abs() <= EPSILON => {
+                                *x1 = x + advance;
+                            }
+                            _ => {
+                                flush(&mut open, &mut boxes);
+                                open = Some((x, x + advance, rtl));
+                            }
+                        }
+                    } else if !inside {
+                        flush(&mut open, &mut boxes);
+                    }
+                    x += advance;
+                }
+            }
+            flush(&mut open, &mut boxes);
+        }
+        boxes
+    }
+
+    /// The index of the line the caret for `position` is drawn on, or
+    /// `None` before the first layout.
+    ///
+    /// At a soft line break, an upstream position is on the earlier line
+    /// and a downstream one on the later line.
+    pub fn line_index_for_position(&self, position: TextPosition) -> Option<usize> {
+        if self.layout.is_empty() {
+            return None;
+        }
+        let caret = self.caret_rect(position);
+        Some(self.line_index_at_y(f64::midpoint(caret.top, caret.bottom)))
+    }
+
+    /// The index of the line at height `y`, clamped to the first and last
+    /// lines. Zero when there are no lines.
+    fn line_index_at_y(&self, y: f64) -> usize {
+        let last = self.layout.len().saturating_sub(1);
+        for (index, line) in self.layout.lines().enumerate() {
+            if y < to_f64(line.metrics().block_max_coord) {
+                return index;
+            }
+        }
+        last
+    }
+
+    /// The byte range of the visual line the caret for `position` is on,
+    /// Flutter's `getLineBoundary`.
+    ///
+    /// A line ending in a hard break does not include the `\n`. A soft
+    /// wrapped line includes its trailing spaces. Before the first layout,
+    /// an empty range at the clamped offset.
+    pub fn line_boundary(&self, position: TextPosition) -> Range<usize> {
+        let Some(index) = self.line_index_for_position(position) else {
+            let offset = crate::editing::clamp_offset(&self.text, position.offset);
+            return offset..offset;
+        };
+        let Some(line) = self.layout.get(index) else {
+            let len = self.text.len();
+            return len..len;
+        };
+        let range = line.text_range();
+        let mut end = range.end.min(self.text.len());
+        if self.text[range.start.min(end)..end].ends_with('\n') {
+            end -= 1;
+            if self.text[range.start.min(end)..end].ends_with('\r') {
+                end -= 1;
+            }
+        }
+        range.start.min(end)..end
+    }
+
+    /// The position on the line above the caret for `position`, closest to
+    /// the horizontal position `x`, or `None` on the first line.
+    ///
+    /// Pass the caret's x from where a run of vertical moves started, so
+    /// moving across a short line keeps the column, as Flutter's
+    /// `VerticalCaretMovementRun` does.
+    pub fn position_above(&self, position: TextPosition, x: f64) -> Option<TextPosition> {
+        let index = self.line_index_for_position(position)?;
+        let target = index.checked_sub(1)?;
+        Some(self.position_on_line(target, x))
+    }
+
+    /// The position on the line below the caret for `position`, closest to
+    /// the horizontal position `x`, or `None` on the last line. See
+    /// [`position_above`](Self::position_above).
+    pub fn position_below(&self, position: TextPosition, x: f64) -> Option<TextPosition> {
+        let index = self.line_index_for_position(position)?;
+        let target = index + 1;
+        if target >= self.layout.len() {
+            return None;
+        }
+        Some(self.position_on_line(target, x))
+    }
+
+    /// The position on line `index` closest to `x`.
+    fn position_on_line(&self, index: usize, x: f64) -> TextPosition {
+        let y = self.layout.get(index).map_or(0.0, |line| {
+            let m = line.metrics();
+            f64::midpoint(to_f64(m.block_min_coord), to_f64(m.block_max_coord))
+        });
+        self.position_for_offset(Offset::new(x, y))
+    }
+
+    fn cursor(&self, position: TextPosition) -> Cursor {
+        Cursor::from_byte_index(
+            &self.layout,
+            crate::editing::clamp_offset(&self.text, position.offset),
+            position.affinity.to_parley(),
+        )
+    }
+
+    fn from_cursor(cursor: Cursor) -> TextPosition {
+        TextPosition {
+            offset: cursor.index(),
+            affinity: TextAffinity::from_parley(cursor.affinity()),
+        }
+    }
+
+    /// The caret position one grapheme cluster to the right of `position`
+    /// on screen, in visual order: in right-to-left text that is the
+    /// logically previous cluster. At the end of a line it moves to the
+    /// next line. Stays put at the right end of the text.
+    pub fn next_visual_position(&self, position: TextPosition) -> TextPosition {
+        Self::from_cursor(self.cursor(position).next_visual(&self.layout))
+    }
+
+    /// The caret position one grapheme cluster to the left of `position`
+    /// on screen. See [`next_visual_position`](Self::next_visual_position).
+    pub fn previous_visual_position(&self, position: TextPosition) -> TextPosition {
+        Self::from_cursor(self.cursor(position).previous_visual(&self.layout))
+    }
+
+    /// The caret position at the next word boundary to the right of
+    /// `position` on screen, in visual order.
+    pub fn next_visual_word_position(&self, position: TextPosition) -> TextPosition {
+        Self::from_cursor(self.cursor(position).next_visual_word(&self.layout))
+    }
+
+    /// The caret position at the next word boundary to the left of
+    /// `position` on screen, in visual order.
+    pub fn previous_visual_word_position(&self, position: TextPosition) -> TextPosition {
+        Self::from_cursor(self.cursor(position).previous_visual_word(&self.layout))
+    }
+
+    /// The grapheme cluster boundary after `offset` in the text. See
+    /// [`next_grapheme_boundary`](crate::next_grapheme_boundary).
+    pub fn next_grapheme_boundary(&self, offset: usize) -> usize {
+        crate::editing::next_grapheme_boundary(&self.text, offset)
+    }
+
+    /// The grapheme cluster boundary before `offset` in the text. See
+    /// [`previous_grapheme_boundary`](crate::previous_grapheme_boundary).
+    pub fn previous_grapheme_boundary(&self, offset: usize) -> usize {
+        crate::editing::previous_grapheme_boundary(&self.text, offset)
     }
 
     /// Draws the paragraph with its top left at `offset`.

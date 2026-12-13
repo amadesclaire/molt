@@ -168,6 +168,11 @@ pub trait StatefulWidget: Sized + 'static {
 ///    descendant was disposed. A state moved with a
 ///    [`GlobalKey`](crate::GlobalKey) gets `deactivate`,
 ///    [`activate`](Self::activate) and a rebuild instead.
+///
+/// While the state's ticker runs ([`BuildCx::start_ticker`]),
+/// [`on_tick`](Self::on_tick) is called at the start of every frame, before
+/// the build phase. Unmounting stops the ticker; a state moved with a
+/// global key keeps it.
 pub trait State<W>: 'static {
     /// Called once after the state is created. Get a
     /// [`StateHandle`](crate::StateHandle) here with

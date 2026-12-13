@@ -17,10 +17,24 @@
 //! event callbacks through an [`EventCx`]. Nothing uses shared mutable
 //! cells: during a user call the state is taken out of its element node and
 //! put back afterwards.
+//!
+//! Animations: a state owns its `molt_animation::AnimationController` as a
+//! plain field and drives it from [`State::on_tick`] while its ticker runs
+//! ([`BuildCx::start_ticker`]). A shell calls [`BuildOwner::begin_frame`]
+//! before each [`BuildOwner::pump`] and keeps scheduling frames while
+//! [`BuildOwner::has_active_tickers`]. [`ImplicitlyAnimatedWidget`],
+//! [`TweenAnimationBuilder`] and the `Animated*` widgets build on that; the
+//! `*Transition` widgets show a value the parent passes in.
+//!
+//! Text: [`Text`] and [`RichText`] lay out with the render tree's
+//! `molt_text::FontCollection` service ([`BuildOwner::insert_service`]),
+//! styled through [`DefaultTextStyle`] and [`Directionality`].
 
+mod animated;
 mod basic;
 mod builder;
 mod context;
+mod custom;
 mod element;
 mod error;
 mod extra;
@@ -28,12 +42,19 @@ mod key;
 mod listener;
 mod owner;
 pub mod testing;
+mod text;
 mod ticker;
+mod transitions;
 mod widget;
 
 #[cfg(test)]
 mod tests;
 
+pub use animated::{
+    AlignValues, AnimatedAlign, AnimatedContainer, AnimatedOpacity, AnimatedPadding, AnimatedPositioned,
+    AnimatedRotation, AnimatedScale, AnimatedSlide, AnimationSpec, ContainerValues, ImplicitlyAnimatedState,
+    ImplicitlyAnimatedWidget, PositionValues, TweenAnimationBuilder, TweenBuilderFn,
+};
 pub use basic::{
     Align, Center, ClipOval, ClipPath, ClipRRect, ClipRect, ColoredBox, Column, ConstrainedBox, Container,
     DecoratedBox, Expanded, Flex, Flexible, LimitedBox, Opacity, Padding, Positioned, RepaintBoundary, Row,
@@ -41,6 +62,12 @@ pub use basic::{
 };
 pub use builder::{Builder, StatefulBuilder, StatefulBuilderFn, StatefulBuilderState};
 pub use context::{BuildCx, Callback, EventCx, OwnerContext, StateHandle, ValueCallback};
+pub use custom::{
+    Baseline, CustomMultiChildLayout, CustomPaint, CustomPainter, CustomSingleChildLayout, LayoutId,
+    LayoutIdData, MultiChildLayoutCx, MultiChildLayoutDelegate, PhysicalModel, RenderBaseline,
+    RenderCustomMultiChildLayout, RenderCustomPaint, RenderCustomSingleChildLayout, RenderPhysicalModel,
+    RenderUnconstrainedBox, SingleChildLayoutDelegate, UnconstrainedBox, Visibility,
+};
 pub use element::ElementId;
 pub use error::{BuildError, FrameError};
 pub use extra::{
@@ -50,6 +77,11 @@ pub use extra::{
 pub use key::{GlobalKey, Key, UniqueKey, ValueKey};
 pub use listener::{GestureDetector, HitTestBehavior, RenderPointerListener};
 pub use owner::{BuildOwner, FrameOutput};
+pub use text::{
+    AlignDirectional, DefaultTextStyle, DefaultTextStyleData, Directionality, MergeDefaultTextStyle,
+    PaddingDirectional, PositionedDirectional, RichText, Text, TextContent,
+};
+pub use transitions::{FadeTransition, RotationTransition, ScaleTransition, SizeTransition, SlideTransition};
 pub use widget::{
     Children, InheritedMarker, InheritedWidget, IntoWidget, ParentDataMarker, ParentDataWidget, RenderMut,
     RenderObjectMarker, RenderObjectWidget, State, StatefulMarker, StatefulWidget, StatelessMarker,

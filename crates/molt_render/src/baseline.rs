@@ -148,7 +148,7 @@ impl<'a> BaselineCtx<'a> {
 /// one.
 pub(crate) fn baseline_of(tree: &RenderTree, id: RenderId, baseline: TextBaseline) -> Option<f64> {
     let node = tree.tree.get(id)?;
-    if node.needs_layout || node.constraints.is_none() {
+    if node.needs_layout || !node.has_layout() {
         return None;
     }
     node.object

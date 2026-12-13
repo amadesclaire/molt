@@ -17,6 +17,7 @@
 //!   factor, in the child's slot.
 
 mod baseline;
+mod child_requests;
 mod debug;
 mod hit_test;
 mod intrinsics;
@@ -25,12 +26,14 @@ mod object;
 pub mod objects;
 mod paint;
 mod services;
+pub mod sliver;
 mod tree;
 
 #[cfg(test)]
 mod test_support;
 
 pub use baseline::{BaselineCtx, TextBaseline};
+pub use child_requests::{ChildRequest, SliverChildRequests};
 pub use hit_test::{HitTestCtx, HitTestEntry, HitTestResult};
 pub use intrinsics::IntrinsicCtx;
 pub use layout::{LayoutCtx, LayoutError};
@@ -47,4 +50,5 @@ pub use objects::{
 pub use objects::{FlexParentData, RenderFlex, RenderWrap, WrapAlignment, WrapCrossAlignment};
 pub use objects::{RenderIntrinsicHeight, RenderIntrinsicWidth};
 pub use paint::{PaintCtx, PaintError};
-pub use tree::{RemovedNode, RenderId, RenderTree};
+pub use sliver::{LayoutProtocol, SliverConstraints, SliverGeometry, SliverMultiBoxParentData};
+pub use tree::{Dirty, RemovedNode, RenderId, RenderTree};

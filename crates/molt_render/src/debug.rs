@@ -5,6 +5,7 @@ use std::fmt::Write;
 use molt_core::BoxConstraints;
 
 use crate::object::RenderObject;
+use crate::sliver::{SliverConstraints, SliverGeometry};
 use crate::tree::{RenderId, RenderTree};
 
 /// `name` without its module path. Generic arguments keep theirs.
@@ -32,6 +33,44 @@ fn describe_constraints(c: BoxConstraints) -> String {
     )
 }
 
+/// The sliver constraints fields that matter most when debugging.
+fn describe_sliver_constraints(c: &SliverConstraints) -> String {
+    format!(
+        "({:?}, scroll_offset={}, remaining_paint={}, cross={}, remaining_cache={}, cache_origin={})",
+        c.effective_axis_direction(),
+        c.scroll_offset,
+        c.remaining_paint_extent,
+        c.cross_axis_extent,
+        c.remaining_cache_extent,
+        c.cache_origin
+    )
+}
+
+/// The geometry fields, with flags only when set.
+fn describe_sliver_geometry(g: &SliverGeometry) -> String {
+    if let Some(correction) = g.scroll_offset_correction {
+        return format!("(correction={correction})");
+    }
+    let mut out = format!(
+        "(scroll={}, paint={}, layout={}, max_paint={}, cache={}",
+        g.scroll_extent, g.paint_extent, g.layout_extent, g.max_paint_extent, g.cache_extent
+    );
+    if g.hit_test_extent != g.paint_extent {
+        let _ = write!(out, ", hit_test={}", g.hit_test_extent);
+    }
+    if g.paint_origin != 0.0 {
+        let _ = write!(out, ", paint_origin={}", g.paint_origin);
+    }
+    if g.visible {
+        out.push_str(", visible");
+    }
+    if g.has_visual_overflow {
+        out.push_str(", overflow");
+    }
+    out.push(')');
+    out
+}
+
 impl RenderTree {
     /// An indented picture of the subtree at `root`, one line per node, two
     /// spaces per level, for debugging and tests.
@@ -39,7 +78,10 @@ impl RenderTree {
     /// Each line holds the node's [`debug_name`](crate::RenderObject::debug_name)
     /// shortened to its last path segment, its size, offset and last
     /// constraints (`-` if never laid out), then the flags that apply in
-    /// brackets: `needs-layout`, `needs-paint`, `relayout-boundary`,
+    /// brackets. A node laid out as a sliver shows its sliver constraints and
+    /// `geometry=(scroll=.., paint=.., layout=.., max_paint=.., cache=..)`
+    /// instead of box constraints, plus `visible` and `overflow` when set.
+    /// The flags are: `needs-layout`, `needs-paint`, `relayout-boundary`,
     /// `repaint-boundary`. For example:
     ///
     /// ```text
@@ -62,12 +104,20 @@ impl RenderTree {
                 .object
                 .as_deref()
                 .map_or("<object out>", |o| short_name(o.debug_name()));
-            let (size, constraints) = match node.constraints {
-                Some(c) => (
+            let (size, constraints) = match (node.constraints, node.sliver_constraints) {
+                (Some(c), _) => (
                     format!("{}x{}", node.size.width, node.size.height),
                     describe_constraints(c),
                 ),
-                None => ("-".to_owned(), "-".to_owned()),
+                (None, Some(c)) => (
+                    format!("{}x{}", node.size.width, node.size.height),
+                    format!(
+                        "{} geometry={}",
+                        describe_sliver_constraints(&c),
+                        describe_sliver_geometry(&node.sliver_geometry)
+                    ),
+                ),
+                (None, None) => ("-".to_owned(), "-".to_owned()),
             };
             let mut flags = Vec::new();
             if node.needs_layout {

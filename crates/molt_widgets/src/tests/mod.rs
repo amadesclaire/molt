@@ -12,6 +12,8 @@ use crate::{
     StatelessWidget, Widget, testing::WidgetTester,
 };
 
+mod animation;
+mod custom;
 mod global_key;
 mod inherited;
 mod keyed;
@@ -19,6 +21,7 @@ mod lifecycle;
 mod misc;
 mod render_wiring;
 mod state;
+mod text;
 mod widgets;
 
 /// A shared call log. Tests may use `Rc<RefCell<..>>`; the framework does

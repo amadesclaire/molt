@@ -14,7 +14,7 @@ mod opacity;
 mod padding;
 #[cfg(test)]
 mod protocol_tests;
-mod proxy;
+pub mod proxy;
 mod repaint_boundary;
 mod sizing;
 mod stack;

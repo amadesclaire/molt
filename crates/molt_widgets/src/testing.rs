@@ -112,14 +112,20 @@ impl WidgetTester {
         self.constraints = constraints;
     }
 
-    /// Sets `widget` as the root and runs a frame.
+    /// Runs a frame that sets `widget` as the root: ticks active tickers at
+    /// the current fake time, mounts or updates the root, lays out and
+    /// paints.
     ///
     /// # Errors
     ///
     /// The first error of the build or the frame. The tester stays usable.
     pub fn pump_widget<M>(&mut self, widget: impl IntoWidget<M>) -> Result<FrameOutput, FrameError> {
+        // Flutter's order: the frame's tickers run first, then the build
+        // that mounts the new widget. A ticker started by that build gets
+        // its first tick at the next frame.
+        self.owner.begin_frame(self.clock);
         let built = self.owner.set_root(widget);
-        let frame = self.pump();
+        let frame = self.frame();
         built?;
         frame
     }
@@ -133,6 +139,11 @@ impl WidgetTester {
     /// The first error of the frame. The tester stays usable.
     pub fn pump(&mut self) -> Result<FrameOutput, FrameError> {
         self.owner.begin_frame(self.clock);
+        self.frame()
+    }
+
+    /// Build, layout and paint, without ticking.
+    fn frame(&mut self) -> Result<FrameOutput, FrameError> {
         let frame = self.owner.pump(self.constraints);
         if let Ok(output) = &frame {
             self.last = Some(output.clone());

@@ -9,6 +9,7 @@
 //! - flex, stack and clip settings: [`MainAxisAlignment`], [`MainAxisSize`],
 //!   [`CrossAxisAlignment`], [`VerticalDirection`], [`FlexFit`], [`StackFit`], [`Clip`]
 //! - layout input: [`BoxConstraints`]
+//! - scrolling directions: [`AxisDirection`], [`GrowthDirection`], [`ScrollDirection`]
 //! - [`Color`]
 //! - [`Affine`], a 2D affine transform
 //! - [`tree::Tree`], an arena-backed tree whose links are typed `slotmap` keys.
@@ -25,6 +26,7 @@ mod constraints;
 mod edge_insets_directional;
 mod geometry;
 mod layout_enums;
+mod scroll;
 pub mod tree;
 
 pub use affine::Affine;
@@ -38,4 +40,5 @@ pub use geometry::{Axis, EdgeInsets, Offset, RRect, Radius, Rect, Size};
 pub use layout_enums::{
     Clip, CrossAxisAlignment, FlexFit, MainAxisAlignment, MainAxisSize, StackFit, VerticalDirection,
 };
+pub use scroll::{AxisDirection, GrowthDirection, ScrollDirection};
 pub use slotmap;

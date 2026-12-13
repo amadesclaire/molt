@@ -24,6 +24,7 @@ use molt_core::{Offset, Size};
 use molt_paint::{Canvas, DisplayList};
 
 use crate::object::RenderObject;
+use crate::sliver::{SliverConstraints, SliverGeometry};
 use crate::tree::{RenderId, RenderTree};
 
 /// A broken rule of the paint protocol. The first error of a pass is
@@ -172,6 +173,26 @@ impl<'a> PaintCtx<'a> {
         self.child_node(child).map_or(Offset::ZERO, |n| n.offset)
     }
 
+    /// The constraints of this node's last sliver layout. `None` for a box.
+    pub fn sliver_constraints(&self) -> Option<SliverConstraints> {
+        self.tree.sliver_constraints(self.id)
+    }
+
+    /// The geometry of this node's last sliver layout. `None` for a box.
+    pub fn sliver_geometry(&self) -> Option<SliverGeometry> {
+        self.tree.sliver_geometry(self.id)
+    }
+
+    /// The geometry of the sliver `child` from its last layout. `None` if it
+    /// is not a sliver or not a child.
+    pub fn child_sliver_geometry(&self, child: RenderId) -> Option<SliverGeometry> {
+        if self.is_child(child) {
+            self.tree.sliver_geometry(child)
+        } else {
+            None
+        }
+    }
+
     /// The parent data of `child`, if it is a `T` and `child` is a child.
     pub fn child_parent_data<T: std::any::Any>(&self, child: RenderId) -> Option<&'a T> {
         if !self.is_child(child) {
@@ -231,7 +252,7 @@ impl<'a> PaintCtx<'a> {
 /// The object of `id` if the node can be painted, otherwise the error.
 fn paintable(tree: &RenderTree, id: RenderId) -> Result<&dyn RenderObject, PaintError> {
     let node = tree.tree.get(id).ok_or(PaintError::MissingNode(id))?;
-    if node.needs_layout || node.constraints.is_none() {
+    if node.needs_layout || !node.has_layout() {
         return Err(PaintError::NeedsLayout(id));
     }
     // The object is only out of its node during layout, which needs the

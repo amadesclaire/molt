@@ -57,6 +57,7 @@ use crate::intrinsics::IntrinsicCache;
 use crate::layout::LayoutError;
 use crate::object::RenderObject;
 use crate::services::Services;
+use crate::sliver::{SliverConstraints, SliverGeometry};
 
 slotmap::new_key_type! {
     /// Handle to a node of a [`RenderTree`].
@@ -79,8 +80,14 @@ pub(crate) struct RenderNode {
     pub(crate) size: Size,
     /// Position in the parent's coordinates, written by the parent.
     pub(crate) offset: Offset,
-    /// Constraints of the last layout.
+    /// Constraints of the last box layout. `None` for a node last laid out
+    /// as a sliver.
     pub(crate) constraints: Option<BoxConstraints>,
+    /// Constraints of the last sliver layout. `None` for a node last laid
+    /// out as a box.
+    pub(crate) sliver_constraints: Option<SliverConstraints>,
+    /// Geometry from the last sliver layout.
+    pub(crate) sliver_geometry: SliverGeometry,
     /// Whether the node must run `perform_layout` before its size is valid.
     pub(crate) needs_layout: bool,
     /// The nearest relayout boundary at or above this node, as of its last layout.
@@ -107,6 +114,8 @@ impl RenderNode {
             size: Size::ZERO,
             offset: Offset::ZERO,
             constraints: None,
+            sliver_constraints: None,
+            sliver_geometry: SliverGeometry::ZERO,
             needs_layout: true,
             relayout_boundary: None,
             parent_data: None,
@@ -115,6 +124,24 @@ impl RenderNode {
             intrinsic_cache: Vec::new(),
         }
     }
+
+    /// Whether the node has been laid out at least once, with either
+    /// protocol.
+    pub(crate) fn has_layout(&self) -> bool {
+        self.constraints.is_some() || self.sliver_constraints.is_some()
+    }
+}
+
+/// What a change made with [`RenderTree::update_with`] invalidates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Dirty {
+    /// Nothing visible changed. Nothing is marked.
+    #[default]
+    None,
+    /// Only how the node looks changed, like a color. Marks paint.
+    Paint,
+    /// The node's layout may have changed. Marks layout and paint.
+    Layout,
 }
 
 /// An arena-backed forest of render objects.
@@ -235,10 +262,12 @@ impl RenderTree {
     /// The size from the last layout of `id`.
     ///
     /// `None` for a stale id or a node that has never been laid out. A node
-    /// that needs layout again still reports its previous size.
+    /// that needs layout again still reports its previous size. For a sliver
+    /// this is the physical size of the region it paints: its paint extent
+    /// along the main axis by its cross axis extent.
     pub fn size(&self, id: RenderId) -> Option<Size> {
         let node = self.tree.get(id)?;
-        node.constraints.map(|_| node.size)
+        node.has_layout().then_some(node.size)
     }
 
     /// The position of `id` in its parent's coordinates, as last set by the
@@ -247,9 +276,22 @@ impl RenderTree {
         self.tree.get(id).map(|n| n.offset)
     }
 
-    /// The constraints of the last layout of `id`.
+    /// The constraints of the last box layout of `id`. `None` for a sliver.
     pub fn constraints(&self, id: RenderId) -> Option<BoxConstraints> {
         self.tree.get(id)?.constraints
+    }
+
+    /// The constraints of the last sliver layout of `id`. `None` for a
+    /// stale id, a node never laid out, or a box.
+    pub fn sliver_constraints(&self, id: RenderId) -> Option<SliverConstraints> {
+        self.tree.get(id)?.sliver_constraints
+    }
+
+    /// The geometry from the last sliver layout of `id`. `None` for a stale
+    /// id, a node never laid out, or a box.
+    pub fn sliver_geometry(&self, id: RenderId) -> Option<SliverGeometry> {
+        let node = self.tree.get(id)?;
+        node.sliver_constraints.map(|_| node.sliver_geometry)
     }
 
     /// Whether `id` must be laid out before its size is valid. False for a
@@ -306,25 +348,50 @@ impl RenderTree {
         true
     }
 
+    /// Runs `f` on the object at `id` if it is a `T`, then marks only what
+    /// `f` says changed: nothing, paint, or layout and paint.
+    ///
+    /// Use it when a change may or may not matter, for example a setter that
+    /// compares the old and new value:
+    ///
+    /// ```text
+    /// tree.update_with::<RenderViewport>(id, |v| {
+    ///     if v.offset == pixels { Dirty::None } else { v.offset = pixels; Dirty::Layout }
+    /// });
+    /// ```
+    ///
+    /// Returns false, without calling `f` or marking anything, for a stale id
+    /// or a type mismatch.
+    pub fn update_with<T: RenderObject>(&mut self, id: RenderId, f: impl FnOnce(&mut T) -> Dirty) -> bool {
+        let Some(dirty) = self.modify_with(id, f) else {
+            return false;
+        };
+        match dirty {
+            Dirty::None => {}
+            Dirty::Paint => self.mark_needs_paint(id),
+            Dirty::Layout => self.mark_needs_layout(id),
+        }
+        true
+    }
+
     /// Runs `f` on the object at `id` if it is a `T`. Drops the node's cached
     /// display list if `f` changed whether it is a repaint boundary. The
     /// caller marks paint, which reaches the parent boundary too.
     fn modify<T: RenderObject>(&mut self, id: RenderId, f: impl FnOnce(&mut T)) -> bool {
-        let Some(node) = self.tree.get_mut(id) else {
-            return false;
-        };
-        let Some(object) = node.object.as_deref_mut() else {
-            return false;
-        };
-        let Some(object) = (object as &mut dyn Any).downcast_mut::<T>() else {
-            return false;
-        };
+        self.modify_with(id, f).is_some()
+    }
+
+    /// [`modify`](Self::modify), returning what `f` returns.
+    fn modify_with<T: RenderObject, R>(&mut self, id: RenderId, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        let node = self.tree.get_mut(id)?;
+        let object = node.object.as_deref_mut()?;
+        let object = (object as &mut dyn Any).downcast_mut::<T>()?;
         let was_boundary = object.is_repaint_boundary();
-        f(object);
+        let result = f(object);
         if object.is_repaint_boundary() != was_boundary {
             node.paint_cache = None;
         }
-        true
+        Some(result)
     }
 
     /// Whether `id` must be painted again before its paint output is up to
@@ -658,7 +725,7 @@ impl RenderTree {
             let Some(node) = self.tree.get_mut(current) else {
                 continue;
             };
-            if node.relayout_boundary == Some(current) || node.constraints.is_none() {
+            if node.relayout_boundary == Some(current) || !node.has_layout() {
                 continue;
             }
             if node.relayout_boundary != inherited {
