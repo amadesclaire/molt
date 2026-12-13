@@ -25,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use molt_core::tree::Tree;
 use molt_core::{BoxConstraints, Offset, Size};
@@ -67,6 +68,9 @@ pub struct BuildOwner {
     build_count: u64,
     /// The root render object and constraints of the last layout.
     last_layout: Option<(RenderId, BoxConstraints)>,
+    /// States with an active ticker, mapped to the frame timestamp of their
+    /// first tick (`None` until that frame).
+    pub(crate) tickers: HashMap<ElementId, Option<Duration>>,
 }
 
 impl Default for BuildOwner {
@@ -101,6 +105,7 @@ impl BuildOwner {
             errors: Vec::new(),
             build_count: 0,
             last_layout: None,
+            tickers: HashMap::new(),
         }
     }
 
@@ -191,6 +196,31 @@ impl BuildOwner {
     /// far. Useful to assert that nothing was rebuilt.
     pub fn build_count(&self) -> u64 {
         self.build_count
+    }
+
+    /// Stores a service on the render tree, replacing and returning any
+    /// earlier value of the same type. Render objects read services during
+    /// layout; [`RenderParagraph`](molt_text::RenderParagraph) needs a
+    /// [`FontCollection`](molt_text::FontCollection). Insert services before
+    /// the first frame: render objects that already laid out without one
+    /// only see it after their next layout.
+    pub fn insert_service<T: std::any::Any>(&mut self, value: T) -> Option<T> {
+        self.render.insert_service(value)
+    }
+
+    /// The service of type `T` on the render tree, if any.
+    pub fn service<T: std::any::Any>(&self) -> Option<&T> {
+        self.render.service()
+    }
+
+    /// The service of type `T` on the render tree, mutably, if any.
+    pub fn service_mut<T: std::any::Any>(&mut self) -> Option<&mut T> {
+        self.render.service_mut()
+    }
+
+    /// Whether any element is waiting to be rebuilt.
+    pub fn needs_build(&self) -> bool {
+        self.dirty.iter().any(|&e| self.is_dirty(e))
     }
 
     // -----------------------------------------------------------------------
@@ -485,7 +515,7 @@ impl BuildOwner {
             ElementKind::Stateless => self.rebuild(element, true),
             ElementKind::Stateful { state, .. } => {
                 if let Some(mut taken) = state.take() {
-                    taken.did_update_widget(old.as_any(), new.as_any());
+                    taken.did_update_widget(old.as_any(), new.as_any(), &mut BuildCx::new(self, element));
                     self.put_state(element, taken);
                 }
                 self.rebuild(element, true);
@@ -608,7 +638,7 @@ impl BuildOwner {
         self.update_child(Some(element), child, Some(&built), None);
     }
 
-    fn put_state(&mut self, element: ElementId, taken: Box<dyn crate::widget::AnyState>) {
+    pub(crate) fn put_state(&mut self, element: ElementId, taken: Box<dyn crate::widget::AnyState>) {
         if let Some(node) = self.elements.get_mut(element)
             && let ElementKind::Stateful { state, .. } = &mut node.kind
         {
@@ -962,6 +992,7 @@ impl BuildOwner {
         if self.root == Some(element) {
             self.root = None;
         }
+        self.tickers.remove(&element);
         match node.kind {
             ElementKind::Stateful {
                 state: Some(mut state),

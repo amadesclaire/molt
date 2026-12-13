@@ -1130,9 +1130,11 @@ dependencies = [
 name = "molt_widgets"
 version = "0.1.0"
 dependencies = [
+ "molt_animation",
  "molt_core",
  "molt_paint",
  "molt_render",
+ "molt_text",
 ]
 
 [[package]]

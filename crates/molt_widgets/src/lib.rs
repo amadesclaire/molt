@@ -28,6 +28,7 @@ mod key;
 mod listener;
 mod owner;
 pub mod testing;
+mod ticker;
 mod widget;
 
 #[cfg(test)]

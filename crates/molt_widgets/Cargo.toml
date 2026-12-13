@@ -14,3 +14,5 @@ workspace = true
 molt_core.workspace = true
 molt_paint.workspace = true
 molt_render.workspace = true
+molt_text.workspace = true
+molt_animation.workspace = true
