@@ -1087,6 +1087,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "molt_scroll"
+version = "0.1.0"
+dependencies = [
+ "molt_animation",
+ "molt_core",
+]
+
+[[package]]
+name = "molt_semantics"
+version = "0.1.0"
+dependencies = [
+ "molt_core",
+]
+
+[[package]]
 name = "molt_shell"
 version = "0.1.0"
 dependencies = [
