@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use molt_core::{BoxConstraints, Offset, Rect, Size};
 use molt_gestures::constants::{LONG_PRESS_TIMEOUT, PRESS_TIMEOUT};
-use molt_gestures::{PointerButtons, PointerDeviceKind, PointerEvent, PointerEventKind, PointerId, TestPointer};
+use molt_gestures::{
+    PointerButtons, PointerDeviceKind, PointerEvent, PointerEventKind, PointerId, TestPointer,
+};
 use molt_paint::DisplayList;
 use molt_render::RenderId;
 use molt_text::FontCollection;
@@ -15,6 +17,7 @@ use crate::context::StateHandle;
 use crate::element::ElementId;
 use crate::error::FrameError;
 use crate::key::Key;
+use crate::keyboard::{KeyEvent, LogicalKey};
 use crate::owner::{BuildOwner, FrameOutput};
 use crate::widget::IntoWidget;
 
@@ -504,6 +507,30 @@ impl WidgetTester {
         ran += self.send_pointer_event(pointer.up(time));
         self.clock = time;
         ran
+    }
+
+    /// Sends a key event through [`BuildOwner::handle_key_event`]. Returns
+    /// whether a handler handled it. Focus changes it causes are applied;
+    /// rebuilds wait for the next pump. Flutter's `sendKeyEvent` family.
+    pub fn send_key_event(&mut self, event: KeyEvent) -> bool {
+        self.owner.handle_key_event(event)
+    }
+
+    /// Presses and releases `key`. Returns whether the down event was
+    /// handled. Flutter's `sendKeyEvent`.
+    pub fn send_key_down_up(&mut self, key: LogicalKey) -> bool {
+        let handled = self.send_key_event(KeyEvent::down(key.clone()));
+        self.send_key_event(KeyEvent::up(key));
+        handled
+    }
+
+    /// Presses `key` while holding `modifier` (a modifier key such as
+    /// [`LogicalKey::ShiftLeft`]), then releases both.
+    pub fn send_key_down_up_with(&mut self, modifier: LogicalKey, key: LogicalKey) -> bool {
+        self.send_key_event(KeyEvent::down(modifier.clone()));
+        let handled = self.send_key_down_up(key);
+        self.send_key_event(KeyEvent::up(modifier));
+        handled
     }
 
     /// Moves the mouse to `position` without a button down, connecting it

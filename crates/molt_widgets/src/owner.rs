@@ -35,8 +35,8 @@ use molt_render::{HitTestResult, RenderId, RenderTree};
 use crate::context::{BuildCx, inherited_of};
 use crate::element::{ElementId, ElementKind, ElementNode, InheritedMap, Lifecycle};
 use crate::error::{BuildError, FrameError};
-use crate::key::{GlobalKey, Key};
 use crate::input::InputState;
+use crate::key::{GlobalKey, Key};
 use crate::widget::{Children, Erased, InheritedWidget, IntoWidget, Widget};
 
 /// The output of one [`BuildOwner::pump`].
@@ -73,6 +73,8 @@ pub struct BuildOwner {
     pub(crate) tickers: HashMap<ElementId, Option<Duration>>,
     /// Pointer input: gestures, listeners, the mouse tracker.
     pub(crate) input: InputState,
+    /// Keyboard focus and held keys.
+    pub(crate) focus: crate::focus::FocusManager,
 }
 
 impl Default for BuildOwner {
@@ -109,6 +111,7 @@ impl BuildOwner {
             last_layout: None,
             tickers: HashMap::new(),
             input: InputState::default(),
+            focus: crate::focus::FocusManager::default(),
         }
     }
 
@@ -319,7 +322,9 @@ impl BuildOwner {
     }
 
     /// Work that follows every input event: applies pending focus changes.
-    pub(crate) fn after_input(&mut self) {}
+    pub(crate) fn after_input(&mut self) {
+        self.apply_focus_changes();
+    }
 
     pub(crate) fn record(&mut self, error: BuildError) {
         self.errors.push(error);
@@ -332,6 +337,18 @@ impl BuildOwner {
         self.finalize_tree();
         self.claimed.clear();
         self.flush_pending_gestures();
+        // Focus changes made during the build (attachments, autofocus,
+        // removals) notify their widgets, which may need another pass.
+        for _ in 0..4 {
+            self.apply_focus_changes();
+            if !self.needs_build() {
+                break;
+            }
+            self.flush_dirty();
+            self.finalize_tree();
+            self.claimed.clear();
+            self.flush_pending_gestures();
+        }
         let errors = std::mem::take(&mut self.errors);
         match errors.into_iter().next() {
             Some(error) => Err(error),
@@ -981,6 +998,7 @@ impl BuildOwner {
         }
         self.tickers.remove(&element);
         self.input_element_unmounted(element);
+        self.focus_element_unmounted(element);
         match node.kind {
             ElementKind::Stateful {
                 state: Some(mut state),

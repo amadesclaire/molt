@@ -146,7 +146,8 @@ fn long_press_fires_after_the_timeout_and_beats_the_tap() {
     );
     t.pump_duration(ms(400)).unwrap();
     assert!(take(&log).is_empty());
-    t.pump_duration(LONG_PRESS_TIMEOUT.saturating_sub(ms(400))).unwrap();
+    t.pump_duration(LONG_PRESS_TIMEOUT.saturating_sub(ms(400)))
+        .unwrap();
     assert_eq!(take(&log), ["start Offset { dx: 20.0, dy: 20.0 }", "long"]);
     g.up(&mut t);
     assert_eq!(take(&log), ["up"]);
@@ -173,8 +174,7 @@ fn nested_horizontal_and_vertical_drags_each_win_their_direction() {
         .on_horizontal_drag_end(move |_, _| push(&d, "h end"))
         .behavior(HitTestBehavior::Opaque)
         .child(Align::new(Alignment::CENTER).child(inner));
-    t.pump_widget(SizedBox::new(300.0, 300.0).child(outer))
-        .unwrap();
+    t.pump_widget(SizedBox::new(300.0, 300.0).child(outer)).unwrap();
     // The inner box is centered in the 800 x 600 surface (the SizedBox is
     // forced to fill the tight root constraints).
     let center = Offset::new(400.0, 300.0);
@@ -190,7 +190,10 @@ fn nested_horizontal_and_vertical_drags_each_win_their_direction() {
     // The two recognizers compete, so the vertical one wins once the
     // tester's first 20 px step crosses the slop; `DragStartBehavior::Start`
     // drops that step.
-    assert!((total - (60.0 - crate::testing::DRAG_SLOP)).abs() < 1e-9, "{entries:?}");
+    assert!(
+        (total - (60.0 - crate::testing::DRAG_SLOP)).abs() < 1e-9,
+        "{entries:?}"
+    );
 
     t.drag_from(center, Offset::new(-60.0, 0.0));
     let entries = take(&log);
@@ -209,7 +212,10 @@ fn pan_details_are_local_under_a_scaled_parent() {
             Transform::new(Affine::scale(2.0, 2.0)).child(
                 GestureDetector::new()
                     .on_pan_start(move |_, s| {
-                        push(&a, format!("start {:?} {:?}", s.local_position, s.global_position));
+                        push(
+                            &a,
+                            format!("start {:?} {:?}", s.local_position, s.global_position),
+                        );
                     })
                     .on_pan_update(move |_, u| push(&b, format!("{:?} {:?}", u.delta, u.local_position)))
                     .on_pan_end(move |_, _| push(&c, "end"))
@@ -226,7 +232,10 @@ fn pan_details_are_local_under_a_scaled_parent() {
     let entries = take(&log);
     // The pan is the only recognizer, so it wins the arena at the down
     // (as in Flutter) and every movement is an update.
-    assert_eq!(entries[0], "start Offset { dx: 10.0, dy: 10.0 } Offset { dx: 20.0, dy: 20.0 }");
+    assert_eq!(
+        entries[0],
+        "start Offset { dx: 10.0, dy: 10.0 } Offset { dx: 20.0, dy: 20.0 }"
+    );
     let deltas: Vec<&str> = entries[1..entries.len() - 1].iter().map(String::as_str).collect();
     assert_eq!(
         deltas,
@@ -249,7 +258,10 @@ fn scale_with_two_pointers() {
             .behavior(HitTestBehavior::Opaque)
             .on_scale_start(move |_, s| push(&a, format!("start {}", s.pointer_count)))
             .on_scale_update(move |_, u| {
-                push(&b, format!("update {:.3} {} {:?}", u.scale, u.pointer_count, u.focal_point));
+                push(
+                    &b,
+                    format!("update {:.3} {} {:?}", u.scale, u.pointer_count, u.focal_point),
+                );
             })
             .on_scale_end(move |_, e| push(&c, format!("end {}", e.pointer_count))),
     )
@@ -304,12 +316,20 @@ fn hit_test_behaviors() {
     t.pump_widget(behavior_stack(HitTestBehavior::DeferToChild, &log))
         .unwrap();
     t.tap_at(p);
-    assert_eq!(take(&log), ["back"], "an empty child is not hit, so neither is the front");
+    assert_eq!(
+        take(&log),
+        ["back"],
+        "an empty child is not hit, so neither is the front"
+    );
 
     t.pump_widget(behavior_stack(HitTestBehavior::Opaque, &log))
         .unwrap();
     t.tap_at(p);
-    assert_eq!(take(&log), ["front Offset { dx: 10.0, dy: 20.0 }"], "opaque hides the back");
+    assert_eq!(
+        take(&log),
+        ["front Offset { dx: 10.0, dy: 20.0 }"],
+        "opaque hides the back"
+    );
 
     t.pump_widget(behavior_stack(HitTestBehavior::Translucent, &log))
         .unwrap();
@@ -351,7 +371,8 @@ fn removing_a_detector_mid_gesture_cancels_and_does_not_crash() {
     t.pump_duration(PRESS_TIMEOUT).unwrap();
     assert_eq!(take(&log), ["tap down"]);
 
-    crate::StateHandle::<crate::StatefulBuilderState<bool>>::new(builder).set_state(&mut t, |s| s.value = false);
+    crate::StateHandle::<crate::StatefulBuilderState<bool>>::new(builder)
+        .set_state(&mut t, |s| s.value = false);
     t.pump().unwrap();
     let entries = take(&log);
     assert!(entries.contains(&"tap cancel".to_owned()), "{entries:?}");
@@ -391,7 +412,8 @@ fn removing_a_detector_during_an_accepted_drag_is_quiet() {
     let mut g = t.start_gesture(Offset::new(10.0, 10.0));
     g.move_by(&mut t, Offset::new(30.0, 0.0));
     assert_eq!(take(&log), ["update"]);
-    crate::StateHandle::<crate::StatefulBuilderState<bool>>::new(builder).set_state(&mut t, |s| s.value = false);
+    crate::StateHandle::<crate::StatefulBuilderState<bool>>::new(builder)
+        .set_state(&mut t, |s| s.value = false);
     t.pump().unwrap();
     g.move_by(&mut t, Offset::new(30.0, 0.0));
     g.up(&mut t);
@@ -440,7 +462,9 @@ fn fling_reports_velocity() {
     t.pump_widget(
         GestureDetector::new()
             .behavior(HitTestBehavior::Opaque)
-            .on_horizontal_drag_end(move |_, e| push(&end_log, format!("{:.0}", e.velocity.pixels_per_second.dx))),
+            .on_horizontal_drag_end(move |_, e| {
+                push(&end_log, format!("{:.0}", e.velocity.pixels_per_second.dx));
+            }),
     )
     .unwrap();
     let before = t.now();
@@ -553,7 +577,10 @@ fn regions_moving_under_a_still_mouse_get_enter_and_exit_after_the_frame() {
     let mut t = WidgetTester::new();
     t.pump_widget(regions(0.0, &log)).unwrap();
     t.hover_at(Offset::new(150.0, 50.0));
-    assert_eq!(take(&log), ["enter outer", "hover outer Offset { dx: 150.0, dy: 50.0 }"]);
+    assert_eq!(
+        take(&log),
+        ["enter outer", "hover outer Offset { dx: 150.0, dy: 50.0 }"]
+    );
 
     // Move the regions right by 100: the mouse is now over the inner one.
     t.pump_widget(regions(100.0, &log)).unwrap();
@@ -577,5 +604,8 @@ fn a_removed_region_gets_no_exit() {
     assert!(take(&log).is_empty());
     assert_eq!(t.owner().mouse_cursor(), MouseCursor::Basic);
     assert!(t.owner().is_mouse_tracked());
-    assert_eq!(t.size(super::find_one::<SizedBox>(&t)), Some(Size::new(800.0, 600.0)));
+    assert_eq!(
+        t.size(super::find_one::<SizedBox>(&t)),
+        Some(Size::new(800.0, 600.0))
+    );
 }

@@ -7,11 +7,21 @@
 //! surface's intermediate `Rgba8Unorm` target (`RenderSurface::target_view`),
 //! then the surface's `TextureBlitter` copies that into the swapchain
 //! texture, which is presented.
+//!
+//! Input: mouse buttons, movement, wheel, touches, trackpad pan/pinch/
+//! rotation and keys become [`AppEvent`]s; window focus goes to the focus
+//! system. The binding keeps the app clock on a monotonic [`Instant`],
+//! wakes the event loop for the next gesture timer
+//! (`ControlFlow::WaitUntil`), keeps drawing while an animation runs, and
+//! shows the cursor the widgets under the mouse ask for.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use molt_core::{Offset, Size};
-use molt_widgets::IntoWidget;
+use molt_widgets::{
+    IntoWidget, KeyEvent, KeyEventKind, LogicalKey, Modifiers, MouseCursor, PhysicalKey, PointerButtons,
+};
 use vello::util::{RenderContext, RenderSurface};
 use vello::wgpu;
 use vello::{AaConfig, RenderParams, Renderer};
@@ -19,14 +29,14 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Window, WindowId};
+use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey as WinitPhysicalKey};
+use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::headless::new_renderer;
-use crate::{AppEvent, AppRunner, KeyEvent, PointerKind, ShellError, WindowConfig};
+use crate::{AppEvent, AppRunner, MOUSE_POINTER, PointerKind, ShellError, WindowConfig};
 
-/// The pointer id of the mouse. Touch id `n` is reported as pointer
-/// `n + 1`, so fingers never collide with the mouse.
-pub const MOUSE_POINTER: u64 = 0;
+/// The pointer id of trackpad gestures.
+const TRACKPAD_POINTER: u64 = u64::MAX;
 
 /// Logical pixels per line for wheels that scroll in lines. Flutter's
 /// desktop embedders use a similar step.
@@ -55,7 +65,11 @@ pub fn run_app<M>(root: impl IntoWidget<M>, config: WindowConfig) -> Result<(), 
         active: None,
         suspended_window: None,
         cursor: None,
-        mouse_down: false,
+        buttons: PointerButtons::NONE,
+        start: Instant::now(),
+        modifiers: Modifiers::NONE,
+        trackpad: None,
+        shown_cursor: None,
         redraw_scheduled: false,
         occluded: false,
         presented: 0,
@@ -98,7 +112,16 @@ struct WindowShell {
     suspended_window: Option<Arc<Window>>,
     /// The last mouse position in logical pixels.
     cursor: Option<Offset>,
-    mouse_down: bool,
+    /// The mouse buttons held.
+    buttons: PointerButtons,
+    /// The origin of the app clock.
+    start: Instant,
+    /// The modifier keys the platform reports as held.
+    modifiers: Modifiers,
+    /// The trackpad gesture in progress: total pan, scale, rotation.
+    trackpad: Option<(Offset, f64, f64)>,
+    /// The cursor last set on the window.
+    shown_cursor: Option<MouseCursor>,
     /// Whether we asked winit for a redraw that has not arrived yet. A
     /// redraw that arrives without one came from the platform.
     redraw_scheduled: bool,
@@ -204,38 +227,34 @@ impl WindowShell {
                 });
             }
             WindowEvent::CursorLeft { .. } => {
-                if !self.mouse_down {
+                if self.buttons.is_empty() {
                     self.cursor = None;
+                    self.send(AppEvent::PointerLeft {
+                        pointer: MOUSE_POINTER,
+                    });
                 }
             }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => {
+            WindowEvent::MouseInput { state, button, .. } => {
                 let Some(position) = self.cursor else {
                     return;
                 };
-                let kind = PointerKind::Mouse;
-                let pointer = MOUSE_POINTER;
-                match state {
-                    ElementState::Pressed => {
-                        self.mouse_down = true;
-                        self.send(AppEvent::PointerDown {
-                            pointer,
-                            position,
-                            kind,
-                        });
-                    }
-                    ElementState::Released => {
-                        self.mouse_down = false;
-                        self.send(AppEvent::PointerUp {
-                            pointer,
-                            position,
-                            kind,
-                        });
-                    }
-                }
+                let bit = match button {
+                    MouseButton::Left => PointerButtons::PRIMARY,
+                    MouseButton::Right => PointerButtons::SECONDARY,
+                    MouseButton::Middle => PointerButtons::TERTIARY,
+                    MouseButton::Back => PointerButtons::BACK,
+                    MouseButton::Forward => PointerButtons::FORWARD,
+                    MouseButton::Other(_) => return,
+                };
+                self.buttons = match state {
+                    ElementState::Pressed => self.buttons | bit,
+                    ElementState::Released => PointerButtons(self.buttons.0 & !bit.0),
+                };
+                self.send(AppEvent::MouseButtons {
+                    pointer: MOUSE_POINTER,
+                    position,
+                    buttons: self.buttons,
+                });
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 // winit's deltas move the content (positive is right and
@@ -255,45 +274,107 @@ impl WindowShell {
                     delta,
                 });
             }
-            WindowEvent::Touch(touch) => {
-                let pointer = touch.id.saturating_add(1);
-                let position = logical_position(touch.location, scale_factor);
-                let kind = PointerKind::Touch;
-                self.send(match touch.phase {
-                    TouchPhase::Started => AppEvent::PointerDown {
-                        pointer,
-                        position,
-                        kind,
-                    },
-                    TouchPhase::Moved => AppEvent::PointerMove {
-                        pointer,
-                        position,
-                        kind,
-                    },
-                    TouchPhase::Ended => AppEvent::PointerUp {
-                        pointer,
-                        position,
-                        kind,
-                    },
-                    TouchPhase::Cancelled => AppEvent::PointerCancel {
-                        pointer,
-                        position,
-                        kind,
-                    },
+            WindowEvent::Touch(touch) => self.send(touch_event(&touch, scale_factor)),
+            WindowEvent::PanGesture { delta, phase, .. } => {
+                let delta = Offset::new(
+                    f64::from(delta.x) / scale_factor,
+                    f64::from(delta.y) / scale_factor,
+                );
+                self.trackpad_event(phase, |(pan, scale, rotation)| (pan + delta, scale, rotation));
+            }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                self.trackpad_event(phase, |(pan, scale, rotation)| {
+                    (pan, scale * (1.0 + delta), rotation)
                 });
             }
-            WindowEvent::KeyboardInput { event, .. } => self.send(AppEvent::Key(KeyEvent {
-                pressed: event.state == ElementState::Pressed,
-                repeat: event.repeat,
-                text: event.text.map(|text| text.as_str().to_owned()),
-            })),
+            WindowEvent::RotationGesture { delta, phase, .. } => {
+                // winit: degrees, counterclockwise. Flutter: radians, clockwise.
+                let delta = -f64::from(delta).to_radians();
+                self.trackpad_event(phase, |(pan, scale, rotation)| (pan, scale, rotation + delta));
+            }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers_of(modifiers.state()),
+            // Synthetic presses report keys held when the window gained
+            // focus; the focus system starts with no keys held.
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => {
+                let key = key_event(&event, self.modifiers);
+                self.send(AppEvent::Key(key));
+            }
             _ => {}
         }
     }
 
-    /// Forwards a translated event to the app.
+    /// Feeds a trackpad gesture phase to the app: start, an update with
+    /// the totals `update` computes from the previous ones, or the end.
+    fn trackpad_event(
+        &mut self,
+        phase: TouchPhase,
+        update: impl FnOnce((Offset, f64, f64)) -> (Offset, f64, f64),
+    ) {
+        let pointer = TRACKPAD_POINTER;
+        if phase == TouchPhase::Started || self.trackpad.is_none() {
+            if self.trackpad.is_none() {
+                self.trackpad = Some((Offset::ZERO, 1.0, 0.0));
+                self.send(AppEvent::PanZoomStart {
+                    pointer,
+                    position: self.cursor.unwrap_or_default(),
+                });
+            }
+            if phase == TouchPhase::Started {
+                return;
+            }
+        }
+        match phase {
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.trackpad = None;
+                self.send(AppEvent::PanZoomEnd { pointer });
+            }
+            TouchPhase::Started | TouchPhase::Moved => {
+                let totals = update(self.trackpad.unwrap_or((Offset::ZERO, 1.0, 0.0)));
+                self.trackpad = Some(totals);
+                let (pan, scale, rotation) = totals;
+                self.send(AppEvent::PanZoomUpdate {
+                    pointer,
+                    pan,
+                    scale,
+                    rotation,
+                });
+            }
+        }
+    }
+
+    /// Moves the app clock to now.
+    fn tick_clock(&mut self) {
+        self.runner.set_time(self.start.elapsed());
+    }
+
+    /// Shows the cursor the widgets ask for, if it changed.
+    fn update_cursor(&mut self) {
+        let cursor = self.runner.mouse_cursor();
+        if self.shown_cursor == Some(cursor) {
+            return;
+        }
+        self.shown_cursor = Some(cursor);
+        let Some(active) = &self.active else {
+            return;
+        };
+        match cursor_icon(cursor) {
+            Some(icon) => {
+                active.window.set_cursor_visible(true);
+                active.window.set_cursor(icon);
+            }
+            None => active.window.set_cursor_visible(false),
+        }
+    }
+
+    /// Forwards a translated event to the app, on a fresh clock.
     fn send(&mut self, event: AppEvent) {
+        self.tick_clock();
         self.runner.handle_event(event);
+        self.update_cursor();
     }
 }
 
@@ -387,6 +468,244 @@ fn ensure_renderer(
     Ok(())
 }
 
+/// The app event for a touch. Touch id `n` is pointer `n + 1`.
+fn touch_event(touch: &winit::event::Touch, scale_factor: f64) -> AppEvent {
+    let pointer = touch.id.saturating_add(1);
+    let position = logical_position(touch.location, scale_factor);
+    let kind = PointerKind::Touch;
+    match touch.phase {
+        TouchPhase::Started => AppEvent::PointerDown {
+            pointer,
+            position,
+            kind,
+        },
+        TouchPhase::Moved => AppEvent::PointerMove {
+            pointer,
+            position,
+            kind,
+        },
+        TouchPhase::Ended => AppEvent::PointerUp {
+            pointer,
+            position,
+            kind,
+        },
+        TouchPhase::Cancelled => AppEvent::PointerCancel {
+            pointer,
+            position,
+            kind,
+        },
+    }
+}
+
+/// The modifiers held in a winit modifier state.
+fn modifiers_of(state: winit::keyboard::ModifiersState) -> Modifiers {
+    let mut held = Modifiers::NONE;
+    for (on, bit) in [
+        (state.shift_key(), Modifiers::SHIFT),
+        (state.control_key(), Modifiers::CONTROL),
+        (state.alt_key(), Modifiers::ALT),
+        (state.super_key(), Modifiers::META),
+    ] {
+        if on {
+            held |= bit;
+        }
+    }
+    held
+}
+
+/// A widgets key event for a winit key event.
+fn key_event(event: &winit::event::KeyEvent, modifiers: Modifiers) -> KeyEvent {
+    let kind = match (event.state, event.repeat) {
+        (ElementState::Pressed, false) => KeyEventKind::Down,
+        (ElementState::Pressed, true) => KeyEventKind::Repeat,
+        (ElementState::Released, _) => KeyEventKind::Up,
+    };
+    let logical = logical_key(&event.logical_key, event.location);
+    let mut key = KeyEvent::new(kind, logical).with_modifiers(modifiers);
+    if let WinitPhysicalKey::Code(code) = event.physical_key
+        && let Some(physical) = physical_key(code)
+    {
+        key = key.with_physical(physical);
+    }
+    if kind != KeyEventKind::Up {
+        key = key.with_text(event.text.as_ref().map(|text| text.as_str().to_owned()));
+    }
+    key
+}
+
+/// The winit cursor for a widget cursor. `None` hides the cursor.
+fn cursor_icon(cursor: MouseCursor) -> Option<CursorIcon> {
+    Some(match cursor {
+        MouseCursor::None => return None,
+        MouseCursor::Defer | MouseCursor::Basic => CursorIcon::Default,
+        MouseCursor::Click => CursorIcon::Pointer,
+        MouseCursor::Text => CursorIcon::Text,
+        MouseCursor::Forbidden => CursorIcon::NotAllowed,
+        MouseCursor::Wait => CursorIcon::Wait,
+        MouseCursor::Progress => CursorIcon::Progress,
+        MouseCursor::Precise => CursorIcon::Crosshair,
+        MouseCursor::Move => CursorIcon::Move,
+        MouseCursor::Grab => CursorIcon::Grab,
+        MouseCursor::Grabbing => CursorIcon::Grabbing,
+        MouseCursor::ResizeLeftRight => CursorIcon::EwResize,
+        MouseCursor::ResizeUpDown => CursorIcon::NsResize,
+        MouseCursor::ResizeColumn => CursorIcon::ColResize,
+        MouseCursor::ResizeRow => CursorIcon::RowResize,
+    })
+}
+
+/// The logical key of a winit key. Sides of modifier keys and the numpad
+/// enter come from `location`.
+fn logical_key(key: &Key, location: KeyLocation) -> LogicalKey {
+    let right = location == KeyLocation::Right;
+    let named = match key {
+        Key::Character(text) => return LogicalKey::character(text.as_str()),
+        Key::Named(named) => *named,
+        Key::Unidentified(_) | Key::Dead(_) => return LogicalKey::Unidentified,
+    };
+    match named {
+        NamedKey::ArrowLeft => LogicalKey::ArrowLeft,
+        NamedKey::ArrowRight => LogicalKey::ArrowRight,
+        NamedKey::ArrowUp => LogicalKey::ArrowUp,
+        NamedKey::ArrowDown => LogicalKey::ArrowDown,
+        NamedKey::Enter if location == KeyLocation::Numpad => LogicalKey::NumpadEnter,
+        NamedKey::Enter => LogicalKey::Enter,
+        NamedKey::Tab => LogicalKey::Tab,
+        NamedKey::Escape => LogicalKey::Escape,
+        NamedKey::Backspace => LogicalKey::Backspace,
+        NamedKey::Delete => LogicalKey::Delete,
+        NamedKey::Insert => LogicalKey::Insert,
+        NamedKey::Home => LogicalKey::Home,
+        NamedKey::End => LogicalKey::End,
+        NamedKey::PageUp => LogicalKey::PageUp,
+        NamedKey::PageDown => LogicalKey::PageDown,
+        NamedKey::Space => LogicalKey::Space,
+        NamedKey::CapsLock => LogicalKey::CapsLock,
+        NamedKey::Shift if right => LogicalKey::ShiftRight,
+        NamedKey::Shift => LogicalKey::ShiftLeft,
+        NamedKey::Control if right => LogicalKey::ControlRight,
+        NamedKey::Control => LogicalKey::ControlLeft,
+        NamedKey::Alt | NamedKey::AltGraph if right => LogicalKey::AltRight,
+        NamedKey::Alt | NamedKey::AltGraph => LogicalKey::AltLeft,
+        NamedKey::Super | NamedKey::Meta if right => LogicalKey::MetaRight,
+        NamedKey::Super | NamedKey::Meta => LogicalKey::MetaLeft,
+        NamedKey::F1 => LogicalKey::F(1),
+        NamedKey::F2 => LogicalKey::F(2),
+        NamedKey::F3 => LogicalKey::F(3),
+        NamedKey::F4 => LogicalKey::F(4),
+        NamedKey::F5 => LogicalKey::F(5),
+        NamedKey::F6 => LogicalKey::F(6),
+        NamedKey::F7 => LogicalKey::F(7),
+        NamedKey::F8 => LogicalKey::F(8),
+        NamedKey::F9 => LogicalKey::F(9),
+        NamedKey::F10 => LogicalKey::F(10),
+        NamedKey::F11 => LogicalKey::F(11),
+        NamedKey::F12 => LogicalKey::F(12),
+        _ => LogicalKey::Unidentified,
+    }
+}
+
+/// The USB HID physical key of a winit key code, for the keys
+/// [`PhysicalKey`] names.
+fn physical_key(code: KeyCode) -> Option<PhysicalKey> {
+    const LETTERS: [KeyCode; 26] = [
+        KeyCode::KeyA,
+        KeyCode::KeyB,
+        KeyCode::KeyC,
+        KeyCode::KeyD,
+        KeyCode::KeyE,
+        KeyCode::KeyF,
+        KeyCode::KeyG,
+        KeyCode::KeyH,
+        KeyCode::KeyI,
+        KeyCode::KeyJ,
+        KeyCode::KeyK,
+        KeyCode::KeyL,
+        KeyCode::KeyM,
+        KeyCode::KeyN,
+        KeyCode::KeyO,
+        KeyCode::KeyP,
+        KeyCode::KeyQ,
+        KeyCode::KeyR,
+        KeyCode::KeyS,
+        KeyCode::KeyT,
+        KeyCode::KeyU,
+        KeyCode::KeyV,
+        KeyCode::KeyW,
+        KeyCode::KeyX,
+        KeyCode::KeyY,
+        KeyCode::KeyZ,
+    ];
+    const DIGITS: [KeyCode; 10] = [
+        KeyCode::Digit0,
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+    ];
+    const FUNCTIONS: [KeyCode; 12] = [
+        KeyCode::F1,
+        KeyCode::F2,
+        KeyCode::F3,
+        KeyCode::F4,
+        KeyCode::F5,
+        KeyCode::F6,
+        KeyCode::F7,
+        KeyCode::F8,
+        KeyCode::F9,
+        KeyCode::F10,
+        KeyCode::F11,
+        KeyCode::F12,
+    ];
+    let index = |list: &[KeyCode]| {
+        list.iter()
+            .position(|&c| c == code)
+            .and_then(|i| u8::try_from(i).ok())
+    };
+    if let Some(i) = index(&LETTERS) {
+        return Some(PhysicalKey::letter(i));
+    }
+    if let Some(i) = index(&DIGITS) {
+        return Some(PhysicalKey::digit(i));
+    }
+    if let Some(i) = index(&FUNCTIONS) {
+        return Some(PhysicalKey::function(i + 1));
+    }
+    Some(match code {
+        KeyCode::ArrowLeft => PhysicalKey::ARROW_LEFT,
+        KeyCode::ArrowRight => PhysicalKey::ARROW_RIGHT,
+        KeyCode::ArrowUp => PhysicalKey::ARROW_UP,
+        KeyCode::ArrowDown => PhysicalKey::ARROW_DOWN,
+        KeyCode::Enter => PhysicalKey::ENTER,
+        KeyCode::NumpadEnter => PhysicalKey::NUMPAD_ENTER,
+        KeyCode::Tab => PhysicalKey::TAB,
+        KeyCode::Escape => PhysicalKey::ESCAPE,
+        KeyCode::Backspace => PhysicalKey::BACKSPACE,
+        KeyCode::Delete => PhysicalKey::DELETE,
+        KeyCode::Insert => PhysicalKey::INSERT,
+        KeyCode::Home => PhysicalKey::HOME,
+        KeyCode::End => PhysicalKey::END,
+        KeyCode::PageUp => PhysicalKey::PAGE_UP,
+        KeyCode::PageDown => PhysicalKey::PAGE_DOWN,
+        KeyCode::Space => PhysicalKey::SPACE,
+        KeyCode::ShiftLeft => PhysicalKey::SHIFT_LEFT,
+        KeyCode::ShiftRight => PhysicalKey::SHIFT_RIGHT,
+        KeyCode::ControlLeft => PhysicalKey::CONTROL_LEFT,
+        KeyCode::ControlRight => PhysicalKey::CONTROL_RIGHT,
+        KeyCode::AltLeft => PhysicalKey::ALT_LEFT,
+        KeyCode::AltRight => PhysicalKey::ALT_RIGHT,
+        KeyCode::SuperLeft => PhysicalKey::META_LEFT,
+        KeyCode::SuperRight => PhysicalKey::META_RIGHT,
+        KeyCode::CapsLock => PhysicalKey::CAPS_LOCK,
+        _ => return None,
+    })
+}
+
 /// A physical size in logical pixels.
 fn logical_size(size: PhysicalSize<u32>, scale_factor: f64) -> Size {
     let logical: LogicalSize<f64> = size.to_logical(scale_factor);
@@ -447,7 +766,8 @@ impl ApplicationHandler for WindowShell {
             }
             WindowEvent::Focused(focused) => {
                 if !focused {
-                    self.mouse_down = false;
+                    self.buttons = PointerButtons::NONE;
+                    self.trackpad = None;
                 }
                 self.send(AppEvent::FocusChanged(focused));
             }
@@ -463,15 +783,28 @@ impl ApplicationHandler for WindowShell {
                     // the app did not change.
                     self.send(AppEvent::RedrawRequested);
                 }
+                self.tick_clock();
                 if let Err(error) = self.render(event_loop) {
                     self.fail(event_loop, error);
                 }
+                self.update_cursor();
             }
             other => self.input_event(other, scale_factor),
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Fire gesture timers that are due (a long press while the mouse
+        // is still), then sleep until the next one.
+        self.tick_clock();
+        self.update_cursor();
+        let wake = self
+            .runner
+            .next_wakeup()
+            .and_then(|at| self.start.checked_add(at));
+        event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        // Running tickers keep `needs_frame` true, so an animation draws
+        // frame after frame (paced by the vsync of the surface).
         if let Some(active) = &self.active
             && self.runner.needs_frame()
             && !self.redraw_scheduled

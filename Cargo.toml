@@ -29,6 +29,7 @@ molt_gestures = { path = "crates/molt_gestures" }
 molt_shell = { path = "crates/molt_shell" }
 molt_scroll = { path = "crates/molt_scroll" }
 molt_semantics = { path = "crates/molt_semantics" }
+molt_material = { path = "crates/molt_material" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

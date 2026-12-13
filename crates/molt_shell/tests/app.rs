@@ -169,7 +169,9 @@ fn nothing_changed_means_no_frame_and_an_unchanged_report() {
         position: CENTER,
         delta: Offset::new(0.0, 10.0),
     });
-    app.handle_event(AppEvent::Key(molt_shell::KeyEvent::default()));
+    app.handle_event(AppEvent::Key(molt_shell::KeyEvent::down(
+        molt_widgets::LogicalKey::character("a"),
+    )));
     app.handle_event(AppEvent::Resized {
         logical_size: counter::SIZE,
         scale_factor: 1.0,

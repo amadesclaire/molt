@@ -113,9 +113,6 @@ mod tests {
         let m = hit_entry_transform(&t, &entry, Offset::new(6.0, 8.0));
         assert_eq!(m.transform_point(Offset::new(6.0, 8.0)), Offset::new(3.0, 4.0));
         assert_eq!(m.transform_point(Offset::new(10.0, 8.0)), Offset::new(5.0, 4.0));
-        assert_eq!(
-            global_rect(&t, leaf),
-            Some(Rect::from_ltwh(0.0, 0.0, 20.0, 20.0))
-        );
+        assert_eq!(global_rect(&t, leaf), Some(Rect::from_ltwh(0.0, 0.0, 20.0, 20.0)));
     }
 }

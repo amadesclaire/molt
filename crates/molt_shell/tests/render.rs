@@ -4,6 +4,9 @@
 #[path = "../examples/counter.rs"]
 mod counter;
 #[allow(dead_code)]
+#[path = "../examples/gestures_demo.rs"]
+mod gestures_demo;
+#[allow(dead_code)]
 #[path = "../examples/layout_gallery.rs"]
 mod layout_gallery;
 
@@ -51,6 +54,18 @@ fn counter_after_three_taps_golden() {
     let (rgba, width, height) = app.render_to_rgba().unwrap();
     assert_ne!(first, rgba);
     molt_harness::assert_golden!("counter_three_taps", rgba, width, height);
+}
+
+#[test]
+fn gestures_demo_first_frame_golden() {
+    let mut app = HeadlessApp::new(
+        gestures_demo::app(),
+        gestures_demo::window_config().app_config(1.0),
+    )
+    .unwrap();
+    let (rgba, width, height) = app.render_to_rgba().unwrap();
+    assert_eq!((width, height), (480, 320));
+    molt_harness::assert_golden!("gestures_demo_first_frame", rgba, width, height);
 }
 
 #[test]

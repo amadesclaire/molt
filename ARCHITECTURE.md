@@ -468,9 +468,8 @@ events, `VelocityTracker`, `GestureArenaManager` (operations return
 `ArenaOutcome`s instead of calling members back), recognizers (tap, double
 tap, long press, drags, scale, eager) and `GestureSystem`, which the owner
 feeds with hit-test results, events and the clock, and which returns
-`GestureEvent`s. Not wired into `molt_widgets` yet; the widget layer still
-uses the minimal tap-only `GestureDetector`. Details will be written here
-when it is.
+`GestureEvent`s. `molt_widgets` owns one `GestureSystem` in its
+`BuildOwner` (see below).
 
 ## molt_widgets
 
@@ -634,8 +633,43 @@ Widget library so far: the M4 render objects as widgets (`Container`,
 `Wrap`, the clips, `Opacity`, `Transform`, `RotatedBox`, `FittedBox`,
 `AspectRatio`, `IntrinsicWidth`/`Height`, `Offstage`, the overflow boxes,
 `IgnorePointer`, `AbsorbPointer`, `RepaintBoundary`, ...), `Builder`,
-`StatefulBuilder`, and a minimal tap-only `GestureDetector` backed by
-`RenderPointerListener` and `BuildOwner::dispatch_tap`.
+`StatefulBuilder`, and the input widgets below.
+
+### Input (pointers, focus, keys)
+
+The `BuildOwner` owns the input state; widgets only register into it, so
+nothing input-related lives in shared cells.
+
+- Pointers: `BuildOwner::handle_pointer_event(PointerEvent)` hit tests on
+  down (and pan-zoom start), collects `Listener` callbacks and the
+  recognizers of `RawGestureDetector`/`GestureDetector` along the hit path
+  deepest first, each with its global-to-local transform (computed in
+  `geometry.rs` from the transforming render objects, since hit test
+  entries carry no transform), and feeds `GestureSystem`. Gesture events
+  come back as `(RecognizerId, GestureEvent)` and run the detector's
+  callbacks with an `EventCx`. Recognizers are kept per element in the
+  owner (matched by type across rebuilds) and disposed when the element
+  unmounts; their final events are delivered after the build scope.
+  `advance_time(now)` fires gesture timers, `next_gesture_deadline()` says
+  when the next is due. A mouse tracker diffs the `MouseRegion`s under the
+  mouse after every pointer event and every frame (exit deepest first,
+  enter outermost first, then hover) and resolves `mouse_cursor()`.
+- Focus: Flutter's `FocusManager`/`FocusNode`/`FocusScopeNode` as a
+  `Tree<FocusId, FocusNodeData>` in the owner, handled by copyable
+  `FocusHandle`s. `Focus` (and `FocusScope`, `FocusTraversalGroup`,
+  `Shortcuts`, which build one) attach their node under the nearest
+  enclosing node on every build. Focus requests are applied after the
+  input event or the build scope, with `on_focus_change` callbacks and
+  rebuilds. Unmounting detaches nodes with Flutter's
+  `previouslyFocusedChild` rule. Traversal: reading order (left to right
+  only) and widget order policies, groups, next/previous (closed loop) and
+  directional focus.
+- Keys: `BuildOwner::handle_key_event(KeyEvent)` updates the held keys
+  (`HardwareKeyboard`) and bubbles the event from the primary focus up
+  through `on_key_event` handlers (`Handled` stops, `SkipRemainingHandlers`
+  stops unhandled). `Shortcuts` maps activators to intents (typed by
+  `TypeId`) and invokes the nearest `Actions` action from the primary
+  focus; `DefaultKeyboardActions` installs Flutter's `WidgetsApp` defaults.
 
 ### Tickers (decided, not in code yet)
 
@@ -655,9 +689,15 @@ shell whether to schedule another frame.
 `run_app` (feature `winit`, on by default) opens a window and presents on a
 wgpu surface, and `run_or_screenshot` writes one frame to a PNG instead
 when given `--screenshot <path>` or `MOLT_SCREENSHOT` (feature
-`screenshot`). Pointer input is reduced to
-taps through `BuildOwner::dispatch_tap` until `molt_gestures` is wired in.
-Details will be written here when it settles.
+`screenshot`). Platform pointer reports become `PointerEvent`s with a fresh
+pointer id per contact (hover, added and removed for the mouse); key events
+go to `handle_key_event`, window focus to `set_app_focused`. The runner
+keeps the app clock (`set_time`): gesture timers fire from it, tickers get
+it as the frame timestamp, and the window sleeps until `next_wakeup`.
+`needs_frame` is true only when something is dirty or a ticker runs, so
+input that changes nothing draws nothing. A `FontCollection` with the
+bundled test fonts is installed at startup (`molt_text` has no system
+fonts).
 
 ## molt_harness
 

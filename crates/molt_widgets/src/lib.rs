@@ -30,6 +30,7 @@
 //! `molt_text::FontCollection` service ([`BuildOwner::insert_service`]),
 //! styled through [`DefaultTextStyle`] and [`Directionality`].
 
+mod actions;
 mod animated;
 mod basic;
 mod builder;
@@ -38,6 +39,8 @@ mod custom;
 mod element;
 mod error;
 mod extra;
+mod focus;
+mod focus_widgets;
 mod geometry;
 mod gesture_detector;
 mod input;
@@ -49,11 +52,18 @@ pub mod testing;
 mod text;
 mod ticker;
 mod transitions;
+mod traversal;
 mod widget;
 
 #[cfg(test)]
 mod tests;
 
+pub use actions::{
+    Action, ActionBinding, Actions, ActivateIntent, AnyIntent, CallbackAction, CallbackShortcuts,
+    CharacterActivator, DefaultKeyboardActions, DirectionalFocusIntent, DismissIntent, DoNothingIntent,
+    FocusableActionDetector, Intent, NextFocusIntent, PreviousFocusIntent, RequestFocusIntent,
+    ScrollIncrementType, ScrollIntent, ShortcutActivator, Shortcuts, SingleActivator,
+};
 pub use animated::{
     AlignValues, AnimatedAlign, AnimatedContainer, AnimatedOpacity, AnimatedPadding, AnimatedPositioned,
     AnimatedRotation, AnimatedScale, AnimatedSlide, AnimationSpec, ContainerValues, ImplicitlyAnimatedState,
@@ -78,19 +88,23 @@ pub use extra::{
     AbsorbPointer, AspectRatio, FittedBox, FractionalTranslation, FractionallySizedBox, IgnorePointer,
     IndexedStack, IntrinsicHeight, IntrinsicWidth, Offstage, OverflowBox, RotatedBox, SizedOverflowBox, Wrap,
 };
+pub use focus::{FocusHandle, FocusId, KeyEventCallback, UnfocusDisposition};
+pub use focus_widgets::{Focus, FocusScope, FocusState, FocusTraversalGroup};
 pub use gesture_detector::{GestureCallback, GestureDetector, RawGestureDetector, RecognizerFactory};
 pub use input::{GestureHandler, PointerEventCallback};
 pub use key::{GlobalKey, Key, UniqueKey, ValueKey};
 pub use keyboard::{
     HardwareKeyboard, KeyEvent, KeyEventKind, KeyEventResult, LogicalKey, Modifiers, PhysicalKey,
 };
-pub use listener::{HitTestBehavior, Listener, MouseCursor, MouseRegion, RenderMouseRegion, RenderPointerListener};
+pub use listener::{
+    HitTestBehavior, Listener, MouseCursor, MouseRegion, RenderMouseRegion, RenderPointerListener,
+};
 pub use molt_gestures as gestures;
 pub use molt_gestures::{
-    DragDownDetails, DragEndDetails, DragStartBehavior, DragStartDetails, DragUpdateDetails, LongPressDownDetails,
-    LongPressEndDetails, LongPressMoveUpdateDetails, LongPressStartDetails, PointerButtons, PointerDeviceKind,
-    PointerEvent, PointerEventKind, PointerId, ScaleEndDetails, ScaleStartDetails, ScaleUpdateDetails,
-    TapDownDetails, TapUpDetails, Velocity,
+    DragDownDetails, DragEndDetails, DragStartBehavior, DragStartDetails, DragUpdateDetails,
+    LongPressDownDetails, LongPressEndDetails, LongPressMoveUpdateDetails, LongPressStartDetails,
+    PointerButtons, PointerDeviceKind, PointerEvent, PointerEventKind, PointerId, ScaleEndDetails,
+    ScaleStartDetails, ScaleUpdateDetails, TapDownDetails, TapUpDetails, Velocity,
 };
 pub use owner::{BuildOwner, FrameOutput};
 pub use text::{
@@ -98,6 +112,7 @@ pub use text::{
     PaddingDirectional, PositionedDirectional, RichText, Text, TextContent,
 };
 pub use transitions::{FadeTransition, RotationTransition, ScaleTransition, SizeTransition, SlideTransition};
+pub use traversal::{TraversalDirection, TraversalPolicy};
 pub use widget::{
     Children, InheritedMarker, InheritedWidget, IntoWidget, ParentDataMarker, ParentDataWidget, RenderMut,
     RenderObjectMarker, RenderObjectWidget, State, StatefulMarker, StatefulWidget, StatelessMarker,

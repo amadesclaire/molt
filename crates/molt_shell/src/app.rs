@@ -6,19 +6,29 @@
 //! [`needs_frame`](AppRunner::needs_frame), and calls
 //! [`draw_frame`](AppRunner::draw_frame) to get a scene to present. Nothing
 //! here knows about windows, surfaces or a GPU.
+//!
+//! The runner also keeps the app's clock. The binding moves it forward
+//! with [`set_time`](AppRunner::set_time) (the window uses a monotonic
+//! clock; tests advance it by hand): gesture timers (long press, double
+//! tap) fire from it, tickers get it as the frame timestamp, and
+//! [`next_wakeup`](AppRunner::next_wakeup) says when the binding must
+//! wake up for the next timer.
 
 use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use molt_core::{Affine, BoxConstraints, Color, Offset, Size};
+use molt_gestures::{PointerButtons, PointerDeviceKind, PointerEvent};
 use molt_paint::DisplayList;
-use molt_widgets::{BuildOwner, IntoWidget};
+use molt_text::FontCollection;
+use molt_widgets::{BuildOwner, IntoWidget, KeyEvent, MouseCursor};
 use vello::Scene;
 use vello::peniko;
 
 use crate::ShellError;
-use crate::pointer::TapTracker;
+use crate::pointer::{MOUSE_POINTER, PointerConverter};
 
 /// The initial surface of an [`AppRunner`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,23 +56,24 @@ impl Default for AppConfig {
 /// What kind of device produced a pointer event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PointerKind {
-    /// A mouse. The window binding reports the left button as pointer 0.
+    /// A mouse. The window binding reports it as pointer
+    /// [`MOUSE_POINTER`](crate::MOUSE_POINTER).
     #[default]
     Mouse,
     /// A finger on a touch screen.
     Touch,
+    /// A pen.
+    Stylus,
 }
 
-/// A keyboard event. A placeholder until focus and keyboard input land:
-/// the core accepts it and does nothing with it yet.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct KeyEvent {
-    /// Whether the key went down (true) or up (false).
-    pub pressed: bool,
-    /// Whether this is an automatic repeat of a held key.
-    pub repeat: bool,
-    /// The text the key produces, if any.
-    pub text: Option<String>,
+impl PointerKind {
+    fn device(self) -> PointerDeviceKind {
+        match self {
+            Self::Mouse => PointerDeviceKind::Mouse,
+            Self::Touch => PointerDeviceKind::Touch,
+            Self::Stylus => PointerDeviceKind::Stylus,
+        }
+    }
 }
 
 /// An input or lifecycle event for an [`AppRunner`]. All positions and
@@ -77,7 +88,8 @@ pub enum AppEvent {
         /// The new number of physical pixels per logical pixel.
         scale_factor: f64,
     },
-    /// A pointer touched the surface or a mouse button went down.
+    /// A pointer touched the surface or the primary mouse button went
+    /// down. Each such contact gets a fresh pointer id in the widgets.
     PointerDown {
         /// Identifies the pointer across down, move and up.
         pointer: u64,
@@ -86,7 +98,8 @@ pub enum AppEvent {
         /// The device.
         kind: PointerKind,
     },
-    /// A pointer moved, whether down or hovering.
+    /// A pointer moved: a drag while down, a hover otherwise (mice and
+    /// pens only).
     PointerMove {
         /// Identifies the pointer.
         pointer: u64,
@@ -95,7 +108,7 @@ pub enum AppEvent {
         /// The device.
         kind: PointerKind,
     },
-    /// A pointer left the surface or a mouse button went up.
+    /// A pointer left the surface or the mouse buttons went up.
     PointerUp {
         /// Identifies the pointer.
         pointer: u64,
@@ -113,7 +126,25 @@ pub enum AppEvent {
         /// The device.
         kind: PointerKind,
     },
-    /// A scroll wheel or touchpad scrolled. Not delivered to widgets yet.
+    /// The set of pressed mouse buttons changed. Going from none to some
+    /// is a down, from some to none an up, otherwise a move with the new
+    /// buttons.
+    MouseButtons {
+        /// Identifies the mouse.
+        pointer: u64,
+        /// Where the mouse is.
+        position: Offset,
+        /// The buttons now pressed.
+        buttons: PointerButtons,
+    },
+    /// A hovering pointer (a mouse) left the surface.
+    PointerLeft {
+        /// Identifies the pointer.
+        pointer: u64,
+    },
+    /// A scroll wheel scrolled, at the mouse
+    /// ([`MOUSE_POINTER`](crate::MOUSE_POINTER)). Delivered to
+    /// [`Listener::on_pointer_signal`](molt_widgets::Listener::on_pointer_signal).
     Scroll {
         /// The pointer position.
         position: Offset,
@@ -121,7 +152,30 @@ pub enum AppEvent {
         /// convention: positive `dy` scrolls down (content moves up).
         delta: Offset,
     },
-    /// A key went down or up. Not delivered to widgets yet.
+    /// A trackpad pan or pinch started.
+    PanZoomStart {
+        /// Identifies the trackpad gesture source.
+        pointer: u64,
+        /// The pointer position.
+        position: Offset,
+    },
+    /// A trackpad pan or pinch changed.
+    PanZoomUpdate {
+        /// Identifies the trackpad gesture source.
+        pointer: u64,
+        /// Total pan since the start, logical pixels.
+        pan: Offset,
+        /// Total scale since the start.
+        scale: f64,
+        /// Total rotation since the start, radians clockwise.
+        rotation: f64,
+    },
+    /// A trackpad pan or pinch ended.
+    PanZoomEnd {
+        /// Identifies the trackpad gesture source.
+        pointer: u64,
+    },
+    /// A key went down, up or repeated. Sent to the focused widget.
     Key(KeyEvent),
     /// The surface gained (true) or lost (false) keyboard focus.
     FocusChanged(bool),
@@ -190,7 +244,8 @@ pub struct AppRunner {
     logical_size: Size,
     scale_factor: f64,
     background: Color,
-    taps: TapTracker,
+    pointers: PointerConverter,
+    now: Duration,
     pending: Pending,
     last: Option<DrawnFrame>,
     frame_count: u64,
@@ -220,6 +275,11 @@ impl AppRunner {
     /// [`ShellError::Build`] if the first build reports an error.
     pub fn new<M>(root: impl IntoWidget<M>, config: AppConfig) -> Result<Self, ShellError> {
         let mut owner = BuildOwner::new();
+        // `molt_text` has no system fonts: text needs a font collection,
+        // and the bundled test fonts are the ones there are.
+        if owner.service::<FontCollection>().is_none() {
+            owner.insert_service(FontCollection::with_test_fonts());
+        }
         owner.set_root(root)?;
         Ok(Self {
             owner,
@@ -228,7 +288,8 @@ impl AppRunner {
             logical_size: sanitize_size(config.logical_size),
             scale_factor: sanitize_scale(config.scale_factor),
             background: config.background,
-            taps: TapTracker::default(),
+            pointers: PointerConverter::default(),
+            now: Duration::ZERO,
             pending: Pending::Frame,
             last: None,
             frame_count: 0,
@@ -320,10 +381,43 @@ impl AppRunner {
     }
 
     /// Whether [`draw_frame`](Self::draw_frame) should be called: nothing
-    /// has been drawn yet, or an event, resize, root change or owner access
-    /// may have changed what is on screen.
+    /// has been drawn yet, a resize, root change or owner access may have
+    /// changed what is on screen, a widget needs to rebuild (an event
+    /// callback set state), or a ticker is running (an animation wants
+    /// the next frame).
     pub fn needs_frame(&self) -> bool {
-        self.pending != Pending::Idle
+        self.pending != Pending::Idle || self.owner.needs_build() || self.owner.has_active_tickers()
+    }
+
+    /// The app clock: the time of the last [`set_time`](Self::set_time).
+    pub fn now(&self) -> Duration {
+        self.now
+    }
+
+    /// Moves the app clock to `now` (it never goes back) and fires the
+    /// gesture timers that are due, such as a long press. Returns how many
+    /// callbacks ran.
+    pub fn set_time(&mut self, now: Duration) -> usize {
+        if now > self.now {
+            self.now = now;
+        }
+        self.owner.advance_time(self.now)
+    }
+
+    /// Moves the app clock forward by `by`. See [`set_time`](Self::set_time).
+    pub fn advance_time(&mut self, by: Duration) -> usize {
+        self.set_time(self.now.saturating_add(by))
+    }
+
+    /// When the next gesture timer is due, on the app clock. A binding
+    /// should wake up then and call [`set_time`](Self::set_time).
+    pub fn next_wakeup(&self) -> Option<Duration> {
+        self.owner.next_gesture_deadline()
+    }
+
+    /// The mouse cursor the widgets under the mouse ask for.
+    pub fn mouse_cursor(&self) -> MouseCursor {
+        self.owner.mouse_cursor()
     }
 
     /// Asks for a frame, unless a forced one is already pending.
@@ -333,14 +427,15 @@ impl AppRunner {
         }
     }
 
-    /// Handles one event. Returns true if the event did something: a tap
-    /// reached at least one callback, the surface changed, or a redraw or
-    /// close was requested.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "events are owned; key and scroll events will be consumed once focus and gestures land"
-    )]
+    /// Handles one event. Returns true if the event did something: a
+    /// pointer event reached at least one callback, a key event was
+    /// handled, the surface changed, or a redraw or close was requested.
+    ///
+    /// Pointer and key events run widget callbacks right away. Whatever
+    /// they change shows up in [`needs_frame`](Self::needs_frame); an event
+    /// that changes nothing asks for no frame.
     pub fn handle_event(&mut self, event: AppEvent) -> bool {
+        let now = self.now;
         match event {
             AppEvent::Resized {
                 logical_size,
@@ -356,35 +451,17 @@ impl AppRunner {
                 self.request_frame();
                 true
             }
-            AppEvent::PointerDown {
-                pointer, position, ..
-            } => {
-                self.taps.down(pointer, position);
-                false
-            }
-            AppEvent::PointerMove {
-                pointer, position, ..
-            } => {
-                self.taps.moved(pointer, position);
-                false
-            }
-            AppEvent::PointerUp {
-                pointer, position, ..
-            } => match self.taps.up(pointer, position) {
-                Some(tap) => self.dispatch_tap(tap),
-                None => false,
-            },
-            AppEvent::PointerCancel { pointer, .. } => {
-                self.taps.cancel(pointer);
-                false
-            }
-            AppEvent::Scroll { .. } | AppEvent::Key(_) => false,
+            AppEvent::Key(event) => self.owner.handle_key_event(event),
             AppEvent::FocusChanged(focused) => {
                 self.focused = focused;
-                if !focused {
-                    self.taps.clear();
-                }
-                false
+                let ran = if focused {
+                    false
+                } else {
+                    let events = self.pointers.cancel_all(now);
+                    self.dispatch(events)
+                };
+                self.owner.set_app_focused(focused);
+                ran
             }
             AppEvent::CloseRequested => {
                 self.close_requested = true;
@@ -394,23 +471,71 @@ impl AppRunner {
                 self.pending = Pending::ForcedFrame;
                 true
             }
+            pointer => {
+                let events = self.pointer_events(&pointer, now);
+                self.dispatch(events)
+            }
         }
     }
 
-    /// Delivers a tap at `position` (logical) to every hit tap callback.
-    fn dispatch_tap(&mut self, position: Offset) -> bool {
-        let ran = self.owner.dispatch_tap(position);
-        // `BuildOwner` cannot tell whether a callback dirtied anything, so
-        // any callback that ran may have changed the UI.
-        if ran > 0 {
-            self.request_frame();
+    /// The pointer events for a pointer report.
+    fn pointer_events(&mut self, event: &AppEvent, now: Duration) -> Vec<PointerEvent> {
+        match *event {
+            AppEvent::PointerDown {
+                pointer,
+                position,
+                kind,
+            } => self.pointers.down(pointer, kind.device(), position, now),
+            AppEvent::PointerMove {
+                pointer,
+                position,
+                kind,
+            } => self.pointers.moved(pointer, kind.device(), position, now),
+            AppEvent::PointerUp {
+                pointer,
+                position,
+                kind,
+            } => self.pointers.up(pointer, kind.device(), position, now),
+            AppEvent::PointerCancel {
+                pointer, position, ..
+            } => self.pointers.cancel(pointer, position, now),
+            AppEvent::MouseButtons {
+                pointer,
+                position,
+                buttons,
+            } => self
+                .pointers
+                .buttons(pointer, PointerDeviceKind::Mouse, position, buttons, now),
+            AppEvent::PointerLeft { pointer } => self.pointers.left(pointer, now),
+            AppEvent::Scroll { position, delta } => self.pointers.scroll(MOUSE_POINTER, position, delta, now),
+            AppEvent::PanZoomStart { pointer, position } => {
+                self.pointers.pan_zoom_start(pointer, position, now)
+            }
+            AppEvent::PanZoomUpdate {
+                pointer,
+                pan,
+                scale,
+                rotation,
+            } => self.pointers.pan_zoom_update(pointer, pan, scale, rotation, now),
+            AppEvent::PanZoomEnd { pointer } => self.pointers.pan_zoom_end(pointer, now),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Sends pointer events to the widgets. Returns whether any callback
+    /// ran.
+    fn dispatch(&mut self, events: Vec<PointerEvent>) -> bool {
+        let mut ran = 0;
+        for event in events {
+            ran += self.owner.handle_pointer_event(event);
         }
         ran > 0
     }
 
     /// Runs a frame and returns the scene to present.
     ///
-    /// Builds dirty widgets, lays the root out with tight constraints of
+    /// Ticks the running tickers with the app clock as the frame
+    /// timestamp (Flutter's `handleBeginFrame`), builds dirty widgets, lays the root out with tight constraints of
     /// the logical size, paints, and encodes the display list into the
     /// scene scaled by the scale factor. When the display list (by
     /// pointer), size, scale and background match the previous frame, the
@@ -425,6 +550,7 @@ impl AppRunner {
     pub fn draw_frame(&mut self) -> Result<Frame<'_>, ShellError> {
         let forced = self.pending == Pending::ForcedFrame;
         self.pending = Pending::Idle;
+        self.owner.begin_frame(self.now);
         let output = self.owner.pump(BoxConstraints::tight(self.logical_size))?;
         let same = self.last.as_ref().is_some_and(|last| {
             Arc::ptr_eq(&last.display_list, &output.display_list)

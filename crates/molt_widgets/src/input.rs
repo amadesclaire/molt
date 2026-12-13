@@ -42,8 +42,8 @@ use molt_render::{HitTestEntry, RenderTree};
 
 use crate::context::EventCx;
 use crate::element::ElementId;
-use crate::gesture_detector::RecognizerFactory;
 use crate::geometry::hit_entry_transform;
+use crate::gesture_detector::RecognizerFactory;
 use crate::listener::{MouseCursor, RenderMouseRegion, RenderPointerListener};
 use crate::owner::BuildOwner;
 

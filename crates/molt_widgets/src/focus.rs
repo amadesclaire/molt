@@ -14,7 +14,8 @@
 
 use std::rc::Rc;
 
-use molt_core::{Rect, Tree};
+use molt_core::Rect;
+use molt_core::tree::Tree;
 
 use crate::context::{EventCx, OwnerContext, ValueCallback, owner_of, owner_of_mut};
 use crate::element::ElementId;
@@ -45,6 +46,7 @@ pub enum UnfocusDisposition {
 }
 
 /// One focus node.
+#[allow(clippy::struct_excessive_bools)] // Flutter's node properties.
 pub(crate) struct FocusNodeData {
     pub(crate) debug_label: Option<String>,
     /// The element of the [`Focus`](crate::Focus) widget it is attached
@@ -193,7 +195,8 @@ impl FocusManager {
     }
 
     pub(crate) fn has_focus(&self, id: FocusId) -> bool {
-        self.primary.is_some_and(|p| self.nodes.is_ancestor_or_self(id, p))
+        self.primary
+            .is_some_and(|p| self.nodes.is_ancestor_or_self(id, p))
     }
 
     /// Flutter's `focusedChild`: the most recent entry of a scope's
@@ -427,11 +430,7 @@ impl FocusManager {
             return;
         }
         data.can_request_focus = value;
-        let is_scope = data.is_scope;
-        // A scope that cannot be focused gives up focus within itself; a
-        // node only when it has primary focus... Flutter unfocuses either
-        // when it has focus.
-        if !value && (self.has_focus(id) || self.marked == Some(id)) && (!is_scope || self.has_focus(id)) {
+        if !value && self.has_focus(id) {
             self.unfocus(id, UnfocusDisposition::PreviouslyFocusedChild);
         }
         self.needs_update = true;
@@ -465,6 +464,7 @@ impl FocusManager {
             return Vec::new();
         }
         self.needs_update = false;
+        let previous = self.primary;
         for (scope, node) in std::mem::take(&mut self.autofocus) {
             // `_Autofocus.applyIfValid`.
             let valid = self.is_attached(scope)
@@ -486,20 +486,49 @@ impl FocusManager {
         if let Some(marked) = self.marked.take() {
             self.primary = Some(marked);
         }
-        self.collect_notifications()
+        self.collect_notifications(previous)
     }
 
     /// Compares every node's focus state with what its widget was last
     /// told. Flutter tracks dirty nodes instead; comparing everything also
-    /// reports a lost focus whose node was detached.
-    fn collect_notifications(&mut self) -> Vec<FocusNotification> {
+    /// reports a lost focus whose node was detached. The order follows
+    /// Flutter's: newly focused ancestors, ancestors that lost focus, the
+    /// old primary focus, the new one, then anything else, deepest first.
+    fn collect_notifications(&mut self, previous: Option<FocusId>) -> Vec<FocusNotification> {
         let primary = self.primary;
-        let focused: Vec<FocusId> = match primary {
-            Some(p) => std::iter::once(p).chain(self.nodes.ancestors(p)).collect(),
-            None => Vec::new(),
+        let ancestors = |id: Option<FocusId>| -> Vec<FocusId> {
+            id.map(|id| self.nodes.ancestors(id).collect())
+                .unwrap_or_default()
         };
+        let previous = previous.filter(|&p| self.nodes.contains(p));
+        let previous_path = ancestors(previous);
+        let next_path = ancestors(primary);
+        let mut order: Vec<FocusId> = Vec::new();
+        order.extend(next_path.iter().filter(|n| !previous_path.contains(n)));
+        order.extend(previous_path.iter().filter(|n| !next_path.contains(n)));
+        order.extend(previous);
+        order.extend(primary);
+        let mut rest: Vec<(usize, FocusId)> = self
+            .nodes
+            .iter()
+            .map(|(k, _)| k)
+            .filter(|k| !order.contains(k))
+            .map(|k| (self.nodes.depth(k), k))
+            .collect();
+        rest.sort_by_key(|&(depth, _)| std::cmp::Reverse(depth));
+        order.extend(rest.into_iter().map(|(_, k)| k));
+        let mut focused = next_path;
+        focused.extend(primary);
         let mut out = Vec::new();
-        for (id, data) in self.nodes_mut_iter() {
+        let mut seen = Vec::new();
+        for id in order {
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            let Some(data) = self.nodes.get_mut(id) else {
+                continue;
+            };
             let has_focus = focused.contains(&id);
             let has_primary = primary == Some(id);
             if has_focus == data.notified_focus && has_primary == data.notified_primary {
@@ -518,31 +547,6 @@ impl FocusManager {
             });
         }
         out
-    }
-
-    fn nodes_mut_iter(&mut self) -> Vec<(FocusId, &mut FocusNodeData)> {
-        let keys: Vec<FocusId> = self.nodes.iter().map(|(k, _)| k).collect();
-        // Deepest first, so inner callbacks run before outer ones.
-        let mut keys: Vec<(usize, FocusId)> = keys.into_iter().map(|k| (self.nodes.depth(k), k)).collect();
-        keys.sort_by_key(|&(depth, _)| std::cmp::Reverse(depth));
-        let mut out = Vec::with_capacity(keys.len());
-        let mut rest: Vec<(FocusId, &mut FocusNodeData)> = Vec::new();
-        let _ = &mut rest;
-        // Borrow each node once: collect raw order then map through iter_mut.
-        let order: Vec<FocusId> = keys.into_iter().map(|(_, k)| k).collect();
-        let mut by_key: std::collections::HashMap<FocusId, &mut FocusNodeData> =
-            self.nodes.iter_mut().collect();
-        for key in order {
-            if let Some(data) = by_key.remove(&key) {
-                out.push((key, data));
-            }
-        }
-        out
-    }
-
-    /// Every attached node, root first, in tree order.
-    pub(crate) fn attached_nodes(&self) -> impl Iterator<Item = FocusId> + '_ {
-        self.nodes.descendants(self.root)
     }
 
     /// `id` and its ancestors, nearest first: the key event bubbling path.
@@ -739,6 +743,7 @@ impl BuildOwner {
     /// event to the key handlers from the primary focus up to the root
     /// until one handles it. Flutter's `FocusManager._handleKeyMessage`.
     /// Returns whether a handler handled it.
+    #[allow(clippy::needless_pass_by_value)] // Like `handle_pointer_event`.
     pub fn handle_key_event(&mut self, event: KeyEvent) -> bool {
         self.apply_focus_changes();
         self.focus.keyboard.handle(&event);

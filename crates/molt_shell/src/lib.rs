@@ -12,10 +12,14 @@
 //! - [`run_app`] (feature `winit`, on by default) opens a window and
 //!   presents frames on a wgpu surface.
 //!
-//! Pointer input is reduced to taps for now: a pointer that goes down and
-//! comes up within [`TAP_SLOP`] calls
-//! [`BuildOwner::dispatch_tap`](molt_widgets::BuildOwner::dispatch_tap).
-//! The gesture arena of `molt_gestures` will replace this.
+//! Input goes to the widgets the way Flutter's binding sends it: pointer
+//! reports become `molt_gestures` pointer events (fresh pointer ids per
+//! contact, hover and added/removed for the mouse) dispatched through
+//! [`BuildOwner::handle_pointer_event`](molt_widgets::BuildOwner::handle_pointer_event),
+//! and key events go to
+//! [`BuildOwner::handle_key_event`](molt_widgets::BuildOwner::handle_key_event).
+//! The runner keeps a clock for gesture timers and tickers, and draws a
+//! frame only when something changed or an animation runs.
 //!
 //! ```no_run
 //! use molt_core::{Color, Size};
@@ -38,12 +42,13 @@ mod pointer;
 #[cfg(feature = "winit")]
 mod window;
 
-pub use app::{AppConfig, AppEvent, AppRunner, Frame, KeyEvent, PointerKind};
+pub use app::{AppConfig, AppEvent, AppRunner, Frame, PointerKind};
 pub use error::ShellError;
 pub use headless::{HeadlessApp, OffscreenRenderer};
 #[cfg(feature = "screenshot")]
 pub use launch::write_png;
 pub use launch::{LaunchOptions, SCREENSHOT_ENV, WindowConfig, run_or_screenshot};
-pub use pointer::TAP_SLOP;
+pub use molt_widgets::{KeyEvent, MouseCursor, PointerButtons};
+pub use pointer::{MOUSE_POINTER, TAP_SLOP};
 #[cfg(feature = "winit")]
-pub use window::{MOUSE_POINTER, run_app};
+pub use window::run_app;

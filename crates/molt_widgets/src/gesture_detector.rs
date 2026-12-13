@@ -266,7 +266,10 @@ impl GestureCallbacks {
     /// `TapGestureRecognizer.isPointerAllowed` per button.
     fn tap_buttons(&self) -> PointerButtons {
         let mut buttons = PointerButtons::NONE;
-        if self.on_tap_down.is_some() || self.on_tap_up.is_some() || self.on_tap.is_some() || self.on_tap_cancel.is_some()
+        if self.on_tap_down.is_some()
+            || self.on_tap_up.is_some()
+            || self.on_tap.is_some()
+            || self.on_tap_cancel.is_some()
         {
             buttons = buttons | PointerButtons::PRIMARY;
         }
@@ -287,7 +290,9 @@ impl GestureCallbacks {
     }
 
     fn has_double_tap(&self) -> bool {
-        self.on_double_tap_down.is_some() || self.on_double_tap.is_some() || self.on_double_tap_cancel.is_some()
+        self.on_double_tap_down.is_some()
+            || self.on_double_tap.is_some()
+            || self.on_double_tap_cancel.is_some()
     }
 
     fn has_long_press(&self) -> bool {
