@@ -67,9 +67,10 @@ impl HitTestResult {
     /// The entries with their global-to-local transforms, deepest first.
     /// Entries pushed from outside get the identity.
     pub fn entries_with_transforms(&self) -> impl Iterator<Item = (HitTestEntry, Affine)> + '_ {
-        self.entries.iter().enumerate().map(|(i, e)| {
-            (*e, self.transform(i).unwrap_or(Affine::IDENTITY))
-        })
+        self.entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (*e, self.transform(i).unwrap_or(Affine::IDENTITY)))
     }
 
     /// The ids of the hit nodes, deepest first.
@@ -242,8 +243,11 @@ impl<'a> HitTestCtx<'a> {
     pub fn hit_test_children_with_paint_transform(&mut self, transform: Affine, position: Offset) -> bool {
         for child in self.children().rev() {
             let child_offset = self.child_offset(child);
-            if self.hit_test_child_with_paint_transform(child, transform * Affine::translate(child_offset), position)
-            {
+            if self.hit_test_child_with_paint_transform(
+                child,
+                transform * Affine::translate(child_offset),
+                position,
+            ) {
                 return true;
             }
         }

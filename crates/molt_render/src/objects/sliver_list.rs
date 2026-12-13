@@ -235,7 +235,9 @@ impl RenderObject for RenderSliverList {
         let previously_placed = std::mem::take(&mut self.placed);
         let mut dormant: Vec<Held> = all_held
             .iter()
-            .filter(|h| h.keep_alive && !previously_placed.contains(&h.id) && read_layout_offset(ctx, h.id).is_some())
+            .filter(|h| {
+                h.keep_alive && !previously_placed.contains(&h.id) && read_layout_offset(ctx, h.id).is_some()
+            })
             .copied()
             .collect();
         loop {
@@ -245,7 +247,7 @@ impl RenderObject for RenderSliverList {
                 .copied()
                 .collect();
             self.last_needed = None;
-            let geometry = self.layout_held(ctx, constraints, active, &strays);
+            let geometry = self.layout_held(ctx, constraints, &active, &strays);
             let needed = self.last_needed;
             let in_range = |h: &Held| needed.is_some_and(|(first, last)| h.index >= first && h.index <= last);
             let revived: Vec<Held> = dormant.iter().filter(|h| in_range(h)).copied().collect();
@@ -253,7 +255,8 @@ impl RenderObject for RenderSliverList {
                 return geometry;
             }
             for h in &revived {
-                if let Some(data) = ctx.child_parent_data_mut::<crate::sliver::SliverMultiBoxParentData>(h.id) {
+                if let Some(data) = ctx.child_parent_data_mut::<crate::sliver::SliverMultiBoxParentData>(h.id)
+                {
                     data.layout_offset = None;
                 }
             }
@@ -295,7 +298,7 @@ impl RenderSliverList {
         &mut self,
         ctx: &mut LayoutCtx<'_>,
         constraints: SliverConstraints,
-        held: Vec<Held>,
+        held: &[Held],
         strays: &[RenderId],
     ) -> SliverGeometry {
         let c = constraints;
@@ -304,11 +307,11 @@ impl RenderSliverList {
         let start = (c.scroll_offset + c.cache_origin).max(0.0);
         let end_target = start + c.remaining_cache_extent;
         if self.child_count == Some(0) {
-            self.request(ctx, &held, strays, None, true);
+            self.request(ctx, held, strays, None, true);
             return SliverGeometry::ZERO;
         }
         if held.is_empty() {
-            return self.layout_without_children(ctx, &held, strays, start, end_target);
+            return self.layout_without_children(ctx, held, strays, start, end_target);
         }
 
         // Split the held children into runs of consecutive indices and pick
@@ -435,7 +438,7 @@ impl RenderSliverList {
                 // early return.
                 run.write_offsets(ctx);
                 let index = run.held[cur].index;
-                self.request(ctx, &held, strays, Some((index, index)), true);
+                self.request(ctx, held, strays, Some((index, index)), true);
                 return SliverGeometry::from_extents(end, 0.0, end);
             }
             missing_trailing = true;
@@ -479,7 +482,7 @@ impl RenderSliverList {
                     first.saturating_add(Self::children_for(end_target - anchor_offset, average) - 1),
                 );
                 self.pending_anchor = Some((first, anchor_offset));
-                self.request(ctx, &held, strays, Some((first, last)), false);
+                self.request(ctx, held, strays, Some((first, last)), false);
                 let total = extrapolate_max_scroll_offset(
                     run.held[lead].index,
                     last_needed,
@@ -509,7 +512,7 @@ impl RenderSliverList {
                     first.saturating_add(Self::children_for(end_target - anchor_offset, average) - 1),
                 );
                 self.pending_anchor = Some((first, anchor_offset));
-                self.request(ctx, &held, strays, Some((first, last)), false);
+                self.request(ctx, held, strays, Some((first, last)), false);
                 let total = extrapolate_max_scroll_offset(
                     run.held[first_useful].index,
                     run.held[last_useful].index,
@@ -547,13 +550,7 @@ impl RenderSliverList {
                 self.placed.push(id);
             }
         }
-        self.request(
-            ctx,
-            &held,
-            strays,
-            Some((first_needed, last_needed)),
-            reached_end,
-        );
+        self.request(ctx, held, strays, Some((first_needed, last_needed)), reached_end);
         geometry
     }
 }

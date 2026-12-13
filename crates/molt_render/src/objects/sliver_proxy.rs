@@ -251,7 +251,8 @@ fn default_hit_test_sliver(ctx: &mut HitTestCtx<'_>, main: f64, cross: f64) -> b
     let (Some(constraints), Some(geometry)) = (ctx.sliver_constraints(), ctx.sliver_geometry()) else {
         return false;
     };
-    if main < 0.0 || main >= geometry.hit_test_extent || cross < 0.0 || cross >= constraints.cross_axis_extent {
+    if main < 0.0 || main >= geometry.hit_test_extent || cross < 0.0 || cross >= constraints.cross_axis_extent
+    {
         return false;
     }
     let position = constraints.physical_position(geometry.paint_extent, main, cross);

@@ -945,3 +945,104 @@ fn root_key_change_keeps_root_id() {
     assert_eq!(owner.node_by_source(77).unwrap().id(), NodeId::ROOT);
     assert_eq!(id_of(&owner, 2), NodeId(1));
 }
+
+// ---- scroll indices ----
+
+fn indexed(key: SourceKey, y: f64, index: usize, hidden: bool) -> SemanticsElement {
+    let mut config = SemanticsConfiguration::new()
+        .boundary()
+        .with_label(format!("item {index}"))
+        .with_index_in_parent(index);
+    if hidden {
+        config = config.with_flag(SemanticsFlag::IsHidden);
+    }
+    el(key, 0.0, y, 100.0, 20.0).with_config(config)
+}
+
+/// Root > a scroll container from `config` > items 3, 4 and 5 (item 3
+/// hidden).
+fn scrollable(config: SemanticsConfiguration) -> SemanticsOwner {
+    owner_for(&build(|b| {
+        b.push(el(2, 0.0, 0.0, 100.0, 60.0).with_config(config.boundary()));
+        b.leaf(indexed(3, 0.0, 3, true));
+        b.leaf(indexed(4, 20.0, 4, false));
+        b.leaf(indexed(5, 40.0, 5, false));
+        b.pop();
+    }))
+}
+
+fn scroll_config() -> SemanticsConfiguration {
+    let mut config = SemanticsConfiguration::new();
+    config.scroll_position = Some(0.0);
+    config.scroll_child_count = Some(30);
+    config
+}
+
+#[test]
+fn scroll_index_is_the_first_visible_child_index() {
+    let owner = scrollable(scroll_config());
+    let scroll = owner.node(id_of(&owner, 2)).unwrap();
+    assert_eq!(scroll.scroll_index(), Some(4), "{}", owner.debug_dump());
+    assert_eq!(scroll.scroll_child_count(), Some(30));
+    let data = owner.data(id_of(&owner, 2)).unwrap();
+    assert_eq!((data.scroll_index, data.scroll_child_count), (Some(4), Some(30)));
+    for key in 3..=5 {
+        let index = usize::try_from(key).unwrap();
+        assert_eq!(
+            owner.node(id_of(&owner, key)).unwrap().index_in_parent(),
+            Some(index)
+        );
+        assert_eq!(
+            owner.data(id_of(&owner, key)).unwrap().index_in_parent,
+            Some(index)
+        );
+    }
+    assert!(owner.debug_dump().contains("indexInParent: 4"));
+}
+
+#[test]
+fn explicit_scroll_index_and_implicit_scrolling() {
+    let mut config = scroll_config();
+    config.scroll_index = Some(9);
+    let owner = scrollable(config);
+    assert_eq!(owner.node(id_of(&owner, 2)).unwrap().scroll_index(), Some(9));
+
+    // A container with implicit scrolling is a scroll container too.
+    let mut config = SemanticsConfiguration::new();
+    config.set_has_implicit_scrolling(true);
+    assert!(config.has_implicit_scrolling() && config.is_scroll_container());
+    let owner = scrollable(config);
+    let data = owner.data(id_of(&owner, 2)).unwrap();
+    assert!(data.has_flag(SemanticsFlag::HasImplicitScrolling));
+    assert_eq!(data.scroll_index, Some(4));
+
+    // Any other container gets no scroll index.
+    let owner = scrollable(SemanticsConfiguration::new().with_label("plain"));
+    assert_eq!(owner.node(id_of(&owner, 2)).unwrap().scroll_index(), None);
+}
+
+#[test]
+fn index_in_parent_merges_into_the_enclosing_node() {
+    let owner = owner_for(&build(|b| {
+        b.push(
+            el(2, 0.0, 0.0, 100.0, 20.0)
+                .with_config(SemanticsConfiguration::new().boundary().with_label("row")),
+        );
+        b.leaf(
+            el(3, 0.0, 0.0, 100.0, 20.0).with_config(SemanticsConfiguration::new().with_index_in_parent(7)),
+        );
+        b.pop();
+    }));
+    assert_eq!(owner.len(), 2, "{}", owner.debug_dump());
+    assert_eq!(owner.data(id_of(&owner, 2)).unwrap().index_in_parent, Some(7));
+
+    // The parent's own index wins, as in Flutter's absorb.
+    let mut parent = SemanticsConfiguration::new().with_index_in_parent(1);
+    parent.absorb(&SemanticsConfiguration::new().with_index_in_parent(2));
+    assert_eq!(parent.index_in_parent, Some(1));
+    let mut parent = SemanticsConfiguration::new();
+    assert!(!parent.has_been_annotated());
+    parent.absorb(&SemanticsConfiguration::new().with_index_in_parent(2));
+    assert_eq!(parent.index_in_parent, Some(2));
+    assert!(parent.has_been_annotated());
+}

@@ -5,19 +5,22 @@
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
 
-use molt_core::{Affine, Alignment, AxisDirection, BoxConstraints, Color, EdgeInsets, Offset, Rect, ScrollDirection, Size};
+use molt_core::{
+    Affine, Alignment, AxisDirection, BoxConstraints, Color, EdgeInsets, Offset, Rect, ScrollDirection, Size,
+};
 use molt_paint::{DisplayList, DrawOp};
 use molt_semantics::{NodeId, SemanticsFlag, SemanticsOwner, SemanticsProperties};
 
 use crate::test_support::{Counter, Probe, Stack, counter};
-use molt_core::GrowthDirection;
 use crate::{
-    LayerLink, PersistentHeaderMode, RenderConstrainedBox, RenderFollowerLayer, RenderId, RenderIndexedSemantics,
-    RenderLeaderLayer, RenderObject, RenderPadding, RenderRepaintBoundary, RenderSemanticsAnnotations, RenderSingleChildViewport,
-    RenderSliverFixedExtentList, RenderSliverIgnorePointer, RenderSliverList, RenderSliverOffstage,
-    RenderSliverOpacity, RenderSliverPersistentHeader, RenderSliverToBoxAdapter, RenderTransform, RenderTree,
-    RenderViewport, SemanticsError, SliverChildRequests, SliverGeometry, SliverMultiBoxParentData,
+    LayerLink, PersistentHeaderMode, RenderConstrainedBox, RenderFollowerLayer, RenderId,
+    RenderIndexedSemantics, RenderLeaderLayer, RenderObject, RenderPadding, RenderRepaintBoundary,
+    RenderSemanticsAnnotations, RenderSingleChildViewport, RenderSliverFixedExtentList,
+    RenderSliverIgnorePointer, RenderSliverList, RenderSliverOffstage, RenderSliverOpacity,
+    RenderSliverPersistentHeader, RenderSliverToBoxAdapter, RenderTransform, RenderTree, RenderViewport,
+    SemanticsError, SliverChildRequests, SliverGeometry, SliverMultiBoxParentData,
 };
+use molt_core::GrowthDirection;
 
 fn tight(w: f64, h: f64) -> BoxConstraints {
     BoxConstraints::tight(Size::new(w, h))
@@ -122,14 +125,20 @@ fn nested_transforms_with_rotation_map_points() {
         t.transform_to_ancestor(scale, None).transform_point(Offset::ZERO),
         t.local_to_global(scale, Offset::ZERO),
     );
-    assert_eq!(t.transform_to_ancestor(root, Some(p)), t.transform_to_ancestor(root, None));
+    assert_eq!(
+        t.transform_to_ancestor(root, Some(p)),
+        t.transform_to_ancestor(root, None)
+    );
     assert_near(t.global_to_local(p, Offset::new(25.5, 23.5)).unwrap(), local);
     // The probe's box: x 12.5..17.5, y 2.5..7.5 inside the rotation.
     assert_rect_near(t.global_rect(p).unwrap(), Rect::from_ltrb(22.5, 22.5, 27.5, 27.5));
     assert_eq!(t.global_rect(root), Some(Rect::from_ltwh(0.0, 0.0, 30.0, 40.0)));
     // The parent's hook.
     assert_eq!(t.child_paint_transform(root), None);
-    assert_eq!(t.child_paint_transform(scale).unwrap(), t.transform_to_ancestor(scale, Some(rotate)));
+    assert_eq!(
+        t.child_paint_transform(scale).unwrap(),
+        t.transform_to_ancestor(scale, Some(rotate))
+    );
 }
 
 #[test]
@@ -149,8 +158,14 @@ fn hit_test_entries_carry_global_to_local_transforms() {
         hit.transform_of(rotate).unwrap().transform_point(global),
         Offset::new(15.5, 3.5),
     );
-    assert_near(hit.transform_of(scale).unwrap().transform_point(global), Offset::new(3.5, 4.5));
-    assert!(hit.transform_of(root).unwrap().is_translation() == Some(Offset::ZERO));
+    assert_near(
+        hit.transform_of(scale).unwrap().transform_point(global),
+        Offset::new(3.5, 4.5),
+    );
+    assert_eq!(
+        hit.transform_of(root).unwrap().is_translation(),
+        Some(Offset::ZERO)
+    );
     assert_eq!(hit.transform(0), hit.transform_of(p));
     assert_eq!(hit.transform(99), None);
     // Outside the rotated content: nothing.
@@ -166,7 +181,7 @@ fn degenerate_transforms_have_no_inverse() {
     t.layout(flat, loose(100.0, 100.0)).unwrap();
     assert_eq!(t.global_to_local(p, Offset::new(1.0, 1.0)), None);
     assert_eq!(t.local_to_global(p, Offset::new(7.0, 3.0)), Offset::new(0.0, 3.0));
-    assert!(t.hit_test(flat, Offset::new(0.0, 3.0)).target() != Some(p));
+    assert_ne!(t.hit_test(flat, Offset::new(0.0, 3.0)).target(), Some(p));
     // Stale ids.
     t.remove_subtree(p).unwrap();
     assert_eq!(t.global_rect(p), None);
@@ -188,9 +203,18 @@ fn scrolled_viewports_map_points() {
     }
     t.layout(root, tight(103.0, 204.0)).unwrap();
     // The second box starts at 80 - 50 below the viewport's top.
-    assert_eq!(t.local_to_global(boxes[1], Offset::new(5.0, 5.0)), Offset::new(8.0, 39.0));
-    assert_eq!(t.global_to_local(boxes[0], Offset::new(8.0, 9.0)), Some(Offset::new(5.0, 55.0)));
-    assert_eq!(t.global_rect(boxes[1]), Some(Rect::from_ltwh(3.0, 34.0, 100.0, 150.0)));
+    assert_eq!(
+        t.local_to_global(boxes[1], Offset::new(5.0, 5.0)),
+        Offset::new(8.0, 39.0)
+    );
+    assert_eq!(
+        t.global_to_local(boxes[0], Offset::new(8.0, 9.0)),
+        Some(Offset::new(5.0, 55.0))
+    );
+    assert_eq!(
+        t.global_rect(boxes[1]),
+        Some(Rect::from_ltwh(3.0, 34.0, 100.0, 150.0))
+    );
     let hit = t.hit_test(root, Offset::new(8.0, 39.0));
     assert_eq!(hit.target(), Some(boxes[1]));
     assert_eq!(
@@ -204,12 +228,21 @@ fn scrolled_viewports_map_points() {
     let b = probe(&mut t, 100.0, 500.0);
     chain(&mut t, &[v, b]);
     t.layout(v, tight(100.0, 200.0)).unwrap();
-    assert_eq!(t.local_to_global(b, Offset::new(1.0, 40.0)), Offset::new(1.0, 10.0));
+    assert_eq!(
+        t.local_to_global(b, Offset::new(1.0, 40.0)),
+        Offset::new(1.0, 10.0)
+    );
     assert!(RenderSingleChildViewport::set_offset(&mut t, v, 100.0));
-    assert_eq!(t.local_to_global(b, Offset::new(1.0, 140.0)), Offset::new(1.0, 40.0));
+    assert_eq!(
+        t.local_to_global(b, Offset::new(1.0, 140.0)),
+        Offset::new(1.0, 40.0)
+    );
     let hit = t.hit_test(v, Offset::new(1.0, 40.0));
     assert_eq!(hit.entries[0].local_position, Offset::new(1.0, 140.0));
-    assert_eq!(hit.transform(0).unwrap().transform_point(Offset::new(1.0, 40.0)), Offset::new(1.0, 140.0));
+    assert_eq!(
+        hit.transform(0).unwrap().transform_point(Offset::new(1.0, 40.0)),
+        Offset::new(1.0, 140.0)
+    );
 }
 
 #[test]
@@ -269,7 +302,10 @@ fn centered_viewport_geometry() {
     t.flush_layout().unwrap();
     let paint: Vec<f64> = s.iter().map(|&id| geometry(&t, id).paint_extent).collect();
     assert_eq!(paint, [10.0, 40.0, 80.0, 70.0]);
-    let tops: Vec<f64> = b.iter().map(|&id| t.local_to_global(id, Offset::ZERO).dy).collect();
+    let tops: Vec<f64> = b
+        .iter()
+        .map(|&id| t.local_to_global(id, Offset::ZERO).dy)
+        .collect();
     assert_eq!(tops, [-50.0, 10.0, 50.0, 130.0]);
     assert_eq!(t.sliver_constraints(s[1]).unwrap().scroll_offset, 0.0);
     // A's leading (bottom) edge is still inside the viewport.
@@ -278,7 +314,10 @@ fn centered_viewport_geometry() {
     let c0 = t.sliver_constraints(s[0]).unwrap();
     assert_eq!(c0.axis_direction, AxisDirection::Down);
     assert_eq!(c0.growth_direction, GrowthDirection::Reverse);
-    assert_eq!(t.sliver_constraints(s[3]).unwrap().growth_direction, GrowthDirection::Forward);
+    assert_eq!(
+        t.sliver_constraints(s[3]).unwrap().growth_direction,
+        GrowthDirection::Forward
+    );
 
     // Paint order: before the center first to last, then the end down to
     // the center, so the center is on top.
@@ -296,7 +335,10 @@ fn centered_viewport_geometry() {
     let hit = t.hit_test(v, Offset::new(5.0, 5.0));
     assert_eq!(hit.target(), Some(b[0]));
     assert_eq!(hit.entries[0].local_position, Offset::new(5.0, 55.0));
-    assert_eq!(t.hit_test(v, Offset::new(5.0, 20.0)).entries[0].local_position, Offset::new(5.0, 10.0));
+    assert_eq!(
+        t.hit_test(v, Offset::new(5.0, 20.0)).entries[0].local_position,
+        Offset::new(5.0, 10.0)
+    );
     assert_eq!(t.hit_test(v, Offset::new(5.0, 140.0)).target(), Some(b[3]));
 
     // Revealing: the forward sliver at its scroll offset, the reverse one
@@ -312,12 +354,20 @@ fn centered_viewport_with_anchor() {
     t.update::<RenderViewport>(v, |vp| vp.anchor = 0.5);
     t.flush_layout().unwrap();
     // The center starts half way down: everything before it just fits.
-    let tops: Vec<f64> = b.iter().map(|&id| t.local_to_global(id, Offset::ZERO).dy).collect();
+    let tops: Vec<f64> = b
+        .iter()
+        .map(|&id| t.local_to_global(id, Offset::ZERO).dy)
+        .collect();
     assert_eq!(tops, [0.0, 60.0, 100.0, 180.0]);
     assert_eq!(geometry(&t, s[3]).paint_extent, 20.0);
     // min(0, -100 + 200 * 0.5) and max(0, 230 - 200 * 0.5).
     assert_eq!(vp(&t, v).min_scroll_extent(), 0.0);
     assert_eq!(vp(&t, v).max_scroll_extent(), 130.0);
+    // Revealing accounts for the anchor, for slivers and boxes alike.
+    assert_eq!(RenderViewport::offset_to_reveal(&t, v, s[2], 0.0), Some(100.0));
+    assert_eq!(RenderViewport::offset_to_reveal(&t, v, b[2], 0.0), Some(100.0));
+    assert_eq!(RenderViewport::offset_to_reveal(&t, v, s[0], 0.0), Some(0.0));
+    assert_eq!(RenderViewport::offset_to_reveal(&t, v, b[0], 0.0), Some(0.0));
 
     // Center on the first sliver: nothing before it, the plain viewport.
     let (t, v, _, b) = centered(&[60.0, 40.0], 0);
@@ -330,7 +380,10 @@ fn centered_viewport_with_anchor() {
     assert_eq!(vp(&t, v).max_scroll_extent(), 0.0);
     RenderViewport::set_offset(&mut t, v, -100.0);
     t.flush_layout().unwrap();
-    let tops: Vec<f64> = b.iter().map(|&id| t.local_to_global(id, Offset::ZERO).dy).collect();
+    let tops: Vec<f64> = b
+        .iter()
+        .map(|&id| t.local_to_global(id, Offset::ZERO).dy)
+        .collect();
     assert_eq!(tops, [0.0, 60.0, 100.0]);
     assert!(geometry(&t, s[0]).visible);
 }
@@ -349,7 +402,9 @@ fn a_stale_center_falls_back_to_the_first_sliver() {
 /// A 100 x 200 downward viewport holding a header of `mode` (40 to 100)
 /// around a probe, then a 1000 long adapter. Returns the viewport, the
 /// header, its probe, the adapter and its probe.
-fn header_setup(mode: PersistentHeaderMode) -> (RenderTree, RenderId, RenderId, RenderId, RenderId, RenderId) {
+fn header_setup(
+    mode: PersistentHeaderMode,
+) -> (RenderTree, RenderId, RenderId, RenderId, RenderId, RenderId) {
     let mut t = RenderTree::new();
     let v = t.insert(RenderViewport::new(AxisDirection::Down));
     let h = t.insert(RenderSliverPersistentHeader::new(mode, 40.0, 100.0));
@@ -384,7 +439,11 @@ fn scrolling_header_shrinks_then_leaves() {
     assert_eq!(top(&t, sb), 100.0);
     scroll(&mut t, v, 30.0, ScrollDirection::Reverse);
     assert_eq!(header(&t, h).shrink_offset(), 30.0);
-    assert_eq!(t.size(hb), Some(Size::new(100.0, 70.0)), "laid out tight at the current extent");
+    assert_eq!(
+        t.size(hb),
+        Some(Size::new(100.0, 70.0)),
+        "laid out tight at the current extent"
+    );
     assert_eq!((top(&t, hb), top(&t, sb)), (0.0, 70.0));
     scroll(&mut t, v, 80.0, ScrollDirection::Reverse);
     assert_eq!(header(&t, h).shrink_offset(), 80.0);
@@ -404,7 +463,10 @@ fn pinned_header_stays_and_obstructs() {
     let (mut t, v, h, hb, s, sb) = header_setup(PersistentHeaderMode::Pinned);
     scroll(&mut t, v, 80.0, ScrollDirection::Reverse);
     let g = geometry(&t, h);
-    assert_eq!((g.layout_extent, g.paint_extent, g.max_scroll_obstruction_extent), (20.0, 40.0, 40.0));
+    assert_eq!(
+        (g.layout_extent, g.paint_extent, g.max_scroll_obstruction_extent),
+        (20.0, 40.0, 40.0)
+    );
     assert_eq!(t.sliver_constraints(s).unwrap().overlap, 20.0);
     // Flutter's overlapsContent: whether the header itself is overlapped.
     assert!(!header(&t, h).overlaps_content());
@@ -420,8 +482,14 @@ fn pinned_header_stays_and_obstructs() {
     assert_eq!(t.hit_test(v, Offset::new(5.0, 50.0)).target(), Some(sb));
     let rects = drawn(&t.paint(v).unwrap());
     assert_eq!(rects.last(), Some(&Rect::from_ltwh(0.0, 0.0, 100.0, 40.0)));
-    assert_eq!(RenderViewport::max_scroll_obstruction_extent_before(&t, v, s), Some(40.0));
-    assert_eq!(RenderViewport::max_scroll_obstruction_extent_before(&t, v, h), Some(0.0));
+    assert_eq!(
+        RenderViewport::max_scroll_obstruction_extent_before(&t, v, s),
+        Some(40.0)
+    );
+    assert_eq!(
+        RenderViewport::max_scroll_obstruction_extent_before(&t, v, h),
+        Some(0.0)
+    );
     // Revealing the list's top accounts for the pinned header.
     assert_eq!(RenderViewport::offset_to_reveal(&t, v, sb, 0.0), Some(60.0));
 }
@@ -460,7 +528,10 @@ fn floating_pinned_header_never_leaves() {
     let (mut t, v, h, hb, _, _) = header_setup(PersistentHeaderMode::FloatingPinned);
     scroll(&mut t, v, 200.0, ScrollDirection::Reverse);
     let g = geometry(&t, h);
-    assert_eq!((g.paint_extent, g.layout_extent, g.max_scroll_obstruction_extent), (40.0, 0.0, 40.0));
+    assert_eq!(
+        (g.paint_extent, g.layout_extent, g.max_scroll_obstruction_extent),
+        (40.0, 0.0, 40.0)
+    );
     assert_eq!(top(&t, hb), 0.0);
     scroll(&mut t, v, 170.0, ScrollDirection::Forward);
     assert_eq!(geometry(&t, h).paint_extent, 40.0);
@@ -473,7 +544,11 @@ fn floating_pinned_header_never_leaves() {
 fn header_extents_are_sanitized() {
     let mut t = RenderTree::new();
     let v = t.insert(RenderViewport::new(AxisDirection::Down));
-    let h = t.insert(RenderSliverPersistentHeader::new(PersistentHeaderMode::Pinned, 50.0, f64::NAN));
+    let h = t.insert(RenderSliverPersistentHeader::new(
+        PersistentHeaderMode::Pinned,
+        50.0,
+        f64::NAN,
+    ));
     chain(&mut t, &[v, h]);
     t.layout(v, tight(100.0, 200.0)).unwrap();
     let g = geometry(&t, h);
@@ -496,6 +571,17 @@ fn wrapped(object: impl RenderObject) -> (RenderTree, RenderId, RenderId, Render
     (t, v, proxy, b, ab)
 }
 
+/// Counts the save layers in `list`, nested lists included.
+fn count_layers(list: &DisplayList, layers: &mut usize) {
+    for op in list.ops() {
+        match op {
+            DrawOp::SaveLayer { .. } => *layers += 1,
+            DrawOp::DrawDisplayList(inner) => count_layers(inner, layers),
+            _ => {}
+        }
+    }
+}
+
 #[test]
 fn sliver_opacity_ignore_pointer_and_offstage() {
     let (t, v, proxy, b, ab) = wrapped(RenderSliverOpacity::new(0.5));
@@ -503,33 +589,35 @@ fn sliver_opacity_ignore_pointer_and_offstage() {
     assert_eq!(top(&t, ab), 50.0);
     let list = t.paint(v).unwrap();
     let mut layers = 0;
-    fn count(list: &DisplayList, layers: &mut usize) {
-        for op in list.ops() {
-            match op {
-                DrawOp::SaveLayer { .. } => *layers += 1,
-                DrawOp::DrawDisplayList(inner) => count(inner, layers),
-                _ => {}
-            }
-        }
-    }
-    count(&list, &mut layers);
+    count_layers(&list, &mut layers);
     assert_eq!(layers, 1);
     assert_eq!(t.hit_test(v, Offset::new(5.0, 5.0)).target(), Some(b));
 
     let (t, v, _, b, _) = wrapped(RenderSliverOpacity::new(0.0));
-    assert_eq!(drawn(&t.paint(v).unwrap()).len(), 1, "transparent content is skipped");
+    assert_eq!(
+        drawn(&t.paint(v).unwrap()).len(),
+        1,
+        "transparent content is skipped"
+    );
     assert_eq!(t.hit_test(v, Offset::new(5.0, 5.0)).target(), Some(b));
 
     let (t, v, proxy, _, ab) = wrapped(RenderSliverIgnorePointer::new(true));
     assert_eq!(geometry(&t, proxy).paint_extent, 50.0);
-    assert_eq!(t.hit_test(v, Offset::new(5.0, 5.0)).path(), [v], "only the viewport");
+    assert_eq!(
+        t.hit_test(v, Offset::new(5.0, 5.0)).path(),
+        [v],
+        "only the viewport"
+    );
     assert_eq!(t.hit_test(v, Offset::new(5.0, 55.0)).target(), Some(ab));
     assert_eq!(drawn(&t.paint(v).unwrap()).len(), 2);
 
     let (mut t, v, proxy, b, ab) = wrapped(RenderSliverOffstage::new(true));
     assert_eq!(geometry(&t, proxy), SliverGeometry::ZERO);
     assert_eq!(top(&t, ab), 0.0, "takes no space");
-    assert_eq!(drawn(&t.paint(v).unwrap()), [Rect::from_ltwh(0.0, 0.0, 100.0, 50.0)]);
+    assert_eq!(
+        drawn(&t.paint(v).unwrap()),
+        [Rect::from_ltwh(0.0, 0.0, 100.0, 50.0)]
+    );
     assert_eq!(t.hit_test(v, Offset::new(5.0, 5.0)).target(), Some(ab));
     assert_eq!(t.size(b), Some(Size::new(100.0, 50.0)), "still laid out");
     t.update::<RenderSliverOffstage>(proxy, |o| o.offstage = false);
@@ -609,14 +697,26 @@ fn kept_alive_children_stay_attached_but_dormant() {
     builder.pump(&mut t);
     // Item 1 was not removed with the others.
     assert_eq!(t.parent(kept), Some(list));
-    assert_eq!(builder.built.keys().copied().collect::<Vec<_>>(), [1, 20, 21, 22, 23]);
-    let placed = t.object::<RenderSliverList>(list).unwrap().placed_children().to_vec();
+    assert_eq!(
+        builder.built.keys().copied().collect::<Vec<_>>(),
+        [1, 20, 21, 22, 23]
+    );
+    let placed = t
+        .object::<RenderSliverList>(list)
+        .unwrap()
+        .placed_children()
+        .to_vec();
     assert!(!placed.contains(&kept));
     assert_eq!(placed.len(), 4);
     // Not painted, not hit.
     let rects = drawn(&t.paint(v).unwrap());
     assert_eq!(rects.len(), 0, "Fixed does not paint");
-    assert!(t.hit_test(v, Offset::new(5.0, 5.0)).path().iter().all(|&id| id != kept));
+    assert!(
+        t.hit_test(v, Offset::new(5.0, 5.0))
+            .path()
+            .iter()
+            .all(|&id| id != kept)
+    );
     // Not laid out while dormant.
     let layouts = builder.layouts.get();
     RenderViewport::set_offset(&mut t, v, 1010.0);
@@ -633,7 +733,11 @@ fn kept_alive_children_stay_attached_but_dormant() {
     assert_eq!(builder.built[&1], kept);
     assert_eq!(builder.builds - builds, 3, "items 0, 2 and 3 only");
     assert_eq!(t.local_to_global(kept, Offset::ZERO), Offset::new(0.0, 50.0));
-    let placed = t.object::<RenderSliverList>(list).unwrap().placed_children().to_vec();
+    let placed = t
+        .object::<RenderSliverList>(list)
+        .unwrap()
+        .placed_children()
+        .to_vec();
     assert!(placed.contains(&kept));
 
     // Dropping keep-alive lets the list remove it once out of range.
@@ -680,11 +784,17 @@ fn follower_paints_and_hits_at_its_leader() {
     assert_eq!(t.local_to_global(fb, Offset::ZERO), Offset::new(30.0, 50.0));
     assert_eq!(t.global_rect(fb), Some(Rect::from_ltwh(30.0, 50.0, 5.0, 5.0)));
     let rects = drawn(&t.flush_paint(stack).unwrap());
-    assert!(rects.contains(&Rect::from_ltwh(30.0, 50.0, 5.0, 5.0)), "{rects:?}");
+    assert!(
+        rects.contains(&Rect::from_ltwh(30.0, 50.0, 5.0, 5.0)),
+        "{rects:?}"
+    );
     let hit = t.hit_test(stack, Offset::new(32.0, 52.0));
     assert_eq!(&hit.path()[..2], [fb, f]);
     assert_eq!(hit.entries[0].local_position, Offset::new(2.0, 2.0));
-    assert_eq!(hit.transform(0).unwrap().transform_point(Offset::new(32.0, 52.0)), Offset::new(2.0, 2.0));
+    assert_eq!(
+        hit.transform(0).unwrap().transform_point(Offset::new(32.0, 52.0)),
+        Offset::new(2.0, 2.0)
+    );
     // Its own box at the origin is not hit.
     assert!(!t.hit_test(stack, Offset::new(1.0, 1.0)).path().contains(&fb));
 
@@ -693,7 +803,10 @@ fn follower_paints_and_hits_at_its_leader() {
     t.update::<RenderPadding>(pad, |p| p.padding = EdgeInsets::ltrb(60.0, 40.0, 0.0, 0.0));
     t.flush_layout().unwrap();
     let rects = drawn(&t.flush_paint(stack).unwrap());
-    assert!(rects.contains(&Rect::from_ltwh(60.0, 50.0, 5.0, 5.0)), "{rects:?}");
+    assert!(
+        rects.contains(&Rect::from_ltwh(60.0, 50.0, 5.0, 5.0)),
+        "{rects:?}"
+    );
     assert_eq!(paints.get() - before, 1);
     // Nothing moved: no repaint.
     let before = paints.get();
@@ -704,7 +817,8 @@ fn follower_paints_and_hits_at_its_leader() {
 #[test]
 fn follower_anchors_and_unlinked() {
     let paints = counter();
-    let follower = RenderFollowerLayer::new(LayerLink(7)).with_anchors(Alignment::BOTTOM_RIGHT, Alignment::TOP_RIGHT);
+    let follower =
+        RenderFollowerLayer::new(LayerLink(7)).with_anchors(Alignment::BOTTOM_RIGHT, Alignment::TOP_RIGHT);
     let (t, [_, _, _, fb, _]) = linked(follower, &paints);
     // Leader bottom right (50, 50), minus the follower's own 5 wide right.
     assert_eq!(t.local_to_global(fb, Offset::ZERO), Offset::new(45.0, 50.0));
@@ -713,12 +827,20 @@ fn follower_anchors_and_unlinked() {
     let (t, [stack, _, _, fb, _]) = linked(follower, &paints);
     assert_eq!(t.layer_link_leader(LayerLink(8)), None);
     assert!(t.layer_link_leader(LayerLink(7)).is_some());
-    assert_eq!(t.local_to_global(fb, Offset::ZERO), Offset::new(3.0, 4.0), "shown when unlinked");
+    assert_eq!(
+        t.local_to_global(fb, Offset::ZERO),
+        Offset::new(3.0, 4.0),
+        "shown when unlinked"
+    );
 
     let follower = RenderFollowerLayer::new(LayerLink(8)).with_show_when_unlinked(false);
     let (mut t, [stack2, _, _, fb, _]) = linked(follower, &paints);
     let rects = drawn(&t.flush_paint(stack2).unwrap());
-    assert_eq!(rects, [Rect::from_ltwh(30.0, 40.0, 20.0, 10.0)], "only the leader's probe");
+    assert_eq!(
+        rects,
+        [Rect::from_ltwh(30.0, 40.0, 20.0, 10.0)],
+        "only the leader's probe"
+    );
     assert!(!t.hit_test(stack2, Offset::new(1.0, 1.0)).path().contains(&fb));
     let _ = stack;
 }
@@ -762,7 +884,9 @@ fn follower_follows_a_rotated_leader_and_cycles_stop() {
 // ---- scroll semantics ----
 
 fn id_of_label(owner: &SemanticsOwner, text: &str) -> NodeId {
-    owner.find_by_label(text).unwrap_or_else(|| panic!("no {text:?}:\n{}", owner.debug_dump()))
+    owner
+        .find_by_label(text)
+        .unwrap_or_else(|| panic!("no {text:?}:\n{}", owner.debug_dump()))
 }
 
 fn label(text: &str) -> SemanticsProperties {
@@ -785,7 +909,11 @@ fn indexed_list(offset: f64, implicit: bool) -> RenderTree {
     chain(&mut t, &[v, list]);
     t.set_root(v).unwrap();
     t.layout(v, tight(200.0, 200.0)).unwrap();
-    let request = t.service_mut::<SliverChildRequests>().unwrap().remove(list).unwrap();
+    let request = t
+        .service_mut::<SliverChildRequests>()
+        .unwrap()
+        .remove(list)
+        .unwrap();
     for i in request.first_needed..=request.last_needed {
         let indexed = t.insert(RenderIndexedSemantics::new(i));
         let row = t.insert(RenderSemanticsAnnotations::new(label(&format!("row {i}"))).with_container(true));
@@ -812,10 +940,16 @@ fn viewport_semantics_report_counts_and_indices() {
     assert!(!root.has_flag(SemanticsFlag::HasImplicitScrolling));
     // Each indexed box is a node (as in Flutter, it is a semantics
     // boundary), the direct child of the scrollable, holding the row.
+    // Offsets 0 to 700 are kept (250 of cache on each side): rows 0 to 6.
     let direct = owner.children(NodeId::ROOT);
-    assert_eq!(direct.len(), 5);
+    assert_eq!(direct.len(), 7);
     for (i, &id) in direct.iter().enumerate() {
-        assert_eq!(owner.data(id).unwrap().index_in_parent, Some(i), "{}", owner.debug_dump());
+        assert_eq!(
+            owner.data(id).unwrap().index_in_parent,
+            Some(i),
+            "{}",
+            owner.debug_dump()
+        );
         assert_eq!(owner.node(id).unwrap().index_in_parent(), Some(i));
         let row = id_of_label(&owner, &format!("row {i}"));
         assert_eq!(owner.parent(row), Some(id));

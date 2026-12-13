@@ -13,8 +13,8 @@
 //!   [`LayerLinks`] service when it is laid out (the service is created on
 //!   first use).
 //! - The follower's [`child_paint_transform`](RenderObject::child_paint_transform)
-//!   is `inverse(follower to global) * leader to global * translate(link
-//!   offset)`. Paint, hit testing, semantics and
+//!   is `inverse(follower to global)` times `leader to global` times
+//!   `translate(link offset)`. Paint, hit testing, semantics and
 //!   [`RenderTree::global_rect`](crate::RenderTree::global_rect) all use it.
 //!
 //! There is no one-frame lag and paint order does not matter: everything
@@ -103,7 +103,8 @@ impl RenderTree {
         let Some(links) = self.service::<LayerLinks>() else {
             return;
         };
-        let followers: Vec<(RenderId, Option<Affine>)> = links.followers.iter().map(|(&k, &v)| (k, v)).collect();
+        let followers: Vec<(RenderId, Option<Affine>)> =
+            links.followers.iter().map(|(&k, &v)| (k, v)).collect();
         let mut updated = Vec::with_capacity(followers.len());
         let mut changed = Vec::new();
         for (id, last) in followers {
@@ -179,8 +180,8 @@ impl RenderObject for RenderLeaderLayer {
 ///
 /// Hit testing follows paint and, as in Flutter, does not check the
 /// follower's own box: the child is hit where it is painted. The follower
-/// adds itself after its child, like every molt object. See the
-/// [module docs](self) for why there is no frame lag.
+/// adds itself after its child, like every molt object. There is no frame
+/// lag: the leader's transform is read from the laid-out tree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderFollowerLayer {
     /// The link of the leader to follow.
@@ -231,10 +232,10 @@ impl RenderFollowerLayer {
     }
 
     /// The transform from the follower's content coordinates to its own
-    /// while it is linked: `inverse(follower to global) * leader to global
-    /// * translate(anchored offset)`. `None` while no live leader is
-    /// linked, the leader is the follower or inside it, or the follower's
-    /// transform cannot be inverted.
+    /// while it is linked: `inverse(follower to global)` times `leader to
+    /// global` times `translate(anchored offset)`. `None` while no live
+    /// leader is linked, the leader is the follower or inside it, or the
+    /// follower's transform cannot be inverted.
     ///
     /// Followers that follow leaders inside each other (a cycle) would
     /// recurse forever; past a nesting depth of

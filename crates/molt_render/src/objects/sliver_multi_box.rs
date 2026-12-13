@@ -60,7 +60,11 @@ pub(crate) fn held_children(ctx: &LayoutCtx<'_>, child_count: Option<usize>) -> 
                 if child_count.is_none_or(|n| index < n)
                     && held.last().is_none_or(|last| index > last.index) =>
             {
-                held.push(Held { id, index, keep_alive });
+                held.push(Held {
+                    id,
+                    index,
+                    keep_alive,
+                });
             }
             _ => strays.push(id),
         }

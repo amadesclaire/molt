@@ -147,7 +147,8 @@ fn layout_child_sequence(
         } else {
             -scroll_offset + initial_layout_offset
         };
-        out.layout_offsets.push((child, child_layout_offset, s.growth_direction));
+        out.layout_offsets
+            .push((child, child_layout_offset, s.growth_direction));
         max_paint_offset = (effective_layout_offset + geometry.paint_extent).max(max_paint_offset);
         scroll_offset -= geometry.scroll_extent;
         preceding_scroll_extent += geometry.scroll_extent;
@@ -528,15 +529,37 @@ impl RenderViewport {
     /// the viewport's trailing edge, like Flutter's `getOffsetToReveal`
     /// with the obstruction adjustment of `showInViewport`.
     ///
-    /// Computed from the current layout through paint transforms, so it
-    /// holds for any growth direction and anchor. `None` if `viewport` is
+    /// Computed from the current layout (through paint transforms for a
+    /// descendant, from scroll extents for a sliver child), so it holds for
+    /// any growth direction and anchor: unlike Flutter, the result accounts
+    /// for the anchor, so alignment 0 always means the viewport's leading
+    /// edge. `None` if `viewport` is
     /// not a laid out `RenderViewport`, or `target` is not below it.
-    pub fn offset_to_reveal(tree: &RenderTree, viewport: RenderId, target: RenderId, alignment: f64) -> Option<f64> {
+    pub fn offset_to_reveal(
+        tree: &RenderTree,
+        viewport: RenderId,
+        target: RenderId,
+        alignment: f64,
+    ) -> Option<f64> {
         let v = tree.object::<Self>(viewport)?;
         if !tree.is_ancestor_of(viewport, target) {
             return None;
         }
         let size = tree.size(viewport)?;
+        let main = size.along(v.axis_direction.axis());
+        if tree.parent(target) == Some(viewport) {
+            // A sliver child: its size is only its painted part, so use its
+            // whole scroll extent instead.
+            let pinned = Self::max_scroll_obstruction_extent_before(tree, viewport, target)?;
+            let extent = tree.sliver_geometry(target)?.scroll_extent;
+            let (_, growth) = Self::slivers_before(tree, viewport, target)?;
+            let start = Self::scroll_offset_of(tree, viewport, target, 0.0)?;
+            let leading = match growth {
+                GrowthDirection::Forward => start,
+                GrowthDirection::Reverse => start - extent,
+            };
+            return Some(leading + main * v.anchor - pinned - (main - pinned - extent) * alignment);
+        }
         let rect = tree
             .transform_to_ancestor(target, Some(viewport))
             .transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, tree.size(target)?));
@@ -545,11 +568,11 @@ impl RenderViewport {
             sliver = tree.parent(sliver)?;
         }
         let pinned = Self::max_scroll_obstruction_extent_before(tree, viewport, sliver)?;
-        let (leading, extent, main) = match v.axis_direction {
-            AxisDirection::Down => (rect.top, rect.height(), size.height),
-            AxisDirection::Up => (size.height - rect.bottom, rect.height(), size.height),
-            AxisDirection::Right => (rect.left, rect.width(), size.width),
-            AxisDirection::Left => (size.width - rect.right, rect.width(), size.width),
+        let (leading, extent) = match v.axis_direction {
+            AxisDirection::Down => (rect.top, rect.height()),
+            AxisDirection::Up => (size.height - rect.bottom, rect.height()),
+            AxisDirection::Right => (rect.left, rect.width()),
+            AxisDirection::Left => (size.width - rect.right, rect.width()),
         };
         Some(v.offset + leading - pinned - (main - pinned - extent) * alignment)
     }

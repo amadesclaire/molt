@@ -148,8 +148,9 @@ impl RenderTree {
         transform
     }
 
-    /// `point`, given in `id`'s coordinates, in global coordinates (see the
-    /// [module docs](self)). `point` itself for a stale id.
+    /// `point`, given in `id`'s coordinates, in global coordinates (through
+    /// [`transform_to_ancestor`](Self::transform_to_ancestor) with no
+    /// ancestor). `point` itself for a stale id.
     pub fn local_to_global(&self, id: RenderId, point: Offset) -> Offset {
         self.transform_to_ancestor(id, None).transform_point(point)
     }

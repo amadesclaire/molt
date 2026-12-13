@@ -5,18 +5,19 @@
 use std::f64::consts::FRAC_PI_4;
 use std::fmt::Debug;
 
-use molt_core::AxisDirection;
 use molt_core::{
     Affine, Alignment, BorderRadius, BoxConstraints, BoxFit, Clip, Color, EdgeInsets, Offset, Size,
 };
+use molt_core::{AxisDirection, ScrollDirection};
 use molt_harness::{assert_golden, render_scene_to_rgba};
 use molt_paint::{Border, BorderSide, BoxDecoration, BoxShadow, BoxShape, Path};
 use molt_render::{
-    RenderClipOval, RenderClipPath, RenderClipRRect, RenderClipRect, RenderColoredBox, RenderConstrainedBox,
-    RenderConstrainedOverflowBox, RenderDecoratedBox, RenderFittedBox, RenderId, RenderObject, RenderOpacity,
-    RenderPadding, RenderPositionedBox, RenderSliverFixedExtentList, RenderSliverGrid, RenderSliverList,
-    RenderSliverPadding, RenderStack, RenderTransform, RenderTree, RenderViewport, SliverGridDelegate,
-    SliverMultiBoxParentData, StackParentData,
+    PersistentHeaderMode, RenderClipOval, RenderClipPath, RenderClipRRect, RenderClipRect, RenderColoredBox,
+    RenderConstrainedBox, RenderConstrainedOverflowBox, RenderDecoratedBox, RenderFittedBox, RenderId,
+    RenderObject, RenderOpacity, RenderPadding, RenderPositionedBox, RenderSliverFixedExtentList,
+    RenderSliverGrid, RenderSliverList, RenderSliverPadding, RenderSliverPersistentHeader, RenderStack,
+    RenderTransform, RenderTree, RenderViewport, SliverGridDelegate, SliverMultiBoxParentData,
+    StackParentData,
 };
 
 /// Width and height of every image.
@@ -478,4 +479,80 @@ fn scroll_reversed_list() {
     let list = b.node(RenderSliverList::new(Some(6), 48.0), &items);
     let root = b.scroll_scene(AxisDirection::Up, 25.0, list);
     assert_golden!("scroll/reversed_list", b.render(root), SIZE, SIZE);
+}
+
+const NAVY: Color = Color::from_rgba8(30, 40, 110, 255);
+
+impl Builder {
+    /// A 160 x 160 downward viewport holding a persistent header of `mode`
+    /// (40 to 80 tall: navy with a yellow mark on its bottom edge) and a
+    /// list of 10 items 36 tall, centered on the pale background. Returns
+    /// the root and the viewport.
+    fn header_scene(&mut self, mode: PersistentHeaderMode) -> (RenderId, RenderId) {
+        let mark = self.swatch(24.0, 8.0, YELLOW);
+        let bottom = self.node(RenderPositionedBox::new(Alignment::BOTTOM_CENTER), &[mark]);
+        let fill = self.node(RenderColoredBox::new(NAVY), &[bottom]);
+        let header = self.node(RenderSliverPersistentHeader::new(mode, 40.0, 80.0), &[fill]);
+        let items: Vec<RenderId> = (0..10)
+            .map(|i| self.list_item(AxisDirection::Down, i, 36.0))
+            .collect();
+        let items = self.indexed(items);
+        let list = self.node(RenderSliverList::new(Some(10), 40.0), &items);
+        let viewport = self.node(RenderViewport::new(AxisDirection::Down), &[header, list]);
+        let sized = self.sized(160.0, 160.0, viewport);
+        (self.scene(sized), viewport)
+    }
+
+    /// Lays out `root` at the image size, then scrolls `viewport` through
+    /// `steps` (offset and user scroll direction, laying out after each),
+    /// and renders the result.
+    fn render_scrolled(
+        mut self,
+        root: RenderId,
+        viewport: RenderId,
+        steps: &[(f64, ScrollDirection)],
+    ) -> Vec<u8> {
+        let size = f64::from(SIZE);
+        ok(self
+            .tree
+            .layout(root, BoxConstraints::tight(Size::new(size, size))));
+        for &(offset, direction) in steps {
+            self.tree
+                .update::<RenderViewport>(viewport, |v| v.user_scroll_direction = direction);
+            RenderViewport::set_offset(&mut self.tree, viewport, offset);
+            ok(self.tree.flush_layout());
+        }
+        self.render(root)
+    }
+}
+
+#[test]
+fn scroll_pinned_header() {
+    // Scrolled 120: the header has shrunk to its 40 pixel minimum (the mark
+    // sits on its bottom edge) and stays at the top, and the list (starting
+    // at 80) runs under it: item 1 (orange, at 0 to 40) is entirely behind
+    // the header, item 2 (green) starts right below it.
+    let mut b = Builder::new();
+    let (root, viewport) = b.header_scene(PersistentHeaderMode::Pinned);
+    let image = b.render_scrolled(root, viewport, &[(120.0, ScrollDirection::Reverse)]);
+    assert_golden!("scroll/pinned_header", image, SIZE, SIZE);
+}
+
+#[test]
+fn scroll_floating_header_reappears() {
+    // Scrolled to 200 (the header is gone), then back to 150: the header
+    // floats back in, laid out 50 tall (the mark sits on its bottom edge),
+    // over the list. The list is at 70, so items 1 and 2 (orange, green)
+    // are behind the header and item 3 (blue) starts right below it.
+    let mut b = Builder::new();
+    let (root, viewport) = b.header_scene(PersistentHeaderMode::Floating);
+    let image = b.render_scrolled(
+        root,
+        viewport,
+        &[
+            (200.0, ScrollDirection::Reverse),
+            (150.0, ScrollDirection::Forward),
+        ],
+    );
+    assert_golden!("scroll/floating_header_reappears", image, SIZE, SIZE);
 }

@@ -60,16 +60,16 @@ pub use objects::{
     RenderTransform, StackParentData,
 };
 pub use objects::{FlexParentData, RenderFlex, RenderWrap, WrapAlignment, WrapCrossAlignment};
-pub use objects::{
-    RenderBlockSemantics, RenderExcludeSemantics, RenderIndexedSemantics, RenderMergeSemantics,
-    RenderSemanticsAnnotations,
-};
 pub use objects::{LayerLink, LayerLinks, MAX_FOLLOWER_NESTING, RenderFollowerLayer, RenderLeaderLayer};
-pub use objects::{RenderIntrinsicHeight, RenderIntrinsicWidth};
 pub use objects::{
     PersistentHeaderMode, RenderSliverIgnorePointer, RenderSliverOffstage, RenderSliverOpacity,
     RenderSliverPersistentHeader,
 };
+pub use objects::{
+    RenderBlockSemantics, RenderExcludeSemantics, RenderIndexedSemantics, RenderMergeSemantics,
+    RenderSemanticsAnnotations,
+};
+pub use objects::{RenderIntrinsicHeight, RenderIntrinsicWidth};
 pub use objects::{
     RenderShrinkWrappingViewport, RenderSingleChildViewport, RenderSliverFillRemaining,
     RenderSliverFillViewport, RenderSliverFixedExtentList, RenderSliverGrid, RenderSliverList,

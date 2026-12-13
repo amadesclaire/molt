@@ -481,7 +481,11 @@ impl RenderTree {
     /// fields `f` does not touch, such as
     /// [`SliverMultiBoxParentData::layout_offset`](crate::SliverMultiBoxParentData::layout_offset)
     /// when only `keep_alive` changes.
-    pub fn update_parent_data<T: Any + PartialEq + Clone>(&mut self, child: RenderId, f: impl FnOnce(&mut T)) -> bool {
+    pub fn update_parent_data<T: Any + PartialEq + Clone>(
+        &mut self,
+        child: RenderId,
+        f: impl FnOnce(&mut T),
+    ) -> bool {
         let Some(data) = self
             .tree
             .get_mut(child)

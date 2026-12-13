@@ -47,8 +47,8 @@ pub enum PersistentHeaderMode {
 
 /// A sliver header with one box child, laid out at an extent between
 /// `min_extent` and `max_extent` that shrinks as the header scrolls, like
-/// Flutter's `RenderSliverPersistentHeader` subclasses. See the
-/// [module docs](self) for how the child is laid out.
+/// Flutter's `RenderSliverPersistentHeader` subclasses. See
+/// [`shrink_offset`](Self::shrink_offset) for how the child is laid out.
 ///
 /// The header scrolls by `max_extent`. What it paints depends on `mode`:
 /// see [`PersistentHeaderMode`]. Negative or NaN extents are read as zero,
@@ -197,7 +197,12 @@ impl RenderSliverPersistentHeader {
     /// Flutter's `RenderSliverFloatingPersistentHeader.performLayout`
     /// (without the snap animation), with the `updateGeometry` of the
     /// floating or the floating and pinned header.
-    fn layout_floating(&mut self, ctx: &mut LayoutCtx<'_>, c: &SliverConstraints, pinned: bool) -> SliverGeometry {
+    fn layout_floating(
+        &mut self,
+        ctx: &mut LayoutCtx<'_>,
+        c: &SliverConstraints,
+        pinned: bool,
+    ) -> SliverGeometry {
         let (min, max) = self.extents();
         match self.last_actual_scroll_offset {
             Some(last) if c.scroll_offset < last || self.effective_scroll_offset < max => {
