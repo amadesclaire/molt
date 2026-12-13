@@ -4,6 +4,7 @@
 mod app;
 mod button_style;
 mod buttons;
+mod checkbox;
 mod color_scheme;
 mod fab;
 pub mod hct;
@@ -13,10 +14,14 @@ mod icons;
 mod ink;
 mod input_padding;
 mod material;
+mod radio;
 mod shape;
+mod slider;
 mod state;
+mod switch;
 mod text_theme;
 mod theme;
+mod toggleable;
 
 pub use button_style::{ButtonStyle, MaterialTapTargetSize, ResolvedButtonStyle};
 pub use color_scheme::{Brightness, ColorScheme};
@@ -49,3 +54,14 @@ pub use fab::{FabSize, FloatingActionButton};
 pub use icon_button::{IconButton, IconButtonVariant, icon_button_defaults};
 pub use input_padding::{InputPadding, RenderInputPadding};
 pub use app::{MaterialApp, ThemeMode};
+pub use checkbox::{CHECKBOX_SIZE, Checkbox, CheckboxPainter, CheckboxState};
+pub use radio::{RADIO_INNER_RADIUS, RADIO_OUTER_RADIUS, Radio, RadioPainter, RadioState};
+pub use slider::{
+    SLIDER_ACTIVE_TRACK_EXTRA, SLIDER_HEIGHT, SLIDER_KEY_STEP, SLIDER_OVERLAY_RADIUS, SLIDER_PREFERRED_WIDTH,
+    SLIDER_THUMB_RADIUS, SLIDER_TRACK_HEIGHT, SLIDER_TRACK_INSET, Slider, SliderPainter, SliderState,
+};
+pub use switch::{
+    SWITCH_THUMB_RADIUS_OFF, SWITCH_THUMB_RADIUS_ON, SWITCH_THUMB_RADIUS_PRESSED, SWITCH_TRACK_HEIGHT,
+    SWITCH_TRACK_WIDTH, SWITCH_WIDTH, Switch, SwitchPainter, SwitchState,
+};
+pub use toggleable::{RADIAL_REACTION_RADIUS, TOGGLE_DURATION};

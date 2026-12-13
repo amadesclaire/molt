@@ -75,7 +75,9 @@ pub(crate) fn store_states<S: 'static>(
     handle: StateHandle<S>,
     store: impl Fn(&mut S, WidgetStates) + 'static,
 ) -> Rc<dyn Fn(&mut EventCx<'_>, WidgetStates)> {
-    Rc::new(move |cx, states| handle.set_state(cx, |s| store(s, states)))
+    Rc::new(move |cx, states| {
+        handle.set_state(cx, |s| store(s, states));
+    })
 }
 
 /// The common states of a control: the stored interactive states plus

@@ -319,7 +319,8 @@ impl State<Slider> for SliderState {
                         .into_widget(),
                 );
             }
-            let stack = Stack::new(children).clip_behavior(Clip::None);
+            let mut stack = Stack::new(children);
+            stack.clip_behavior = Clip::None;
             if w.on_changed.is_none() {
                 return stack.into_widget();
             }
@@ -354,18 +355,12 @@ impl State<Slider> for SliderState {
             };
             let tap_start = start.clone();
             let tap_end = end.clone();
-            let cancel_end = end.clone();
             let drag_end = end;
             let update_w = w.clone();
             let detector = GestureDetector::new()
                 .behavior(HitTestBehavior::Opaque)
                 .on_tap_down(move |cx, d| tap_start(cx, d.local_position.dx))
                 .on_tap_up(move |cx, _| tap_end(cx))
-                .on_tap_cancel(move |cx| {
-                    // A drag won: the drag carries on from the press.
-                    let _ = &cancel_end;
-                    let _ = cx;
-                })
                 .on_horizontal_drag_start(move |cx, d| {
                     let dragging = handle.read(cx, |s| s.dragging).unwrap_or(false);
                     if !dragging {
@@ -402,8 +397,12 @@ impl State<Slider> for SliderState {
             .enabled(enabled)
             .autofocus(widget.autofocus)
             .cursor(if enabled { MouseCursor::Click } else { MouseCursor::Defer })
-            .on_show_hover_highlight(move |cx, on| handle.set_state(cx, |s| s.hovered = on))
-            .on_focus_change(move |cx, on| handle.set_state(cx, |s| s.focused = on));
+            .on_show_hover_highlight(move |cx, on| {
+                handle.set_state(cx, |s| s.hovered = on);
+            })
+            .on_focus_change(move |cx, on| {
+                handle.set_state(cx, |s| s.focused = on);
+            });
         if enabled {
             focusable = focusable.on::<DirectionalFocusIntent>(move |cx, intent| {
                 let sign = match intent.direction {

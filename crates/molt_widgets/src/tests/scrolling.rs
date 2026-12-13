@@ -311,3 +311,12 @@ fn controller_jump_and_animate() {
     assert_eq!(c.offset(&t), Some(1234.0));
     assert_eq!(cell_ids(&t).first(), Some(&(1234 / 50 - 5)));
 }
+
+#[test]
+fn debug_wheel() {
+    let mut t = WidgetTester::new();
+    t.pump_widget(SingleChildScrollView::new(SizedBox::new(800.0, 1000.0))).unwrap();
+    let ran = t.scroll_wheel_at(Offset::new(400.0, 300.0), Offset::new(0.0, 120.0));
+    let hits = t.owner().hit_test(Offset::new(400.0, 300.0));
+    eprintln!("ran {ran} hits {hits:?} cd {:?}", t.state::<crate::ScrollableState, _>(scrollable(&t).element(), |s| s.can_drag()));
+}
