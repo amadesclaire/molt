@@ -1,0 +1,293 @@
+//! Box layout constraints.
+
+use crate::{Axis, EdgeInsets, Size};
+
+/// The range of sizes a box is allowed to take.
+///
+/// A parent hands constraints down to a child. The child picks a size inside
+/// them and hands it back up. This is the whole of Flutter's box layout protocol.
+///
+/// Constraints are *normalized* when each minimum is non-negative and no
+/// greater than its maximum. Maximums may be infinite, which means "unbounded".
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxConstraints {
+    /// Smallest allowed width.
+    pub min_width: f64,
+    /// Largest allowed width. May be infinite.
+    pub max_width: f64,
+    /// Smallest allowed height.
+    pub min_height: f64,
+    /// Largest allowed height. May be infinite.
+    pub max_height: f64,
+}
+
+impl BoxConstraints {
+    /// Constraints that allow any size.
+    pub const UNBOUNDED: Self = Self::new(0.0, f64::INFINITY, 0.0, f64::INFINITY);
+
+    /// Constraints that force the box to be as large as possible, which here is infinite.
+    pub const EXPAND: Self = Self::new(f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::INFINITY);
+
+    /// Creates constraints from the four bounds.
+    pub const fn new(min_width: f64, max_width: f64, min_height: f64, max_height: f64) -> Self {
+        Self {
+            min_width,
+            max_width,
+            min_height,
+            max_height,
+        }
+    }
+
+    /// Constraints that allow exactly one size.
+    pub const fn tight(size: Size) -> Self {
+        Self::new(size.width, size.width, size.height, size.height)
+    }
+
+    /// Constraints that fix the given dimensions and leave the others unbounded.
+    pub fn tight_for(width: Option<f64>, height: Option<f64>) -> Self {
+        Self::new(
+            width.unwrap_or(0.0),
+            width.unwrap_or(f64::INFINITY),
+            height.unwrap_or(0.0),
+            height.unwrap_or(f64::INFINITY),
+        )
+    }
+
+    /// Constraints that allow any size up to `size`.
+    pub const fn loose(size: Size) -> Self {
+        Self::new(0.0, size.width, 0.0, size.height)
+    }
+
+    /// Constraints that fill the given dimensions and are infinite in the others.
+    pub fn expand(width: Option<f64>, height: Option<f64>) -> Self {
+        Self::new(
+            width.unwrap_or(f64::INFINITY),
+            width.unwrap_or(f64::INFINITY),
+            height.unwrap_or(f64::INFINITY),
+            height.unwrap_or(f64::INFINITY),
+        )
+    }
+
+    /// The same maximums with the minimums dropped to zero.
+    pub const fn loosen(self) -> Self {
+        Self::new(0.0, self.max_width, 0.0, self.max_height)
+    }
+
+    /// Fixes the given dimensions to values clamped into the current range.
+    pub fn tighten(self, width: Option<f64>, height: Option<f64>) -> Self {
+        let w = width.map(|w| w.clamp(self.min_width, self.max_width));
+        let h = height.map(|h| h.clamp(self.min_height, self.max_height));
+        Self::new(
+            w.unwrap_or(self.min_width),
+            w.unwrap_or(self.max_width),
+            h.unwrap_or(self.min_height),
+            h.unwrap_or(self.max_height),
+        )
+    }
+
+    /// Clamps these constraints so they also satisfy `limits`.
+    pub fn enforce(self, limits: Self) -> Self {
+        Self::new(
+            self.min_width.clamp(limits.min_width, limits.max_width),
+            self.max_width.clamp(limits.min_width, limits.max_width),
+            self.min_height.clamp(limits.min_height, limits.max_height),
+            self.max_height.clamp(limits.min_height, limits.max_height),
+        )
+    }
+
+    /// Shrinks the constraints by `insets`, stopping at zero.
+    pub fn deflate(self, insets: EdgeInsets) -> Self {
+        let horizontal = insets.horizontal();
+        let vertical = insets.vertical();
+        let min_width = (self.min_width - horizontal).max(0.0);
+        let min_height = (self.min_height - vertical).max(0.0);
+        Self::new(
+            min_width,
+            (self.max_width - horizontal).max(min_width),
+            min_height,
+            (self.max_height - vertical).max(min_height),
+        )
+    }
+
+    /// The width inside the constraints closest to `width`.
+    pub fn constrain_width(self, width: f64) -> f64 {
+        width.clamp(self.min_width, self.max_width)
+    }
+
+    /// The height inside the constraints closest to `height`.
+    pub fn constrain_height(self, height: f64) -> f64 {
+        height.clamp(self.min_height, self.max_height)
+    }
+
+    /// The size inside the constraints closest to `size`.
+    pub fn constrain(self, size: Size) -> Size {
+        Size::new(
+            self.constrain_width(size.width),
+            self.constrain_height(size.height),
+        )
+    }
+
+    /// The largest size that satisfies the constraints.
+    pub const fn biggest(self) -> Size {
+        Size::new(self.max_width, self.max_height)
+    }
+
+    /// The smallest size that satisfies the constraints.
+    pub const fn smallest(self) -> Size {
+        Size::new(self.min_width, self.min_height)
+    }
+
+    /// Whether exactly one width is allowed.
+    pub fn has_tight_width(self) -> bool {
+        self.min_width >= self.max_width
+    }
+
+    /// Whether exactly one height is allowed.
+    pub fn has_tight_height(self) -> bool {
+        self.min_height >= self.max_height
+    }
+
+    /// Whether exactly one size is allowed.
+    pub fn is_tight(self) -> bool {
+        self.has_tight_width() && self.has_tight_height()
+    }
+
+    /// Whether the maximum width is finite.
+    pub fn has_bounded_width(self) -> bool {
+        self.max_width < f64::INFINITY
+    }
+
+    /// Whether the maximum height is finite.
+    pub fn has_bounded_height(self) -> bool {
+        self.max_height < f64::INFINITY
+    }
+
+    /// Whether `size` satisfies the constraints.
+    pub fn is_satisfied_by(self, size: Size) -> bool {
+        (self.min_width..=self.max_width).contains(&size.width)
+            && (self.min_height..=self.max_height).contains(&size.height)
+    }
+
+    /// Whether minimums are non-negative and no greater than their maximums.
+    pub fn is_normalized(self) -> bool {
+        self.min_width >= 0.0
+            && self.min_width <= self.max_width
+            && self.min_height >= 0.0
+            && self.min_height <= self.max_height
+    }
+
+    /// Normalized constraints nearest to these. Minimums win over maximums.
+    pub fn normalize(self) -> Self {
+        let min_width = self.min_width.max(0.0);
+        let min_height = self.min_height.max(0.0);
+        Self::new(
+            min_width,
+            self.max_width.max(min_width),
+            min_height,
+            self.max_height.max(min_height),
+        )
+    }
+
+    /// The minimum extent along `axis`.
+    pub fn min_along(self, axis: Axis) -> f64 {
+        match axis {
+            Axis::Horizontal => self.min_width,
+            Axis::Vertical => self.min_height,
+        }
+    }
+
+    /// The maximum extent along `axis`.
+    pub fn max_along(self, axis: Axis) -> f64 {
+        match axis {
+            Axis::Horizontal => self.max_width,
+            Axis::Vertical => self.max_height,
+        }
+    }
+}
+
+impl Default for BoxConstraints {
+    fn default() -> Self {
+        Self::UNBOUNDED
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tight_allows_one_size() {
+        let c = BoxConstraints::tight(Size::new(100.0, 50.0));
+        assert!(c.is_tight());
+        assert_eq!(c.constrain(Size::ZERO), Size::new(100.0, 50.0));
+        assert_eq!(c.constrain(Size::INFINITE), Size::new(100.0, 50.0));
+        assert_eq!(c.biggest(), c.smallest());
+    }
+
+    #[test]
+    fn loose_allows_up_to_size() {
+        let c = BoxConstraints::loose(Size::new(100.0, 50.0));
+        assert!(!c.is_tight());
+        assert_eq!(c.constrain(Size::new(30.0, 20.0)), Size::new(30.0, 20.0));
+        assert_eq!(c.constrain(Size::new(300.0, 200.0)), Size::new(100.0, 50.0));
+        assert_eq!(c.smallest(), Size::ZERO);
+    }
+
+    #[test]
+    fn loosen_drops_minimums() {
+        let c = BoxConstraints::tight(Size::new(100.0, 50.0)).loosen();
+        assert_eq!(c, BoxConstraints::loose(Size::new(100.0, 50.0)));
+    }
+
+    #[test]
+    fn tight_for_one_dimension() {
+        let c = BoxConstraints::tight_for(Some(40.0), None);
+        assert!(c.has_tight_width());
+        assert!(!c.has_tight_height());
+        assert!(!c.has_bounded_height());
+    }
+
+    #[test]
+    fn enforce_clamps_into_limits() {
+        let wanted = BoxConstraints::tight(Size::new(500.0, 10.0));
+        let limits = BoxConstraints::new(0.0, 200.0, 20.0, 100.0);
+        assert_eq!(
+            wanted.enforce(limits),
+            BoxConstraints::tight(Size::new(200.0, 20.0))
+        );
+    }
+
+    #[test]
+    fn deflate_stops_at_zero() {
+        let c = BoxConstraints::new(10.0, 100.0, 10.0, 100.0);
+        let d = c.deflate(EdgeInsets::all(20.0));
+        assert_eq!(d, BoxConstraints::new(0.0, 60.0, 0.0, 60.0));
+        let e = c.deflate(EdgeInsets::all(80.0));
+        assert_eq!(e, BoxConstraints::new(0.0, 0.0, 0.0, 0.0));
+        assert!(e.is_normalized());
+    }
+
+    #[test]
+    fn tighten_clamps_to_range() {
+        let c = BoxConstraints::new(10.0, 100.0, 10.0, 100.0);
+        assert_eq!(
+            c.tighten(Some(500.0), Some(5.0)),
+            BoxConstraints::tight(Size::new(100.0, 10.0))
+        );
+        assert_eq!(c.tighten(None, None), c);
+    }
+
+    #[test]
+    fn normalization() {
+        let bad = BoxConstraints::new(50.0, 10.0, -5.0, 10.0);
+        assert!(!bad.is_normalized());
+        assert_eq!(bad.normalize(), BoxConstraints::new(50.0, 50.0, 0.0, 10.0));
+    }
+
+    #[test]
+    fn satisfied_by() {
+        let c = BoxConstraints::new(10.0, 20.0, 10.0, 20.0);
+        assert!(c.is_satisfied_by(Size::new(15.0, 20.0)));
+        assert!(!c.is_satisfied_by(Size::new(5.0, 15.0)));
+    }
+}

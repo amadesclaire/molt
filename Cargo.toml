@@ -1,0 +1,41 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/amadesclaire/molt"
+publish = false
+
+[workspace.dependencies]
+molt_core = { path = "crates/molt_core" }
+molt_paint = { path = "crates/molt_paint" }
+molt_render = { path = "crates/molt_render" }
+molt_vello = { path = "crates/molt_vello" }
+molt_harness = { path = "crates/molt_harness" }
+
+slotmap = "1.1"
+vello = "0.12"
+pollster = "1.0"
+png = "0.18"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+pedantic = { level = "warn", priority = -1 }
+# Pedantic lints we opt out of, with the reason for each.
+# Crate-prefixed names such as `RenderTree` in `molt_render` are the clearest names we have.
+module_name_repetitions = "allow"
+# Nearly every geometry function would need the attribute. Noise outweighs the benefit.
+must_use_candidate = "allow"
+return_self_not_must_use = "allow"
+# Layout compares floats exactly on purpose (tight constraints mean min == max).
+float_cmp = "allow"
+# Short names like `a`, `b`, `t` are normal in geometry and tree tests.
+many_single_char_names = "allow"

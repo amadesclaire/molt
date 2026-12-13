@@ -1,0 +1,3 @@
+/target
+**/tests/goldens/**/*.actual.png
+**/tests/goldens/**/*.diff.png
