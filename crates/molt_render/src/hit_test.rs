@@ -176,3 +176,242 @@ impl RenderTree {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{Column, Probe, Stack, counter};
+    use crate::{
+        LayoutCtx, RenderColoredBox, RenderConstrainedBox, RenderObject, RenderPadding, RenderRepaintBoundary,
+    };
+    use molt_core::{BoxConstraints, Color, EdgeInsets};
+
+    const LOOSE_100: BoxConstraints = BoxConstraints::loose(Size::new(100.0, 100.0));
+
+    fn entry(id: RenderId, x: f64, y: f64) -> HitTestEntry {
+        HitTestEntry {
+            id,
+            local_position: Offset::new(x, y),
+        }
+    }
+
+    fn probe(t: &mut RenderTree, w: f64, h: f64) -> RenderId {
+        t.insert(Probe::new(Size::new(w, h), Color::RED, counter()))
+    }
+
+    /// `root` colored box > `pad` padding(10) > `inner` colored box, 100 x 100.
+    fn nested() -> (RenderTree, [RenderId; 3]) {
+        let mut t = RenderTree::new();
+        let root = t.insert(RenderColoredBox::new(Color::RED));
+        let pad = t.insert(RenderPadding::new(EdgeInsets::all(10.0)));
+        let inner = t.insert(RenderColoredBox::new(Color::BLUE));
+        t.append_child(root, pad).unwrap();
+        t.append_child(pad, inner).unwrap();
+        t.layout(root, BoxConstraints::tight(Size::new(100.0, 100.0)))
+            .unwrap();
+        (t, [root, pad, inner])
+    }
+
+    #[test]
+    fn nested_hit_gives_the_full_path_deepest_first() {
+        let (t, [root, pad, inner]) = nested();
+        let hit = t.hit_test(root, Offset::new(50.0, 40.0));
+        assert_eq!(
+            hit.entries,
+            [
+                entry(inner, 40.0, 30.0),
+                entry(pad, 50.0, 40.0),
+                entry(root, 50.0, 40.0)
+            ]
+        );
+        assert_eq!(hit.path(), [inner, pad, root]);
+        assert_eq!(hit.target(), Some(inner));
+        assert!(!hit.is_empty());
+        assert!(hit.contains(pad));
+        // Edges: top-left inclusive, bottom-right exclusive.
+        assert_eq!(t.hit_test(root, Offset::new(10.0, 10.0)).target(), Some(inner));
+        assert_eq!(t.hit_test(root, Offset::new(90.0, 50.0)).path(), [root]);
+        // Starting from a subtree uses its local coordinates.
+        assert_eq!(
+            t.hit_test(pad, Offset::new(15.0, 15.0)).entries,
+            [entry(inner, 5.0, 5.0), entry(pad, 15.0, 15.0)]
+        );
+    }
+
+    #[test]
+    fn padding_area_hits_the_outer_box_only() {
+        let (t, [root, pad, inner]) = nested();
+        let hit = t.hit_test(root, Offset::new(5.0, 50.0));
+        assert_eq!(hit.entries, [entry(root, 5.0, 50.0)]);
+        assert!(!hit.contains(pad) && !hit.contains(inner));
+    }
+
+    #[test]
+    fn outside_the_root_is_empty() {
+        let (t, [root, ..]) = nested();
+        for p in [
+            Offset::new(-0.1, 50.0),
+            Offset::new(50.0, -1.0),
+            Offset::new(100.0, 50.0),
+            Offset::new(50.0, 100.0),
+            Offset::new(500.0, 500.0),
+        ] {
+            let hit = t.hit_test(root, p);
+            assert!(hit.is_empty(), "{p:?}");
+            assert_eq!(hit.target(), None);
+            assert_eq!(hit, HitTestResult::new());
+        }
+    }
+
+    #[test]
+    fn overlapping_siblings_hit_the_top_one_only() {
+        let mut t = RenderTree::new();
+        let stack = t.insert(Stack);
+        let below = probe(&mut t, 50.0, 50.0);
+        let above = probe(&mut t, 30.0, 30.0);
+        t.append_child(stack, below).unwrap();
+        t.append_child(stack, above).unwrap();
+        t.layout(stack, LOOSE_100).unwrap();
+
+        let hit = t.hit_test(stack, Offset::new(10.0, 10.0));
+        assert_eq!(hit.entries, [entry(above, 10.0, 10.0), entry(stack, 10.0, 10.0)]);
+        assert!(!hit.contains(below));
+        // Where only the lower one is, it is hit.
+        assert_eq!(t.hit_test(stack, Offset::new(40.0, 40.0)).path(), [below, stack]);
+        // Swapping the order swaps the winner.
+        t.move_child_after(below, Some(above)).unwrap();
+        t.flush_layout().unwrap();
+        assert_eq!(t.hit_test(stack, Offset::new(10.0, 10.0)).path(), [below, stack]);
+    }
+
+    #[test]
+    fn transparent_nodes_are_not_in_the_path() {
+        let mut t = RenderTree::new();
+        let root = t.insert(RenderColoredBox::new(Color::RED));
+        let stack = t.insert(Stack);
+        let glass = t.insert(Probe::new(Size::new(50.0, 50.0), Color::RED, counter()).transparent());
+        t.append_child(root, stack).unwrap();
+        t.append_child(stack, glass).unwrap();
+        t.layout(root, LOOSE_100).unwrap();
+        assert_eq!(t.hit_test(root, Offset::new(10.0, 10.0)).path(), [root]);
+        assert!(t.hit_test(stack, Offset::new(10.0, 10.0)).is_empty());
+
+        // A column is transparent between and beside its children.
+        let col = t.insert(Column::new(counter()));
+        let a = probe(&mut t, 10.0, 10.0);
+        let b = probe(&mut t, 20.0, 10.0);
+        t.append_child(col, a).unwrap();
+        t.append_child(col, b).unwrap();
+        t.layout(col, LOOSE_100).unwrap();
+        assert!(t.hit_test(col, Offset::new(15.0, 5.0)).is_empty());
+        assert_eq!(
+            t.hit_test(col, Offset::new(15.0, 15.0)).entries,
+            [entry(b, 15.0, 5.0), entry(col, 15.0, 15.0)]
+        );
+    }
+
+    #[test]
+    fn constrained_box_and_repaint_boundary_pass_through() {
+        let mut t = RenderTree::new();
+        let cb = t.insert(RenderConstrainedBox::new(BoxConstraints::tight(Size::new(
+            40.0, 40.0,
+        ))));
+        let rb = t.insert(RenderRepaintBoundary::new());
+        let leaf = probe(&mut t, 1.0, 1.0);
+        t.append_child(cb, rb).unwrap();
+        t.append_child(rb, leaf).unwrap();
+        t.layout(cb, LOOSE_100).unwrap();
+        assert_eq!(t.hit_test(cb, Offset::new(39.0, 1.0)).path(), [leaf, rb, cb]);
+        // Childless, both are transparent.
+        let lone = t.insert(RenderConstrainedBox::new(BoxConstraints::tight(Size::new(
+            40.0, 40.0,
+        ))));
+        t.layout(lone, LOOSE_100).unwrap();
+        assert!(t.hit_test(lone, Offset::new(1.0, 1.0)).is_empty());
+    }
+
+    #[test]
+    fn stale_root_and_dirty_layout_give_empty_results() {
+        let (mut t, [root, pad, inner]) = nested();
+        let p = Offset::new(50.0, 50.0);
+        let gone = probe(&mut t, 1.0, 1.0);
+        t.remove_subtree(gone).unwrap();
+        assert!(t.hit_test(gone, p).is_empty());
+
+        // Never laid out.
+        let fresh = probe(&mut t, 10.0, 10.0);
+        assert!(t.hit_test(fresh, Offset::new(1.0, 1.0)).is_empty());
+
+        // Dirty after an update, clean after the flush.
+        t.update::<RenderPadding>(pad, |p| p.padding = EdgeInsets::all(20.0));
+        assert!(t.hit_test(root, p).is_empty());
+        t.flush_layout().unwrap();
+        assert_eq!(t.hit_test(root, p).entries[0], entry(inner, 30.0, 30.0));
+
+        // A dirty node deep inside, behind a clean relayout boundary.
+        assert!(t.is_relayout_boundary(inner));
+        t.mark_needs_layout(inner);
+        assert!(!t.needs_layout(root));
+        assert!(t.hit_test(root, p).is_empty());
+        t.flush_layout().unwrap();
+        assert_eq!(t.hit_test(root, p).path(), [inner, pad, root]);
+    }
+
+    #[test]
+    fn ctx_methods_and_overrides() {
+        /// Shifts hit positions by `shift` before testing its children, like
+        /// a translation transform would, and never hits itself.
+        #[derive(Debug)]
+        struct Shifter {
+            shift: Offset,
+            foreign: RenderId,
+        }
+        impl RenderObject for Shifter {
+            fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
+                let mut x = 0.0;
+                for child in ctx.children() {
+                    ctx.layout_child(child, constraints.loosen());
+                    ctx.position_child(child, Offset::new(x, 0.0));
+                    x += 10.0;
+                }
+                constraints.constrain(Size::new(60.0, 60.0))
+            }
+            fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
+                let kids: Vec<RenderId> = ctx.children().collect();
+                assert_eq!(kids.len(), 2);
+                assert_eq!(ctx.size(), Size::new(60.0, 60.0));
+                assert_eq!(ctx.child_offset(kids[1]), Offset::new(10.0, 0.0));
+                assert_eq!(ctx.child_size(kids[1]), Size::new(5.0, 5.0));
+                let f = self.foreign;
+                assert_eq!(ctx.child_offset(f), Offset::ZERO);
+                assert_eq!(ctx.child_size(f), Size::ZERO);
+                assert!(!ctx.hit_test_child(f, Offset::ZERO), "foreign ids are never hit");
+                let id = ctx.id();
+                assert!(!ctx.hit_test_child(id, position), "nor is the node itself");
+                let hit = ctx.hit_test_children(position - self.shift);
+                if hit {
+                    ctx.add_self(position);
+                }
+                hit
+            }
+        }
+        let mut t = RenderTree::new();
+        let foreign = probe(&mut t, 1.0, 1.0);
+        t.layout(foreign, LOOSE_100).unwrap();
+        let s = t.insert(Shifter {
+            shift: Offset::new(100.0, 100.0),
+            foreign,
+        });
+        let a = probe(&mut t, 5.0, 5.0);
+        let b = probe(&mut t, 5.0, 5.0);
+        t.append_child(s, a).unwrap();
+        t.append_child(s, b).unwrap();
+        t.layout(s, LOOSE_100).unwrap();
+        // Outside its own size, but the override does not check.
+        assert_eq!(
+            t.hit_test(s, Offset::new(112.0, 101.0)).entries,
+            [entry(b, 2.0, 1.0), entry(s, 112.0, 101.0)]
+        );
+        assert!(t.hit_test(s, Offset::new(12.0, 1.0)).is_empty());
+    }
+}

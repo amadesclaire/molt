@@ -33,3 +33,41 @@ impl RenderObject for RenderRepaintBoundary {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RenderTree;
+    use crate::test_support::{Fixed, counter};
+    use molt_core::Offset;
+    use molt_paint::{DisplayList, DrawOp};
+
+    #[test]
+    fn passes_layout_through_and_is_a_boundary() {
+        let mut t = RenderTree::new();
+        let rb = t.insert(RenderRepaintBoundary::new());
+        assert!(
+            t.object::<RenderRepaintBoundary>(rb)
+                .unwrap()
+                .is_repaint_boundary()
+        );
+        let c = t.insert(Fixed::new(Size::new(12.0, 9.0), counter()));
+        t.append_child(rb, c).unwrap();
+        let loose = BoxConstraints::loose(Size::new(50.0, 50.0));
+        assert_eq!(t.layout(rb, loose), Ok(Size::new(12.0, 9.0)));
+        assert_eq!(t.constraints(c), Some(loose));
+        assert_eq!(t.offset(c), Some(Offset::ZERO));
+        let lone = t.insert(RenderRepaintBoundary);
+        assert_eq!(t.layout(lone, loose), Ok(Size::ZERO));
+        // Painted as the root of a recording, its content is inline; under
+        // a parent at offset zero it is one nested list.
+        assert_eq!(t.paint(lone), Ok(DisplayList::new()));
+        let parent = t.insert(RenderRepaintBoundary::new());
+        t.append_child(parent, lone).unwrap();
+        t.layout(parent, loose).unwrap();
+        assert_eq!(
+            t.paint(parent).unwrap().ops(),
+            &[DrawOp::DrawDisplayList(std::sync::Arc::new(DisplayList::new()))]
+        );
+    }
+}

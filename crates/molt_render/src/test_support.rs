@@ -3,9 +3,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use molt_core::{BoxConstraints, Offset, Size};
+use molt_core::{BoxConstraints, Color, Offset, Rect, Size};
+use molt_paint::{DisplayList, DrawOp, Paint};
 
-use crate::{LayoutCtx, RenderId, RenderObject, RenderTree};
+use crate::{LayoutCtx, PaintCtx, RenderId, RenderObject, RenderTree};
 
 /// Shared count of `perform_layout` calls.
 pub(crate) type Counter = Rc<Cell<usize>>;
@@ -191,6 +192,147 @@ impl RenderObject for Rogue {
         }
         constraints.smallest()
     }
+}
+
+/// A configurable box for paint and hit testing tests.
+///
+/// With a child it passes the constraints through and takes the child's
+/// size, without one it takes the allowed size closest to `preferred`.
+/// Paints a `color` rect over its area (when not empty), then its children,
+/// counting `paint` calls. `boundary` makes it a repaint boundary, `opaque`
+/// makes `hit_test_self` true.
+#[derive(Debug)]
+pub(crate) struct Probe {
+    pub(crate) preferred: Size,
+    pub(crate) color: Color,
+    pub(crate) boundary: bool,
+    pub(crate) opaque: bool,
+    pub(crate) paints: Counter,
+}
+
+impl Probe {
+    pub(crate) fn new(preferred: Size, color: Color, paints: Counter) -> Self {
+        Self {
+            preferred,
+            color,
+            boundary: false,
+            opaque: true,
+            paints,
+        }
+    }
+
+    pub(crate) fn boundary(mut self) -> Self {
+        self.boundary = true;
+        self
+    }
+
+    pub(crate) fn transparent(mut self) -> Self {
+        self.opaque = false;
+        self
+    }
+}
+
+impl RenderObject for Probe {
+    fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
+        match ctx.child() {
+            Some(child) => {
+                let size = ctx.layout_child(child, constraints);
+                ctx.position_child(child, Offset::ZERO);
+                size
+            }
+            None => constraints.constrain(self.preferred),
+        }
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
+        bump(&self.paints);
+        let size = ctx.size();
+        if !size.is_empty() {
+            ctx.canvas()
+                .draw_rect(Rect::from_origin_size(offset, size), &Paint::fill(self.color));
+        }
+        ctx.paint_children(offset);
+    }
+
+    fn is_repaint_boundary(&self) -> bool {
+        self.boundary
+    }
+
+    fn hit_test_self(&self, _position: Offset) -> bool {
+        self.opaque
+    }
+}
+
+/// Lays every child out with loosened constraints at offset zero, so they
+/// overlap, and sizes itself to the largest one.
+#[derive(Debug, Default)]
+pub(crate) struct Stack;
+
+impl RenderObject for Stack {
+    fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
+        let mut size = Size::ZERO;
+        for child in ctx.children() {
+            let s = ctx.layout_child(child, constraints.loosen());
+            ctx.position_child(child, Offset::ZERO);
+            size = Size::new(size.width.max(s.width), size.height.max(s.height));
+        }
+        constraints.constrain(size)
+    }
+}
+
+/// A fixed-size node that paints `target` with `paint_child`, whether or not
+/// it is a child, then its real children (which it never lays out).
+#[derive(Debug)]
+pub(crate) struct PaintRogue {
+    pub(crate) target: RenderId,
+}
+
+impl RenderObject for PaintRogue {
+    fn perform_layout(&mut self, _ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
+        constraints.constrain(Size::new(10.0, 10.0))
+    }
+
+    fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
+        ctx.paint_child(self.target, offset);
+        ctx.paint_children(offset);
+    }
+}
+
+/// A fill rect op, for building expected display lists.
+pub(crate) fn fill(rect: Rect, color: Color) -> DrawOp {
+    DrawOp::DrawRect {
+        rect,
+        paint: Paint::fill(color),
+    }
+}
+
+/// Inlines every nested display list, applying the translations in effect,
+/// and returns only the drawing ops, in absolute coordinates. Panics on
+/// anything but translations and rects, which is all these tests produce.
+pub(crate) fn flatten(list: &DisplayList) -> Vec<DrawOp> {
+    fn walk(list: &DisplayList, base: Offset, out: &mut Vec<DrawOp>) {
+        let mut current = base;
+        let mut saved = Vec::new();
+        for op in list.ops() {
+            match op {
+                DrawOp::Save => saved.push(current),
+                DrawOp::Restore => current = saved.pop().expect("unbalanced restore"),
+                DrawOp::Transform(t) => {
+                    current += t.is_translation().expect("only translations are expected");
+                }
+                DrawOp::DrawRect { rect, paint } => out.push(DrawOp::DrawRect {
+                    rect: rect.shift(current),
+                    paint: *paint,
+                }),
+                DrawOp::DrawDisplayList(inner) => walk(inner, current, out),
+                other => panic!("unexpected op {other:?}"),
+            }
+        }
+        assert!(saved.is_empty(), "unbalanced save");
+    }
+    let mut out = Vec::new();
+    walk(list, Offset::ZERO, &mut out);
+    out
 }
 
 /// Checks every link invariant of the arena, plus that every child's

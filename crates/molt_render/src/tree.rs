@@ -297,13 +297,16 @@ impl RenderTree {
         self.tree.get(id).is_some_and(|n| n.needs_paint)
     }
 
-    /// Marks `id` and every ancestor as needing paint, which invalidates the
-    /// cached display list of the nearest repaint boundary and of every
-    /// boundary above it, since each embeds the list below it. A stale id is
-    /// ignored.
+    /// Marks `id` and every ancestor as needing paint. A stale id is ignored.
     ///
-    /// Clean repaint boundaries elsewhere keep their lists and are reused by
-    /// [`flush_paint`](Self::flush_paint) without being painted again.
+    /// This invalidates the cached display list of the nearest repaint
+    /// boundary, and also of every boundary above it: each of those embeds
+    /// the list below it by `Arc`, so when the nearest boundary re-records,
+    /// they must re-record too. That is cheap, because clean repaint
+    /// boundaries elsewhere keep their lists and
+    /// [`flush_paint`](Self::flush_paint) embeds them again without calling
+    /// their `paint`. Only the non-boundary nodes on the way up are painted
+    /// again.
     pub fn mark_needs_paint(&mut self, id: RenderId) {
         let mut current = id;
         loop {
@@ -331,10 +334,10 @@ impl RenderTree {
     /// type. Returns false for a stale id.
     ///
     /// Parent data belongs to the child's slot in its parent: it is cleared
-    /// when the child leaves its parent ([`detach`](Self::detach),
-    /// [`reparent`](Self::reparent) to another parent, or removal of the
-    /// parent's subtree takes it along). Reordering among the same siblings
-    /// keeps it. Data set on a detached node is kept when it is attached.
+    /// when the child leaves its parent, through [`detach`](Self::detach) or
+    /// a [`reparent`](Self::reparent) to another parent. Reordering among
+    /// the same siblings keeps it. Data set on a detached node is kept when
+    /// the node is attached.
     pub fn set_parent_data<T: Any>(&mut self, child: RenderId, data: T) -> bool {
         let Some(node) = self.tree.get_mut(child) else {
             return false;
@@ -921,5 +924,159 @@ mod tests {
         assert_eq!(t.flush_layout(), Ok(()));
         assert_eq!(t.len(), 2);
         assert_consistent(&t);
+    }
+
+    // ---- parent data ----
+
+    #[test]
+    fn parent_data_set_get_and_types() {
+        let mut t = RenderTree::new();
+        let p = t.insert(Column::new(counter()));
+        let c = leaf(&mut t);
+        t.append_child(p, c).unwrap();
+        assert_eq!(t.parent_data::<f64>(c), None);
+        assert!(t.set_parent_data(c, 2.5_f64));
+        assert_eq!(t.parent_data::<f64>(c), Some(&2.5));
+        assert_eq!(t.parent_data::<i32>(c), None, "a type mismatch reads as nothing");
+        assert_eq!(t.parent_data::<f64>(p), None, "the parent has its own slot");
+        // Replacing with another type.
+        assert!(t.set_parent_data(c, "flex"));
+        assert_eq!(t.parent_data::<f64>(c), None);
+        assert_eq!(t.parent_data::<&str>(c), Some(&"flex"));
+        t.clear_parent_data(c);
+        assert_eq!(t.parent_data::<&str>(c), None);
+
+        // Stale ids.
+        let dead = leaf(&mut t);
+        t.remove_subtree(dead).unwrap();
+        assert!(!t.set_parent_data(dead, 1_u8));
+        assert_eq!(t.parent_data::<u8>(dead), None);
+        t.clear_parent_data(dead);
+    }
+
+    #[test]
+    fn parent_data_marks_the_parent() {
+        let mut t = RenderTree::new();
+        let root = t.insert(Column::new(counter()));
+        let p = t.insert(Column::new(counter()));
+        let c = leaf(&mut t);
+        t.append_child(root, p).unwrap();
+        t.append_child(p, c).unwrap();
+        t.layout(root, BoxConstraints::loose(Size::new(50.0, 50.0)))
+            .unwrap();
+        t.flush_paint(root).unwrap();
+
+        assert!(t.set_parent_data(c, 1_u32));
+        assert!(t.needs_layout(p) && t.needs_paint(p) && t.needs_layout(root));
+        assert!(!t.needs_layout(c), "the child itself is not marked");
+        t.flush_layout().unwrap();
+        t.flush_paint(root).unwrap();
+
+        t.clear_parent_data(c);
+        assert!(t.needs_layout(p) && t.needs_paint(p));
+        t.flush_layout().unwrap();
+
+        // Setting it on a detached node marks nothing and does not fail.
+        let lone = leaf(&mut t);
+        t.layout(lone, BoxConstraints::UNBOUNDED).unwrap();
+        assert!(t.set_parent_data(lone, 7_i8));
+        assert!(!t.needs_layout(lone));
+        assert!(t.dirty.is_empty());
+    }
+
+    #[test]
+    fn parent_data_follows_the_slot() {
+        let mut t = RenderTree::new();
+        let p1 = t.insert(Column::new(counter()));
+        let p2 = t.insert(Column::new(counter()));
+        let a = leaf(&mut t);
+        let b = leaf(&mut t);
+        t.append_child(p1, a).unwrap();
+        t.append_child(p1, b).unwrap();
+        t.set_parent_data(a, 1_i32);
+        t.set_parent_data(b, 2_i32);
+
+        // Reordering among the same siblings keeps it.
+        t.move_child_after(a, Some(b)).unwrap();
+        assert_eq!(t.parent_data::<i32>(a), Some(&1));
+        t.reparent(b, p1).unwrap(); // to the end of the same parent
+        assert_eq!(t.children(p1).collect::<Vec<_>>(), [a, b]);
+        assert_eq!(t.parent_data::<i32>(b), Some(&2));
+
+        // Moving to another parent clears it.
+        t.reparent(a, p2).unwrap();
+        assert_eq!(t.parent_data::<i32>(a), None);
+        assert_eq!(t.parent_data::<i32>(b), Some(&2), "siblings keep theirs");
+
+        // So does detaching.
+        assert_eq!(t.detach(b), Ok(Some(p1)));
+        assert_eq!(t.parent_data::<i32>(b), None);
+
+        // Data set while detached survives the attach.
+        t.set_parent_data(b, 3_i32);
+        t.append_child(p2, b).unwrap();
+        assert_eq!(t.parent_data::<i32>(b), Some(&3));
+        let c = leaf(&mut t);
+        t.set_parent_data(c, 4_i32);
+        t.insert_child_after(p2, c, None).unwrap();
+        assert_eq!(t.parent_data::<i32>(c), Some(&4));
+
+        // A refused move changes nothing.
+        assert_eq!(t.reparent(p2, b), Err(TreeError::WouldCycle));
+        assert_eq!(t.parent_data::<i32>(b), Some(&3));
+        assert_consistent(&t);
+    }
+
+    #[test]
+    fn layout_reads_parent_data() {
+        /// A column that leaves a gap above each child, read from its parent
+        /// data as an `f64`.
+        #[derive(Debug)]
+        struct Gapped {
+            foreign: Option<RenderId>,
+        }
+        impl RenderObject for Gapped {
+            fn perform_layout(
+                &mut self,
+                ctx: &mut crate::LayoutCtx<'_>,
+                constraints: BoxConstraints,
+            ) -> Size {
+                if let Some(f) = self.foreign {
+                    assert_eq!(
+                        ctx.child_parent_data::<f64>(f),
+                        None,
+                        "foreign ids read as nothing"
+                    );
+                }
+                let mut y = 0.0;
+                for child in ctx.children() {
+                    y += ctx.child_parent_data::<f64>(child).copied().unwrap_or(0.0);
+                    ctx.position_child(child, Offset::new(0.0, y));
+                    y += ctx.layout_child(child, constraints.loosen()).height;
+                }
+                constraints.constrain(Size::new(10.0, y))
+            }
+        }
+        let mut t = RenderTree::new();
+        let other = t.insert(Column::new(counter()));
+        let foreign = leaf(&mut t);
+        t.append_child(other, foreign).unwrap();
+        t.set_parent_data(foreign, 99.0_f64);
+        let g = t.insert(Gapped {
+            foreign: Some(foreign),
+        });
+        let a = leaf(&mut t);
+        let b = leaf(&mut t);
+        t.append_child(g, a).unwrap();
+        t.append_child(g, b).unwrap();
+        let loose = BoxConstraints::loose(Size::new(100.0, 100.0));
+        assert_eq!(t.layout(g, loose), Ok(Size::new(10.0, 20.0)));
+        t.set_parent_data(b, 5.0_f64);
+        t.flush_layout().unwrap();
+        assert_eq!(t.offset(b), Some(Offset::new(0.0, 15.0)));
+        assert_eq!(t.size(g), Some(Size::new(10.0, 25.0)));
+        t.set_parent_data(b, "not a gap");
+        t.flush_layout().unwrap();
+        assert_eq!(t.offset(b), Some(Offset::new(0.0, 10.0)));
     }
 }
