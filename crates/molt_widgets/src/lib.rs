@@ -32,14 +32,18 @@
 
 mod actions;
 mod animated;
+mod animated_list;
 mod animated_size;
+pub mod async_work;
 mod basic;
 mod builder;
 mod clipboard;
 mod composited;
 mod context;
 mod custom;
+mod dismissible;
 mod editable_text;
+mod editable_text_hooks;
 mod element;
 mod error;
 mod extra;
@@ -47,8 +51,11 @@ mod focus;
 mod focus_widgets;
 mod geometry;
 mod gesture_detector;
+mod heroes;
 mod hooks;
+pub mod image;
 mod input;
+mod interactive_viewer;
 mod keep_alive;
 mod key;
 mod keyboard;
@@ -71,6 +78,7 @@ mod selectable_text;
 mod semantics;
 mod sliver;
 mod sliver_header;
+mod table;
 pub mod testing;
 mod text;
 mod text_editing_controller;
@@ -97,10 +105,15 @@ pub use animated::{
     AnimatedRotation, AnimatedScale, AnimatedSlide, AnimationSpec, ContainerValues, ImplicitlyAnimatedState,
     ImplicitlyAnimatedWidget, PositionValues, TweenAnimationBuilder, TweenBuilderFn,
 };
+pub use animated_list::{
+    ANIMATED_LIST_DURATION, AnimatedItemBuilder, AnimatedList, AnimatedRemovedItemBuilder,
+    SliverAnimatedList, SliverAnimatedListState,
+};
 pub use animated_size::{
     AnimatedCrossFade, AnimatedCrossFadeState, AnimatedSize, AnimatedSizeState, AnimatedSizeWidgetState,
     AnimatedSwitcher, AnimatedSwitcherState, CrossFadeState, RenderAnimatedSize, SwitcherTransitionBuilder,
 };
+pub use async_work::AsyncWake;
 pub use basic::{
     Align, Center, ClipOval, ClipPath, ClipRRect, ClipRect, ColoredBox, Column, ConstrainedBox, Container,
     DecoratedBox, Expanded, Flex, Flexible, LimitedBox, Opacity, Padding, Positioned, RepaintBoundary, Row,
@@ -116,6 +129,9 @@ pub use custom::{
     RenderCustomMultiChildLayout, RenderCustomPaint, RenderCustomSingleChildLayout, RenderPhysicalModel,
     RenderUnconstrainedBox, SingleChildLayoutDelegate, UnconstrainedBox, Visibility,
 };
+pub use dismissible::{
+    ConfirmDismissCallback, DismissDirection, DismissDirectionCallback, Dismissible, DismissibleState,
+};
 pub use editable_text::{
     CURSOR_BLINK_HALF_PERIOD, EditableText, EditableTextState, SelectionChangedCallback,
     SelectionChangedCause,
@@ -129,7 +145,16 @@ pub use extra::{
 pub use focus::{FocusHandle, FocusId, KeyEventCallback, UnfocusDisposition};
 pub use focus_widgets::{Focus, FocusScope, FocusState, FocusTraversalGroup};
 pub use gesture_detector::{GestureCallback, GestureDetector, RawGestureDetector, RecognizerFactory};
+pub use heroes::{
+    CreateRectTween, Hero, HeroController, HeroControllerScope, HeroFlightDirection,
+    HeroFlightShuttleBuilder, HeroPlaceholderBuilder, HeroState, RectTween, linear_rect_tween,
+};
+pub use image::{
+    Image, ImageErrorBuilder, ImageFrameBuilder, ImageKey, ImageProvider, ImageState, RawImage,
+    SYNC_DECODE_MAX_BYTES, precache_image,
+};
 pub use input::{GestureHandler, PointerEventCallback};
+pub use interactive_viewer::{InteractiveViewer, InteractiveViewerState, PanAxis, TransformationController};
 pub use keep_alive::{AutomaticKeepAlive, AutomaticKeepAliveState, KeepAlive, KeepAliveNotification};
 pub use key::{GlobalKey, Key, UniqueKey, ValueKey};
 pub use keyboard::{
@@ -151,14 +176,15 @@ pub use molt_gestures::{
     ScaleStartDetails, ScaleUpdateDetails, TapDownDetails, TapUpDetails, Velocity,
 };
 pub use molt_render::SliverGridDelegate;
-pub use molt_semantics::{
-    SemanticsAction, SemanticsActions, SemanticsConfiguration, SemanticsFlag, SemanticsFlags, SemanticsProperties,
-};
 pub use molt_scroll as scroll;
 pub use molt_scroll::{
     BouncingScrollPhysics, ClampingScrollPhysics, FixedScrollMetrics, PageScrollPhysics, ScrollDirection,
     ScrollMetrics, ScrollNotification, ScrollNotificationKind, ScrollPhysics, ScrollPosition,
     ScrollPositionAlignmentPolicy, ScrollbarConfig, ScrollbarGeometry,
+};
+pub use molt_semantics::{
+    SemanticsAction, SemanticsActions, SemanticsConfiguration, SemanticsFlag, SemanticsFlags,
+    SemanticsProperties,
 };
 pub use navigator::{
     ModalRoute, ModalRouteData, NamedPageBuilder, Navigator, NavigatorHandle, NavigatorObserver,
@@ -195,6 +221,10 @@ pub use sliver::{
 pub use sliver_header::{
     SliverIgnorePointer, SliverOffstage, SliverOpacity, SliverPersistentHeader,
     SliverPersistentHeaderDelegate, SliverPersistentHeaderState, SliverSafeArea, SliverVisibility,
+};
+pub use table::{
+    RenderTable, Table, TableBorder, TableCell, TableCellParentData, TableCellVerticalAlignment,
+    TableColumnWidth, TableRow,
 };
 pub use text::{
     AlignDirectional, DefaultTextStyle, DefaultTextStyleData, Directionality, MergeDefaultTextStyle,

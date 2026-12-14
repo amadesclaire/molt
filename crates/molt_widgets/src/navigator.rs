@@ -40,6 +40,7 @@ use crate::owner::BuildOwner;
 use crate::pages::PageRoute;
 use crate::routes::ModalBarrier;
 use crate::widget::{InheritedWidget, IntoWidget, State, StatefulWidget, StatelessWidget, Widget};
+use molt_render::RenderId;
 
 static NEXT_ROUTE_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -390,6 +391,8 @@ pub struct NavigatorState {
     entries: Vec<RouteEntry>,
     overlay_key: GlobalKey,
     initial_overlay: Vec<OverlayEntry>,
+    /// Whether a user gesture (a back swipe) drives the routes.
+    user_gesture: bool,
 }
 
 impl fmt::Debug for NavigatorState {
@@ -437,7 +440,11 @@ impl NavCx<'_> {
     }
 
     fn observers(&self) -> Vec<Rc<dyn NavigatorObserver>> {
-        self.widget().map(|w| w.observers).unwrap_or_default()
+        let mut observers = self.widget().map(|w| w.observers).unwrap_or_default();
+        if let Some(controller) = crate::heroes::HeroControllerScope::for_navigator(self.owner, self.nav) {
+            observers.push(Rc::new(controller));
+        }
+        observers
     }
 
     fn effect(&mut self, f: impl FnOnce(&mut EventCx<'_>) + 'static) {
@@ -449,10 +456,13 @@ impl NavCx<'_> {
         if observers.is_empty() {
             return;
         }
+        let nav = self.nav;
         self.effect(move |cx| {
+            let outer = cx.owner_mut().heroes.notifying.replace(nav);
             for observer in &observers {
                 f(observer.as_ref(), cx);
             }
+            cx.owner_mut().heroes.notifying = outer;
         });
     }
 
@@ -792,6 +802,10 @@ impl NavigatorState {
         marked.dedup();
         self.mark_routes(ncx, marked);
         self.finish_transitions(ncx);
+        if crate::heroes::has_flights(ncx.owner, ncx.nav) {
+            let nav = ncx.nav;
+            ncx.effect(move |cx| crate::heroes::tick_flights(cx.owner_mut(), nav));
+        }
         animating
     }
 
@@ -832,6 +846,7 @@ impl StatefulWidget for Navigator {
             entries: Vec::new(),
             overlay_key: GlobalKey::new(),
             initial_overlay: Vec::new(),
+            user_gesture: false,
         }
     }
 }
@@ -914,6 +929,25 @@ impl NavigatorHandle {
     /// The navigator's element.
     pub fn element(&self) -> ElementId {
         self.element
+    }
+
+    /// Notes that a user gesture (a back swipe) started driving the
+    /// routes, Flutter's `NavigatorState.didStartUserGesture`. Hero flights
+    /// of pops made meanwhile only fly heroes with
+    /// `transition_on_user_gestures`.
+    pub fn did_start_user_gesture(&self, cx: &mut impl OwnerContext) {
+        owner_of_mut(cx).with_state_mut::<NavigatorState, _>(self.element, |s| s.user_gesture = true);
+    }
+
+    /// Notes that the user gesture ended, Flutter's
+    /// `NavigatorState.didStopUserGesture`.
+    pub fn did_stop_user_gesture(&self, cx: &mut impl OwnerContext) {
+        owner_of_mut(cx).with_state_mut::<NavigatorState, _>(self.element, |s| s.user_gesture = false);
+    }
+
+    /// Whether a user gesture drives the routes.
+    pub fn is_user_gesture_in_progress(&self, cx: &impl OwnerContext) -> bool {
+        user_gesture_in_progress(owner_of(cx), self.element)
     }
 
     fn run<R>(
@@ -1242,6 +1276,62 @@ impl StatelessWidget for WillPopScope {
 }
 
 // ---------------------------------------------------------------------------
+// What heroes read.
+
+/// The element of the scope overlay entry of `route` in the navigator
+/// `nav`.
+pub(crate) fn route_scope_element(owner: &BuildOwner, nav: ElementId, route: RouteId) -> Option<ElementId> {
+    let (scope, overlay_key) = owner
+        .with_state::<NavigatorState, _>(nav, |s| {
+            s.index_of(route).map(|i| (s.entries[i].scope, s.overlay_key))
+        })
+        .flatten()?;
+    let overlay = owner.element_for(&overlay_key)?;
+    crate::overlay::entry_element(owner, overlay, scope)
+}
+
+/// The page render object (inside the transitions) of a route's scope
+/// element.
+pub(crate) fn route_page_render(owner: &BuildOwner, scope: ElementId) -> Option<RenderId> {
+    // The entry's element holds the scope a few levels down.
+    let mut current = Some(scope);
+    for _ in 0..8 {
+        let e = current?;
+        if let Some(key) = owner.with_state::<ModalScopeState, _>(e, |s| s.page_key) {
+            return owner.render_object_for(&key);
+        }
+        current = owner.children(e).first().copied();
+    }
+    None
+}
+
+/// The overlay of the navigator `nav`.
+pub(crate) fn navigator_overlay(owner: &BuildOwner, nav: ElementId) -> Option<OverlayHandle> {
+    let key = owner.with_state::<NavigatorState, _>(nav, |s| s.overlay_key)?;
+    let element = owner.element_for(&key)?;
+    Overlay::of_element(owner, element)
+}
+
+/// The animation value of `route` and whether it is popping.
+pub(crate) fn route_animation(owner: &BuildOwner, nav: ElementId, route: RouteId) -> Option<(f64, bool)> {
+    owner
+        .with_state::<NavigatorState, _>(nav, |s| {
+            s.index_of(route).map(|i| {
+                let entry = &s.entries[i];
+                (entry.controller.value(), entry.lifecycle == Lifecycle::Popping)
+            })
+        })
+        .flatten()
+}
+
+/// Whether a user gesture drives the routes of `nav`.
+pub(crate) fn user_gesture_in_progress(owner: &BuildOwner, nav: ElementId) -> bool {
+    owner
+        .with_state::<NavigatorState, _>(nav, |s| s.user_gesture)
+        .unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------
 // ModalRoute::of.
 
 /// What a widget inside a route can read about it. See [`ModalRoute::of`].
@@ -1353,17 +1443,24 @@ struct ModalScope {
 }
 
 /// The state of a [`ModalScope`]: the cached page.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct ModalScopeState {
     page: Option<Widget>,
     last: Option<Widget>,
+    /// On the page's repaint boundary, inside the transitions: heroes are
+    /// measured against it (Flutter's `subtreeContext`).
+    page_key: GlobalKey,
 }
 
 impl StatefulWidget for ModalScope {
     type State = ModalScopeState;
 
     fn create_state(&self) -> ModalScopeState {
-        ModalScopeState::default()
+        ModalScopeState {
+            page: None,
+            last: None,
+            page_key: GlobalKey::new(),
+        }
     }
 }
 
@@ -1386,7 +1483,7 @@ impl State<ModalScope> for ModalScopeState {
             .clone();
         let content = IgnorePointer {
             ignoring: snap.popping,
-            child: Some(RepaintBoundary::new(page).into_widget()),
+            child: Some(RepaintBoundary::new(page).into_widget().with_key(self.page_key)),
         };
         let transitions =
             snap.route

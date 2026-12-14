@@ -210,6 +210,8 @@ impl CustomScrollView {
     }
 }
 
+pub(crate) use scroll_view_setters;
+
 scroll_view_setters!(CustomScrollView);
 
 impl StatelessWidget for CustomScrollView {

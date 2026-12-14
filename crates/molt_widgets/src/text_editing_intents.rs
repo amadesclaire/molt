@@ -11,8 +11,7 @@
 
 use molt_core::Size;
 use molt_text::{
-    RenderEditable, TextPosition, TextSelection, next_grapheme_boundary,
-    previous_grapheme_boundary,
+    RenderEditable, TextPosition, TextSelection, next_grapheme_boundary, previous_grapheme_boundary,
 };
 
 use crate::actions::{Actions, CallbackAction, Intent, Shortcuts, SingleActivator};
@@ -430,7 +429,7 @@ fn extend_or_stop_at_base(e: &mut Editing<'_>, target: usize) {
     e.editor.set_selection(next);
 }
 
-/// Moves or extends to the paragraph boundary with molt_text's editor
+/// Moves or extends to the paragraph boundary with `molt_text`'s editor
 /// (Flutter's paragraph moves: already at a boundary, on to the next one).
 fn move_paragraph(e: &mut Editing<'_>, forward: bool, extend: bool) {
     if forward {
@@ -671,6 +670,10 @@ fn moving_actions(a: Actions, handle: Handle) -> Actions {
             move_page(e, i.forward, !i.collapse_selection);
         },
     );
+    document_actions(paragraph_actions(a, handle), handle)
+}
+
+fn paragraph_actions(a: Actions, handle: Handle) -> Actions {
     let a = on_edit(
         a,
         handle,
@@ -680,7 +683,7 @@ fn moving_actions(a: Actions, handle: Handle) -> Actions {
             move_paragraph(e, i.forward, !i.collapse_selection);
         },
     );
-    let a = on_edit(
+    on_edit(
         a,
         handle,
         false,
@@ -693,8 +696,7 @@ fn moving_actions(a: Actions, handle: Handle) -> Actions {
             }
             extend_or_stop_at_base(e, probe.value.selection.extent);
         },
-    );
-    document_actions(a, handle)
+    )
 }
 
 fn document_actions(a: Actions, handle: Handle) -> Actions {

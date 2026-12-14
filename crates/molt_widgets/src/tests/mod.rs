@@ -12,13 +12,18 @@ use crate::{
     StatelessWidget, Widget, testing::WidgetTester,
 };
 
+mod animated_list;
 mod animation;
 mod custom;
+mod dismissible;
 mod editable;
 mod focus;
 mod gestures;
 mod global_key;
+mod heroes;
+mod images;
 mod inherited;
+mod interactive_viewer;
 mod keyed;
 mod lifecycle;
 mod misc;
@@ -27,9 +32,11 @@ mod overlay;
 mod render_wiring;
 mod scrolling;
 mod scrolling2;
+mod selection_hooks;
 mod sliver_extra;
 mod small_fixes;
 mod state;
+mod table;
 mod text;
 mod text_input;
 mod widgets;

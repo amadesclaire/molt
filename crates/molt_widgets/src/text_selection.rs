@@ -99,6 +99,9 @@ pub(crate) fn wrap_gestures(
     if !widget.enabled {
         return mouse.into_widget();
     }
+    let mouse = Listener::new()
+        .on_pointer_signal(move |cx, event| crate::editable_text_hooks::wheel_scroll(cx, handle, event))
+        .child(mouse);
     let touch_devices = || {
         Some(vec![
             PointerDeviceKind::Touch,
@@ -128,6 +131,10 @@ pub(crate) fn wrap_gestures(
             }
             GestureEvent::LongPressMoveUpdate { details, .. } => {
                 long_press(cx, handle, details.global_position, false);
+                true
+            }
+            GestureEvent::LongPressEnd { details, .. } => {
+                crate::editable_text_hooks::request_context_menu(cx, handle, details.global_position);
                 true
             }
             _ => false,
@@ -246,9 +253,14 @@ fn extend_by_unit(
 }
 
 fn mouse_down(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, event: &PointerEvent) {
-    if event.device != PointerDeviceKind::Mouse
-        || !event.buttons.contains(molt_gestures::PointerButtons::PRIMARY)
-    {
+    if event.device != PointerDeviceKind::Mouse {
+        return;
+    }
+    if event.buttons.contains(molt_gestures::PointerButtons::SECONDARY) {
+        crate::editable_text_hooks::secondary_click(cx, handle, event.position);
+        return;
+    }
+    if !event.buttons.contains(molt_gestures::PointerButtons::PRIMARY) {
         return;
     }
     let Some(field) = field_ref(cx.owner(), handle) else {

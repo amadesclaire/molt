@@ -210,16 +210,16 @@ impl PrimaryScrollController {
 impl StatelessWidget for PrimaryScrollController {
     fn build(&self, _cx: &mut BuildCx<'_>) -> Widget {
         let controller = self.controller;
-        let actions = Actions::new(self.child.clone()).action::<ScrollIntent>(CallbackAction::new(
-            move |cx: &mut EventCx<'_>, intent: &ScrollIntent| {
+        let actions = Actions::new(self.child.clone()).action::<ScrollIntent>(
+            CallbackAction::new(move |cx: &mut EventCx<'_>, intent: &ScrollIntent| {
                 if let Some(scrollable) = controller.scrollable(cx) {
                     scroll_action(cx, scrollable.element(), *intent);
                 }
-            },
-        )
-        // Without a scrollable attached the keys go on to other handlers,
-        // as Flutter's `ScrollAction.isEnabled` lets them.
-        .enabled_when(move |owner, _| controller.has_clients(owner)));
+            })
+            // Without a scrollable attached the keys go on to other handlers,
+            // as Flutter's `ScrollAction.isEnabled` lets them.
+            .enabled_when(move |owner, _| controller.has_clients(owner)),
+        );
         PrimaryScrollMarker {
             controller,
             child: actions.into_widget(),

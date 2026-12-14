@@ -555,7 +555,7 @@ impl State<EditableText> for EditableTextState {
         let child = crate::text_editing_intents::text_editing_shortcuts(platform, child);
         EditableSemantics {
             properties: semantics_properties(widget, &value, focused),
-            text_selection: focused.then(|| molt_semantics::TextSelection {
+            text_selection: focused.then_some(molt_semantics::TextSelection {
                 base: value.selection.base,
                 extent: value.selection.extent,
             }),
@@ -1180,7 +1180,11 @@ pub(crate) struct RenderEditableSemantics {
 }
 
 impl molt_render::RenderObject for RenderEditableSemantics {
-    fn perform_layout(&mut self, ctx: &mut molt_render::LayoutCtx<'_>, constraints: molt_core::BoxConstraints) -> Size {
+    fn perform_layout(
+        &mut self,
+        ctx: &mut molt_render::LayoutCtx<'_>,
+        constraints: molt_core::BoxConstraints,
+    ) -> Size {
         proxy::proxy_layout(ctx, constraints)
     }
 

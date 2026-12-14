@@ -1651,9 +1651,12 @@ dependencies = [
 name = "molt_widgets"
 version = "0.1.0"
 dependencies = [
+ "gif",
+ "image",
  "molt_animation",
  "molt_core",
  "molt_gestures",
+ "molt_image",
  "molt_paint",
  "molt_render",
  "molt_scroll",

@@ -18,7 +18,9 @@ use molt_render::{
     RenderBlockSemantics, RenderExcludeSemantics, RenderId, RenderIndexedSemantics, RenderMergeSemantics,
     RenderSemanticsAnnotations,
 };
-use molt_semantics::{ActionArgs, ActionDispatch, SemanticsAction, SemanticsOwner, SemanticsProperties, SemanticsUpdate};
+use molt_semantics::{
+    ActionArgs, ActionDispatch, SemanticsAction, SemanticsOwner, SemanticsProperties, SemanticsUpdate,
+};
 
 use crate::context::{BuildCx, Callback, EventCx, owner_of_mut};
 use crate::element::{ElementId, ElementKind};

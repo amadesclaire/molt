@@ -315,6 +315,27 @@ impl WidgetTester {
         }
     }
 
+    /// Waits for every job of [`BuildOwner::spawn_async`] to finish (up to
+    /// 10 seconds each), runs their completions, then pumps, repeating
+    /// while completions start more jobs. Returns how many completions ran.
+    /// Image decodes off the UI thread, for one, land with this.
+    ///
+    /// # Errors
+    ///
+    /// The first error of a frame.
+    pub fn run_async(&mut self) -> Result<usize, FrameError> {
+        let mut ran = 0;
+        for _ in 0..64 {
+            let now = self.owner.poll_async(Some(Duration::from_secs(10)));
+            ran += now;
+            self.pump()?;
+            if now == 0 || !self.owner.has_pending_async_work() {
+                break;
+            }
+        }
+        Ok(ran)
+    }
+
     /// The fake clock: the timestamp the next [`pump`](Self::pump) passes to
     /// [`BuildOwner::begin_frame`].
     pub fn now(&self) -> Duration {
@@ -641,6 +662,22 @@ impl WidgetTester {
     pub fn perform_semantics_action(&mut self, node: NodeId, action: SemanticsAction) -> bool {
         let _ = self.owner.flush_semantics(&mut self.semantics);
         match self.semantics.perform_action(node, action, ActionArgs::None) {
+            Some(dispatch) => self.owner.perform_semantics_action(&dispatch),
+            None => false,
+        }
+    }
+
+    /// [`perform_semantics_action`](Self::perform_semantics_action) with
+    /// arguments: the selection of [`SemanticsAction::SetSelection`], the
+    /// text of [`SemanticsAction::SetText`] and so on.
+    pub fn perform_semantics_action_with_args(
+        &mut self,
+        node: NodeId,
+        action: SemanticsAction,
+        args: ActionArgs,
+    ) -> bool {
+        let _ = self.owner.flush_semantics(&mut self.semantics);
+        match self.semantics.perform_action(node, action, args) {
             Some(dispatch) => self.owner.perform_semantics_action(&dispatch),
             None => false,
         }

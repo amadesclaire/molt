@@ -16,7 +16,9 @@ use crate::{
 };
 
 fn focusable(label: &'static str) -> Widget {
-    Focus::new(SizedBox::new(40.0, 40.0)).debug_label(label).into_widget()
+    Focus::new(SizedBox::new(40.0, 40.0))
+        .debug_label(label)
+        .into_widget()
 }
 
 fn primary(t: &WidgetTester) -> Option<String> {
@@ -26,12 +28,9 @@ fn primary(t: &WidgetTester) -> Option<String> {
 #[test]
 fn tab_cycles_inside_a_dialog_route_and_never_reaches_the_page() {
     let mut t = WidgetTester::new();
-    let app = DefaultKeyboardActions::new(
-        Navigator::new().initial_route(PageRoute::new(|_| {
-            Column::new([focusable("page a"), focusable("page b")])
-                .into_widget()
-        })),
-    );
+    let app = DefaultKeyboardActions::new(Navigator::new().initial_route(PageRoute::new(|_| {
+        Column::new([focusable("page a"), focusable("page b")]).into_widget()
+    })));
     t.pump_widget(app).unwrap();
     let nav = Navigator::of_element(&t, t.find_by_type::<Navigator>()[0]).unwrap();
     t.send_key_down_up(LogicalKey::Tab);
@@ -39,10 +38,7 @@ fn tab_cycles_inside_a_dialog_route_and_never_reaches_the_page() {
     assert_eq!(primary(&t).as_deref(), Some("page a"));
     nav.push(
         &mut t,
-        RawDialogRoute::new(|_| {
-            Column::new([focusable("dialog 1"), focusable("dialog 2")])
-                .into_widget()
-        }),
+        RawDialogRoute::new(|_| Column::new([focusable("dialog 1"), focusable("dialog 2")]).into_widget()),
         None,
     );
     t.pump_and_settle().unwrap();
@@ -96,12 +92,12 @@ fn primary_scroll_controller_without_clients_lets_scroll_keys_through() {
     let mut t = WidgetTester::new();
     let controller = ScrollController::new();
     let l = log.clone();
-    let tree = Focus::new(
-        PrimaryScrollController::new(
-            controller,
-            Focus::new(SizedBox::new(10.0, 10.0)).autofocus(true).debug_label("leaf"),
-        ),
-    )
+    let tree = Focus::new(PrimaryScrollController::new(
+        controller,
+        Focus::new(SizedBox::new(10.0, 10.0))
+            .autofocus(true)
+            .debug_label("leaf"),
+    ))
     .on_key_event(move |_, _, event| {
         if event.kind == crate::KeyEventKind::Up {
             return KeyEventResult::Ignored;
@@ -131,7 +127,10 @@ fn tester_global_rect_follows_composited_followers() {
     ]);
     t.pump_widget(tree).unwrap();
     let follower = t.find_by_key(&crate::Key::value("follower"))[0];
-    assert_eq!(t.global_rect(follower), Some(Rect::from_ltwh(105.0, 80.0, 10.0, 10.0)));
+    assert_eq!(
+        t.global_rect(follower),
+        Some(Rect::from_ltwh(105.0, 80.0, 10.0, 10.0))
+    );
     assert_eq!(t.center(follower), Some(Offset::new(110.0, 85.0)));
 }
 

@@ -81,6 +81,10 @@ pub struct BuildOwner {
     pub(crate) semantics_handlers: HashMap<ElementId, crate::semantics::SemanticsHandlers>,
     /// Post-build callbacks and after-layout hooks.
     pub(crate) hooks: crate::hooks::FrameHooks,
+    /// Jobs on the worker thread and their completions.
+    pub(crate) async_work: crate::async_work::AsyncWork,
+    /// Hero transitions waiting for layout and heroes in flight.
+    pub(crate) heroes: crate::heroes::HeroRegistry,
 }
 
 /// How many build and layout rounds one [`BuildOwner::pump`] runs at most
@@ -129,6 +133,8 @@ impl BuildOwner {
             scroll: crate::scrollable::ScrollRegistry::default(),
             semantics_handlers: HashMap::new(),
             hooks: crate::hooks::FrameHooks::default(),
+            async_work: crate::async_work::AsyncWork::default(),
+            heroes: crate::heroes::HeroRegistry::default(),
         }
     }
 
@@ -292,7 +298,9 @@ impl BuildOwner {
     /// Runs one frame: build, layout and paint, with a loop between build
     /// and layout for the work layout discovers.
     ///
-    /// 1. Scroll notifications queued since the last event are delivered.
+    /// 1. Completions of finished [`spawn_async`](Self::spawn_async) jobs
+    ///    run; scroll notifications queued since the last event are
+    ///    delivered.
     /// 2. Each round: [`build_scope`](Self::build_scope); every
     ///    scrollable's pixels are copied to its viewport; layout of the
     ///    root render object with `constraints`; then the owner takes the
@@ -320,6 +328,7 @@ impl BuildOwner {
     ///
     /// The first error of the frame, build errors first.
     pub fn pump(&mut self, constraints: BoxConstraints) -> Result<FrameOutput, FrameError> {
+        self.poll_async(None);
         self.dispatch_scroll_notifications();
         let mut build_error: Option<BuildError> = None;
         let mut layout_error = None;
@@ -356,6 +365,7 @@ impl BuildOwner {
             work |= self.fulfil_layout_builder_requests();
             work |= self.text_after_layout();
             work |= self.run_after_layout_hooks();
+            work |= self.heroes_after_layout();
             self.dispatch_scroll_notifications();
             work |= self.needs_build();
             if !work {

@@ -49,6 +49,7 @@ impl fmt::Debug for FrameHooks {
         f.debug_struct("FrameHooks")
             .field("post_build", &self.post_build.len())
             .field("after_ticks", &self.after_ticks.len())
+            .field("in_tick_phase", &self.in_tick_phase)
             .field("after_layout", &self.after_layout.len())
             .field("portals", &self.portals.len())
             .field("keep_alive_clients", &self.keep_alive_clients.len())

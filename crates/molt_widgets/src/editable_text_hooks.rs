@@ -31,24 +31,15 @@ use crate::owner::BuildOwner;
 use crate::widget::{IntoWidget, Widget};
 use crate::{Positioned, SizedBox, Stack};
 
-/// The two handle links of a field.
-#[derive(Clone, Copy, Debug)]
+/// The two handle links of a field (each [`LayerLink::default`] is a new
+/// link).
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct HandleLinks {
     pub(crate) start: LayerLink,
     pub(crate) end: LayerLink,
     /// The start and end points the targets were last built at, in the
     /// render object's coordinates.
     pub(crate) points: Option<(Offset, Offset)>,
-}
-
-impl Default for HandleLinks {
-    fn default() -> Self {
-        Self {
-            start: LayerLink::new(),
-            end: LayerLink::new(),
-            points: None,
-        }
-    }
 }
 
 /// Wraps the field's render object widget in a pass-through stack holding
@@ -82,9 +73,14 @@ impl BottomLeft for molt_core::Rect {
 fn endpoints(render: &RenderEditable, selection: TextSelection) -> (Offset, Offset) {
     let selection = selection.clamped(&render.config().text);
     let points = render.endpoints_for_selection(selection);
-    let first = points
-        .first()
-        .map_or_else(|| render.caret_rect_for(selection.extent_position()).bottom_left_point(), |p| p.point);
+    let first = points.first().map_or_else(
+        || {
+            render
+                .caret_rect_for(selection.extent_position())
+                .bottom_left_point()
+        },
+        |p| p.point,
+    );
     let last = points.last().map_or(first, |p| p.point);
     (first, last)
 }
@@ -132,11 +128,16 @@ impl EditableTextState {
 
 /// The text position under a global point, through every transform above
 /// the field (composited followers included).
-fn position_at_global(owner: &BuildOwner, handle: StateHandle<EditableTextState>, global: Offset) -> Option<TextPosition> {
+fn position_at_global(
+    owner: &BuildOwner,
+    handle: StateHandle<EditableTextState>,
+    global: Offset,
+) -> Option<TextPosition> {
     let id = field_ref(owner, handle)?.render?;
     let tree = &owner.render;
     let local = tree.global_to_local(id, global)?;
-    tree.object::<RenderEditable>(id).map(|r| r.position_for_point(local))
+    tree.object::<RenderEditable>(id)
+        .map(|r| r.position_for_point(local))
 }
 
 impl StateHandle<EditableTextState> {
@@ -166,8 +167,15 @@ impl StateHandle<EditableTextState> {
     /// Sets the selection as the user would (`on_selection_changed` runs
     /// with `cause`), Flutter's `userUpdateTextEditingValue` for a
     /// selection. Returns whether it changed.
-    pub fn set_selection(self, cx: &mut EventCx<'_>, selection: TextSelection, cause: SelectionChangedCause) -> bool {
-        edit(cx, self, Some(cause), false, |e| e.editor.set_selection(selection))
+    pub fn set_selection(
+        self,
+        cx: &mut EventCx<'_>,
+        selection: TextSelection,
+        cause: SelectionChangedCause,
+    ) -> bool {
+        edit(cx, self, Some(cause), false, |e| {
+            e.editor.set_selection(selection);
+        })
     }
 
     /// The cause of the last selection change made through the field
@@ -197,7 +205,9 @@ impl StateHandle<EditableTextState> {
         let mut points = render.endpoints_for_selection(selection);
         if points.is_empty() {
             points.push(TextSelectionPoint {
-                point: render.caret_rect_for(selection.extent_position()).bottom_left_point(),
+                point: render
+                    .caret_rect_for(selection.extent_position())
+                    .bottom_left_point(),
                 direction: None,
             });
         }
@@ -283,7 +293,11 @@ impl StateHandle<EditableTextState> {
 /// Mouse wheel over a multiline field: scrolls its text by the wheel delta
 /// while it can move, claiming the signal so enclosing scrollables keep
 /// still; at either end the signal goes on to them.
-pub(crate) fn wheel_scroll(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, event: &PointerEvent) {
+pub(crate) fn wheel_scroll(
+    cx: &mut EventCx<'_>,
+    handle: StateHandle<EditableTextState>,
+    event: &PointerEvent,
+) {
     let PointerEventKind::Scroll { scroll_delta } = event.kind else {
         return;
     };
@@ -312,7 +326,11 @@ pub(crate) fn wheel_scroll(cx: &mut EventCx<'_>, handle: StateHandle<EditableTex
 
 /// Reports a context menu request at `global` to the field's
 /// `on_context_menu_request`.
-pub(crate) fn request_context_menu(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, global: Offset) {
+pub(crate) fn request_context_menu(
+    cx: &mut EventCx<'_>,
+    handle: StateHandle<EditableTextState>,
+    global: Offset,
+) {
     let callback = field_ref(cx.owner(), handle).and_then(|f| f.widget.on_context_menu_request.clone());
     if let Some(callback) = callback {
         callback(cx, global);
