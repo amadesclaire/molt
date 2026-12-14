@@ -7,16 +7,19 @@ use std::sync::Arc;
 use molt_core::{Color, Offset, Rect, TextDirection};
 use molt_paint::{Canvas, Glyph, GlyphRun, Paint, Path};
 use parley::fontique::GenericFamily;
+use parley::setting::Tag;
 use parley::{
-    Affinity, Alignment, AlignmentOptions, BaseDirection, BoundingBox, Cluster, Cursor, FontFamily,
-    FontFamilyName, Layout, LineHeight, PositionedLayoutItem, Selection, StyleProperty, YieldData,
+    Affinity, Alignment, AlignmentOptions, BaseDirection, BoundingBox, BreakReason, Cluster, Cursor,
+    FontFamily, FontFamilyName, InlineBox, Layout, LineHeight, PositionedLayoutItem, Selection,
+    StyleProperty, VerticalAlign, YieldData,
 };
 
 use crate::convert::{to_f32, to_f64, width_to_f32};
 use crate::fonts::FontCollection;
-use crate::span::TextSpan;
+use crate::span::{FlatPlaceholder, FlatSpans, PlaceholderAlignment, PlaceholderDimensions, TextSpan};
 use crate::style::{
-    FontStyle, ParagraphStyle, ResolvedStyle, TextAlign, TextDecoration, TextDecorationStyle, TextStyle,
+    FontStyle, ParagraphStyle, ResolvedStyle, StrutStyle, TextAlign, TextDecoration, TextDecorationStyle,
+    TextStyle, TextWidthBasis,
 };
 
 /// Which side of a position the caret belongs to, where that matters.
@@ -181,16 +184,37 @@ struct Segment {
     metrics: RunMetrics,
 }
 
-/// The line that got an ellipsis, with its new extent.
+/// The line that got an ellipsis, with its new extent and where it was cut
+/// (see [`EllipsisPlan`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Ellipsized {
     line: usize,
     left: f64,
     width: f64,
+    rtl: bool,
+    edge: f64,
+    dx: f64,
+}
+
+impl Ellipsized {
+    /// Whether a cluster whose pen starts at `start` is still shown. See
+    /// [`EllipsisPlan::keeps`].
+    fn keeps(&self, start: f64, advance: f64) -> bool {
+        if self.rtl {
+            start >= self.edge - EPSILON
+        } else {
+            start + advance <= self.edge + EPSILON
+        }
+    }
 }
 
 /// Slack for comparing positions summed in `f32`.
 const EPSILON: f64 = 0.01;
+
+/// The width of the box for a selected hard line break, as a share of its
+/// font's ascent plus descent. parley's own selection geometry uses the
+/// same share.
+const NEWLINE_BOX_RATIO: f64 = 0.25;
 
 /// The text of a span tree with its pieces and their resolved styles.
 struct Flattened {
@@ -198,6 +222,7 @@ struct Flattened {
     /// Index 0 is the root style. Index `i + 1` is the style of `pieces[i]`.
     styles: Vec<ResolvedStyle>,
     pieces: Vec<Range<usize>>,
+    placeholders: Vec<FlatPlaceholder>,
 }
 
 impl Flattened {
@@ -211,17 +236,21 @@ impl Flattened {
             Some(own) => base_style.merge(own),
             None => base_style.clone(),
         };
-        let mut text = String::new();
-        let mut flat = Vec::new();
-        span.flatten(base_style, &mut text, &mut flat);
-        let mut styles = Vec::with_capacity(flat.len() + 1);
+        let mut flat = FlatSpans::default();
+        span.flatten(&root, &mut flat);
+        let mut styles = Vec::with_capacity(flat.pieces.len() + 1);
         styles.push(ResolvedStyle::resolve(&root, scale));
-        let mut pieces = Vec::with_capacity(flat.len());
-        for (range, piece_style) in flat {
+        let mut pieces = Vec::with_capacity(flat.pieces.len());
+        for (range, piece_style) in flat.pieces {
             styles.push(ResolvedStyle::resolve(&piece_style, scale));
             pieces.push(range);
         }
-        Self { text, styles, pieces }
+        Self {
+            text: flat.text,
+            styles,
+            pieces,
+            placeholders: flat.placeholders,
+        }
     }
 }
 
@@ -264,6 +293,17 @@ pub struct Paragraph {
     runs: Vec<PositionedGlyphRun>,
     segments: Vec<Segment>,
     ellipsized: Option<Ellipsized>,
+    placeholders: Vec<FlatPlaceholder>,
+    placeholder_dimensions: Vec<PlaceholderDimensions>,
+    /// Laid out placeholder boxes by placeholder index, in paragraph
+    /// coordinates. `None` for a placeholder that was cut off.
+    placeholder_boxes: Vec<Option<TextBox>>,
+    /// Space removed above the first line (and below the last) by the
+    /// [`TextHeightBehavior`](crate::TextHeightBehavior), in parley's
+    /// coordinates. Every vertical position parley reports is moved up by
+    /// `top_trim`.
+    top_trim: f64,
+    bottom_trim: f64,
 }
 
 impl Paragraph {
@@ -283,11 +323,21 @@ impl Paragraph {
         base_style: &TextStyle,
         text_scale_factor: f64,
     ) -> Self {
-        let Flattened { text, styles, pieces } = Flattened::new(span, base_style, text_scale_factor);
+        let Flattened {
+            text,
+            styles,
+            pieces,
+            placeholders,
+        } = Flattened::new(span, base_style, text_scale_factor);
         Self {
             text,
             styles,
             pieces,
+            placeholder_boxes: vec![None; placeholders.len()],
+            placeholders,
+            placeholder_dimensions: Vec::new(),
+            top_trim: 0.0,
+            bottom_trim: 0.0,
             style: style.clone(),
             layout: Layout::new(),
             shaped_with: None,
@@ -328,8 +378,78 @@ impl Paragraph {
             return;
         }
         self.break_lines(width);
+        self.compute_trims();
         self.collect_runs(fonts, width);
         self.laid_out_width = Some(width);
+    }
+
+    /// Replaces the sizes of the placeholders, in placeholder order,
+    /// Flutter's `TextPainter.setPlaceholderDimensions`. Missing entries
+    /// count as empty boxes. A change shapes the text again at the next
+    /// [`layout`](Self::layout).
+    pub fn set_placeholder_dimensions(&mut self, dimensions: &[PlaceholderDimensions]) {
+        if self.placeholder_dimensions != dimensions {
+            self.placeholder_dimensions = dimensions.to_vec();
+            self.shaped_with = None;
+        }
+    }
+
+    /// The placeholder sizes last set.
+    pub fn placeholder_dimensions(&self) -> &[PlaceholderDimensions] {
+        &self.placeholder_dimensions
+    }
+
+    /// The number of placeholders in the text.
+    pub fn placeholder_count(&self) -> usize {
+        self.placeholders.len()
+    }
+
+    /// The boxes of the laid out placeholders in placeholder order,
+    /// Flutter's `inlinePlaceholderBoxes`. Placeholders cut off by the line
+    /// limit or an ellipsis have none, so the list can be shorter than
+    /// [`placeholder_count`](Self::placeholder_count).
+    pub fn placeholder_boxes(&self) -> Vec<TextBox> {
+        self.placeholder_boxes.iter().map_while(|b| *b).collect()
+    }
+
+    /// The box of placeholder `index`, or `None` if it was not laid out.
+    pub fn placeholder_box(&self, index: usize) -> Option<TextBox> {
+        self.placeholder_boxes.get(index).copied().flatten()
+    }
+
+    /// Works out how much the [`TextHeightBehavior`](crate::TextHeightBehavior)
+    /// removes above the first line and below the last: the part of the
+    /// line box outside the font's own ascent and descent.
+    fn compute_trims(&mut self) {
+        let behavior = self.style.text_height_behavior;
+        self.top_trim = 0.0;
+        self.bottom_trim = 0.0;
+        if !behavior.apply_height_to_first_ascent
+            && let Some(line) = self.layout.lines().next()
+        {
+            let m = line.metrics();
+            self.top_trim = to_f64(m.content_block_min_coord) - to_f64(m.block_min_coord);
+        }
+        if !behavior.apply_height_to_last_descent
+            && let Some(line) = self.layout.lines().last()
+        {
+            let m = line.metrics();
+            self.bottom_trim = to_f64(m.block_max_coord) - to_f64(m.content_block_max_coord);
+        }
+    }
+
+    /// The top and bottom of line `index` in paragraph coordinates, with the
+    /// trims applied.
+    fn line_extent(&self, index: usize, m: &parley::LineMetrics) -> (f64, f64) {
+        let mut top = to_f64(m.block_min_coord) - self.top_trim;
+        let mut bottom = to_f64(m.block_max_coord) - self.top_trim;
+        if index == 0 {
+            top += self.top_trim;
+        }
+        if index + 1 == self.layout.len() {
+            bottom -= self.bottom_trim;
+        }
+        (top, bottom)
     }
 
     /// Lays out between a minimum and a maximum width, like Flutter's
@@ -351,7 +471,9 @@ impl Paragraph {
         if min_width == max_width {
             return;
         }
-        let content = if self.did_exceed_max_lines || self.ellipsized.is_some() {
+        let content = if self.style.text_width_basis == TextWidthBasis::LongestLine {
+            self.longest_line()
+        } else if self.did_exceed_max_lines || self.ellipsized.is_some() {
             self.longest_line().max(to_f64(self.layout.width()))
         } else {
             self.max_intrinsic_width
@@ -383,7 +505,11 @@ impl Paragraph {
         text_scale_factor: f64,
     ) -> ContentChange {
         let new = Flattened::new(span, base_style, text_scale_factor);
-        if new.text != self.text || new.pieces != self.pieces || new.styles.len() != self.styles.len() {
+        if new.text != self.text
+            || new.pieces != self.pieces
+            || new.placeholders != self.placeholders
+            || new.styles.len() != self.styles.len()
+        {
             return ContentChange::Layout;
         }
         let mut change = ContentChange::None;
@@ -429,27 +555,94 @@ impl Paragraph {
     /// Shapes the text with `fonts`, replacing the parley layout.
     fn shape(&mut self, fonts: &mut FontCollection) {
         let default_family = fonts.default_family().map(str::to_owned);
+        let fallbacks = fonts.fallback_families().to_vec();
+        let chain = FamilyChain {
+            default_family: default_family.as_deref(),
+            fallbacks: &fallbacks,
+        };
         let direction = base_direction(self.style.text_direction);
+        let strut = self
+            .style
+            .strut_style
+            .as_ref()
+            .map(|strut| resolve_strut(fonts, strut, &self.styles[0], chain));
+        let force_strut = strut.as_ref().is_some_and(|s| s.force);
+        let boxes = self.inline_boxes(fonts, chain);
         let mut builder = fonts
             .layout_cx
             .ranged_builder(&mut fonts.font_cx, &self.text, 1.0, false);
         builder.set_base_direction(direction);
-        let root_families = family_list(&self.styles[0], default_family.as_deref());
-        for property in properties(&self.styles[0], &root_families, 0) {
+        // The root style is parley's strut: its span box is on every line.
+        let (root_style, root_line_height) = match &strut {
+            Some(strut) => (&strut.style, Some(strut.line_height)),
+            None => (&self.styles[0], None),
+        };
+        let root_families = family_list(root_style, chain);
+        let root_settings = FontSettings::new(root_style);
+        for property in properties(root_style, &root_families, &root_settings, 0, root_line_height) {
             builder.push_default(property);
         }
         for (index, range) in self.pieces.iter().enumerate() {
             let style = &self.styles[index + 1];
-            let families = family_list(style, default_family.as_deref());
+            let families = family_list(style, chain);
+            let settings = FontSettings::new(style);
             let brush = u32::try_from(index + 1).unwrap_or(0);
-            for property in properties(style, &families, brush) {
+            // A forced strut: the text's own line boxes shrink to nothing,
+            // so only the strut sizes the line.
+            let line_height = force_strut.then_some(LineHeight::Absolute(0.0));
+            for property in properties(style, &families, &settings, brush, line_height) {
                 builder.push(property, range.clone());
             }
+        }
+        for inline_box in boxes {
+            builder.push_inline_box(inline_box);
         }
         builder.build_into(&mut self.layout, &self.text);
         let widths = self.layout.calculate_content_widths();
         self.min_intrinsic_width = to_f64(widths.min);
         self.max_intrinsic_width = to_f64(widths.max);
+    }
+
+    /// The parley inline boxes of the placeholders, sized from
+    /// [`placeholder_dimensions`](Self::set_placeholder_dimensions) (zero
+    /// when missing). Every alignment becomes a baseline offset: Flutter
+    /// aligns top, bottom and middle placeholders with the font metrics of
+    /// the text, here those of the placeholder's own style.
+    fn inline_boxes(&self, fonts: &mut FontCollection, chain: FamilyChain<'_>) -> Vec<InlineBox> {
+        let mut boxes = Vec::with_capacity(self.placeholders.len());
+        for (i, placeholder) in self.placeholders.iter().enumerate() {
+            let dims = self.placeholder_dimensions.get(i).copied().unwrap_or_default();
+            let width = sanitize_width(dims.size.width).min(f64::from(f32::MAX));
+            let height = sanitize_width(dims.size.height).min(f64::from(f32::MAX));
+            let font_extents = |fonts: &mut FontCollection| {
+                let style_index = self
+                    .pieces
+                    .iter()
+                    .position(|r| r.start == placeholder.index)
+                    .map_or(0, |i| i + 1);
+                font_extents(fonts, style_at(&self.styles, style_index), chain)
+            };
+            let baseline = match placeholder.span.alignment {
+                PlaceholderAlignment::Baseline => dims.baseline_offset.filter(|b| b.is_finite()),
+                PlaceholderAlignment::AboveBaseline => None,
+                PlaceholderAlignment::BelowBaseline => Some(0.0),
+                PlaceholderAlignment::Top => Some(font_extents(fonts).0),
+                PlaceholderAlignment::Bottom => Some(height - font_extents(fonts).1),
+                PlaceholderAlignment::Middle => {
+                    let (ascent, descent) = font_extents(fonts);
+                    Some(height / 2.0 + (ascent - descent) / 2.0)
+                }
+            };
+            boxes.push(InlineBox {
+                id: u64::try_from(i).unwrap_or(u64::MAX),
+                index: placeholder.index,
+                width: to_f32(width),
+                height: to_f32(height),
+                baseline: baseline.map(to_f32),
+                vertical_align: VerticalAlign::BASELINE,
+            });
+        }
+        boxes
     }
 
     /// Breaks and aligns lines at `width`, honoring the line limit.
@@ -488,24 +681,42 @@ impl Paragraph {
         let plan = self.plan_ellipsis(fonts, width);
         let mut runs = Vec::new();
         let mut segments = Vec::new();
+        let mut placeholder_boxes = vec![None; self.placeholders.len()];
+        let direction = self.style.text_direction;
         for (line_index, line) in self.layout.lines().enumerate() {
             let m = line.metrics();
-            let line_top = to_f64(m.block_min_coord);
-            let line_bottom = to_f64(m.block_max_coord);
+            let (line_top, line_bottom) = self.line_extent(line_index, m);
             let cut = plan.as_ref().filter(|p| p.line == line_index);
             for item in line.items() {
-                if let PositionedLayoutItem::GlyphRun(glyph_run) = item {
-                    let place = RunPlace {
-                        line_index,
-                        line_top,
-                        line_bottom,
-                        cut,
-                    };
-                    self.convert_glyph_run(fonts, &glyph_run, &place, &mut runs, &mut segments);
+                match item {
+                    PositionedLayoutItem::GlyphRun(glyph_run) => {
+                        let place = RunPlace {
+                            line_index,
+                            line_top,
+                            line_bottom,
+                            cut,
+                        };
+                        self.convert_glyph_run(fonts, &glyph_run, &place, &mut runs, &mut segments);
+                    }
+                    PositionedLayoutItem::InlineBox(b) => {
+                        if cut.is_some_and(|c| !c.keeps(b.x, b.width)) {
+                            continue;
+                        }
+                        let dx = cut.map_or(0.0, |c| c.dx);
+                        let x = to_f64(b.x) + dx;
+                        let y = to_f64(b.y) - self.top_trim;
+                        let slot = usize::try_from(b.id).ok().and_then(|i| placeholder_boxes.get_mut(i));
+                        if let Some(slot) = slot {
+                            *slot = Some(TextBox {
+                                rect: Rect::from_ltwh(x, y, to_f64(b.width), to_f64(b.height)),
+                                direction,
+                            });
+                        }
+                    }
                 }
             }
             if let Some(cut) = cut {
-                let baseline = to_f64(m.baseline);
+                let baseline = to_f64(m.baseline) - self.top_trim;
                 let style = style_at(&self.styles, cut.ellipsis.style);
                 for piece in &cut.ellipsis.runs {
                     let x = cut.ellipsis_x + piece.offset;
@@ -536,9 +747,13 @@ impl Paragraph {
             line: p.line,
             left: p.left,
             width: p.width,
+            rtl: p.rtl,
+            edge: p.edge,
+            dx: p.dx,
         });
         self.runs = runs;
         self.segments = segments;
+        self.placeholder_boxes = placeholder_boxes;
     }
 
     /// Converts one parley glyph run to a [`PositionedGlyphRun`] (unless
@@ -567,7 +782,7 @@ impl Paragraph {
         if let Some(piece) = style_index.checked_sub(1).and_then(|i| self.pieces.get(i)) {
             text_range = text_range.start.max(piece.start)..text_range.end.min(piece.end);
         }
-        let baseline = glyph_run.baseline();
+        let baseline = to_f64(glyph_run.baseline()) - self.top_trim;
         let mut x0 = to_f64(glyph_run.offset());
         let mut x1 = x0 + to_f64(glyph_run.advance());
 
@@ -594,7 +809,7 @@ impl Paragraph {
         segments.push(Segment {
             x0: x0 + dx,
             x1: x1 + dx,
-            baseline: to_f64(baseline),
+            baseline,
             line_top,
             line_bottom,
             style: style_index,
@@ -629,7 +844,7 @@ impl Paragraph {
                 hint: false,
                 bounds: run_bounds(min_x, max_x, run.font_metrics(), synthetic_skew),
             },
-            origin: Offset::new(x0 + dx, to_f64(baseline)),
+            origin: Offset::new(x0 + dx, baseline),
             advance: x1 - x0,
             color: style.color,
             text_range,
@@ -734,9 +949,11 @@ impl Paragraph {
         }
     }
 
-    /// The total height of the lines.
+    /// The total height of the lines, less what the
+    /// [`TextHeightBehavior`](crate::TextHeightBehavior) removes above the
+    /// first line and below the last.
     pub fn height(&self) -> f64 {
-        to_f64(self.layout.height())
+        to_f64(self.layout.height()) - self.top_trim - self.bottom_trim
     }
 
     /// The width of the widest line, not counting trailing whitespace. A
@@ -766,7 +983,9 @@ impl Paragraph {
     /// The distance from the top of the paragraph to the first line's
     /// alphabetic baseline.
     pub fn alphabetic_baseline(&self) -> f64 {
-        self.layout.first_baseline().map_or(0.0, to_f64)
+        self.layout
+            .first_baseline()
+            .map_or(0.0, |b| to_f64(b) - self.top_trim)
     }
 
     /// The distance from the top of the paragraph to the first line's
@@ -775,10 +994,10 @@ impl Paragraph {
     /// Approximated as in Flutter's `SkParagraph`: the alphabetic baseline plus
     /// the first line's descent, which puts it at the bottom of the line.
     pub fn ideographic_baseline(&self) -> f64 {
-        self.layout.lines().next().map_or(0.0, |line| {
-            let m = line.metrics();
-            to_f64(m.baseline) + (to_f64(m.block_max_coord) - to_f64(m.baseline))
-        })
+        self.layout
+            .lines()
+            .next()
+            .map_or(0.0, |line| self.line_extent(0, line.metrics()).1)
     }
 
     /// The number of lines laid out.
@@ -808,9 +1027,8 @@ impl Paragraph {
             .map(|(line_number, line)| {
                 let m = line.metrics();
                 let range = line.text_range();
-                let top = to_f64(m.block_min_coord);
-                let bottom = to_f64(m.block_max_coord);
-                let baseline = to_f64(m.baseline);
+                let (top, bottom) = self.line_extent(line_number, m);
+                let baseline = to_f64(m.baseline) - self.top_trim;
                 let (left, width) = match self.ellipsized {
                     Some(e) if e.line == line_number => (e.left, e.width),
                     _ => (
@@ -847,7 +1065,11 @@ impl Paragraph {
     /// map to it, points below the last line to the last line, and points
     /// left or right of a line to its start or end.
     pub fn position_for_offset(&self, offset: Offset) -> TextPosition {
-        let cursor = Cursor::from_point(&self.layout, to_f32(offset.dx), to_f32(offset.dy));
+        let cursor = Cursor::from_point(
+            &self.layout,
+            to_f32(offset.dx),
+            to_f32(offset.dy + self.top_trim),
+        );
         TextPosition {
             offset: cursor.index(),
             affinity: TextAffinity::from_parley(cursor.affinity()),
@@ -862,7 +1084,13 @@ impl Paragraph {
             position.affinity.to_parley(),
         );
         let b = cursor.geometry(&self.layout, 0.0);
-        Rect::from_ltrb(b.x0, b.y0, b.x0, b.y1)
+        let (mut top, mut bottom) = (b.y0 - self.top_trim, b.y1 - self.top_trim);
+        if self.top_trim != 0.0 || self.bottom_trim != 0.0 {
+            let height = self.height();
+            top = top.clamp(0.0, height);
+            bottom = bottom.clamp(top, height);
+        }
+        Rect::from_ltrb(b.x0, top, b.x0, bottom)
     }
 
     /// The top left of the caret for `position`.
@@ -890,7 +1118,7 @@ impl Paragraph {
         selection
             .geometry(&self.layout)
             .into_iter()
-            .map(|(b, _)| bounding_box_to_rect(b))
+            .map(|(b, _)| bounding_box_to_rect(b).shift(Offset::new(0.0, -self.top_trim)))
             .collect()
     }
 
@@ -921,9 +1149,15 @@ impl Paragraph {
     /// Boxes follow the visual order of each line. Neighboring clusters of
     /// the same direction share a box, so a range of left-to-right text
     /// gets exactly one box per line it touches, and mixed-direction text
-    /// gets one box per directional run. Line break characters and other
-    /// zero-width clusters add no box, so a selected empty line has none.
-    /// Each box is as tall as its line. Offsets are clamped to the text.
+    /// gets one box per directional run. A selected hard line break (also
+    /// the only character of an empty line) gets a narrow box at the end of
+    /// its line in the paragraph's direction, a quarter of its font's
+    /// ascent plus descent wide, joined to the box before it when they
+    /// touch; Flutter also shows a small box there, whose exact width
+    /// depends on the font's line break glyph. Other zero-width clusters add
+    /// no box. On a line cut for an ellipsis, boxes follow the shown text
+    /// and the cut off text gets none. Each box is as tall as its line.
+    /// Offsets are clamped to the text.
     pub fn text_boxes_for_range(&self, start: usize, end: usize) -> Vec<TextBox> {
         let len = self.text.len();
         let (start, end) = (start.min(len), end.min(len));
@@ -931,14 +1165,19 @@ impl Paragraph {
         if start >= end {
             return boxes;
         }
-        for line in self.layout.lines() {
+        let paragraph_rtl = self.style.text_direction == TextDirection::Rtl;
+        for (line_index, line) in self.layout.lines().enumerate() {
             let range = line.text_range();
             if range.end <= start || range.start >= end {
                 continue;
             }
             let m = line.metrics();
-            let top = to_f64(m.block_min_coord.min(m.content_block_min_coord));
-            let bottom = to_f64(m.block_max_coord.max(m.content_block_max_coord));
+            let (line_top, line_bottom) = self.line_extent(line_index, m);
+            let content_top = to_f64(m.content_block_min_coord) - self.top_trim;
+            let content_bottom = to_f64(m.content_block_max_coord) - self.top_trim;
+            let top = line_top.min(content_top.max(line_top - EPSILON).max(0.0_f64.min(line_top)));
+            let bottom = line_bottom.max(content_bottom.min(line_bottom));
+            let cut = self.ellipsized.filter(|e| e.line == line_index);
             let mut x = to_f64(m.offset + m.inline_min_coord);
             let mut open: Option<(f64, f64, bool)> = None;
             let flush = |open: &mut Option<(f64, f64, bool)>, boxes: &mut Vec<TextBox>| {
@@ -953,24 +1192,46 @@ impl Paragraph {
                     });
                 }
             };
+            let explicit_break = line.break_reason() == BreakReason::Explicit;
             for run in line.runs() {
                 let rtl = run.is_rtl();
                 for cluster in run.visual_clusters() {
                     let advance = to_f64(cluster.advance());
                     let cluster_start = cluster.text_range().start;
                     let inside = cluster_start >= start && cluster_start < end;
-                    if inside && advance > 0.0 {
-                        match &mut open {
-                            Some((_, x1, open_rtl)) if *open_rtl == rtl && (x - *x1).abs() <= EPSILON => {
-                                *x1 = x + advance;
-                            }
-                            _ => {
-                                flush(&mut open, &mut boxes);
-                                open = Some((x, x + advance, rtl));
+                    let shown = cut.is_none_or(|c| c.keeps(x, advance));
+                    let dx = cut.map_or(0.0, |c| c.dx);
+                    let span = if explicit_break && cluster.is_hard_line_break() {
+                        let metrics = cluster.run().font_metrics();
+                        let w = (to_f64(metrics.ascent) + to_f64(metrics.descent)) * NEWLINE_BOX_RATIO;
+                        if paragraph_rtl {
+                            Some((x - w, x, true))
+                        } else {
+                            Some((x, x + w, false))
+                        }
+                    } else if advance > 0.0 {
+                        Some((x, x + advance, rtl))
+                    } else {
+                        None
+                    };
+                    match span {
+                        Some((x0, x1, box_rtl)) if inside && shown => {
+                            let (x0, x1) = (x0 + dx, x1 + dx);
+                            match &mut open {
+                                Some((_, open_x1, open_rtl))
+                                    if *open_rtl == box_rtl && (x0 - *open_x1).abs() <= EPSILON =>
+                                {
+                                    *open_x1 = x1;
+                                }
+                                _ => {
+                                    flush(&mut open, &mut boxes);
+                                    open = Some((x0, x1, box_rtl));
+                                }
                             }
                         }
-                    } else if !inside {
-                        flush(&mut open, &mut boxes);
+                        Some(_) => flush(&mut open, &mut boxes),
+                        None if !inside => flush(&mut open, &mut boxes),
+                        None => {}
                     }
                     x += advance;
                 }
@@ -990,11 +1251,14 @@ impl Paragraph {
             return None;
         }
         let caret = self.caret_rect(position);
-        Some(self.line_index_at_y(f64::midpoint(caret.top, caret.bottom)))
+        Some(self.line_index_at_y(
+            f64::midpoint(caret.top, caret.bottom) + self.top_trim,
+        ))
     }
 
-    /// The index of the line at height `y`, clamped to the first and last
-    /// lines. Zero when there are no lines.
+    /// The index of the line at height `y` in parley's coordinates (before
+    /// the trims), clamped to the first and last lines. Zero when there are
+    /// no lines.
     fn line_index_at_y(&self, y: f64) -> usize {
         let last = self.layout.len().saturating_sub(1);
         for (index, line) in self.layout.lines().enumerate() {
@@ -1061,7 +1325,7 @@ impl Paragraph {
             let m = line.metrics();
             f64::midpoint(to_f64(m.block_min_coord), to_f64(m.block_max_coord))
         });
-        self.position_for_offset(Offset::new(x, y))
+        self.position_for_offset(Offset::new(x, y - self.top_trim))
     }
 
     fn cursor(&self, position: TextPosition) -> Cursor {
@@ -1119,11 +1383,28 @@ impl Paragraph {
 
     /// Draws the paragraph with its top left at `offset`.
     ///
-    /// Records background rectangles first, then one glyph run per shaped
-    /// run (the ellipsis included), then the decoration lines: filled
-    /// rectangles, or a stroked path for wavy lines.
+    /// Records background rectangles first, then a copy of every glyph run
+    /// for each of its style's [shadows](crate::TextStyle::shadows) (in the
+    /// shadow color, moved by the shadow offset, with the blur as a mask
+    /// blur that the vello backend does not apply to glyphs), then one glyph
+    /// run per shaped run (the ellipsis included), then the decoration
+    /// lines: filled rectangles, or a stroked path for wavy lines.
+    ///
+    /// Flutter paints each run's shadows just before that run, so a later
+    /// run's shadow can cover an earlier run's glyphs; molt paints every
+    /// shadow before any glyph, and shadows carry no decorations.
     pub fn paint(&self, canvas: &mut Canvas, offset: Offset) {
         self.paint_backgrounds(canvas, offset);
+        for run in &self.runs {
+            for shadow in &style_at(&self.styles, run.style).shadows {
+                let mut paint = Paint::fill(shadow.color);
+                let sigma = shadow.blur_sigma();
+                if sigma > 0.0 {
+                    paint.mask_blur_sigma = Some(sigma);
+                }
+                canvas.draw_glyph_run(&run.run, run.origin + offset + shadow.offset, &paint);
+            }
+        }
         for run in &self.runs {
             let paint = Paint::fill(run.color);
             canvas.draw_glyph_run(&run.run, run.origin + offset, &paint);

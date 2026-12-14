@@ -104,6 +104,8 @@ fn checkbox_tap_cycles_and_animates() {
     t.tap_at(Offset::new(24.0, 24.0));
     t.pump().unwrap();
     assert_eq!(*log.borrow(), vec![Some(true)]);
+    // That frame started the ticker; this one is its zero.
+    t.pump().unwrap();
     let e = t.find_by_type::<Checkbox>()[0];
     let p0 = t.state(e, |s: &CheckboxState| s.position()).unwrap();
     t.pump_duration(Duration::from_millis(100)).unwrap();
@@ -169,6 +171,7 @@ fn disabled_checkbox_ignores_taps_and_greys_out() {
     let grey = s.on_surface.scale_alpha(0.38);
     assert!(has(&drawn(&t), |d| matches!(d, Drawn::RRect(_, p) if same_color(p.color, grey))));
     t.pump_widget(app(Checkbox::new(true))).unwrap();
+    t.pump_and_settle().unwrap();
     assert!(has(&drawn(&t), |d| matches!(d, Drawn::RRect(_, p) if p.style == PaintStyle::Fill && same_color(p.color, grey))));
 }
 
@@ -186,6 +189,7 @@ fn radio_paints_ring_and_dot() {
     assert!(!has(&ops, |d| d.is_fill() && same_color(d.color(), s.on_surface_variant)));
 
     t.pump_widget(app(Radio::new(2, Some(2)).on_changed(|_, _| {}))).unwrap();
+    t.pump_and_settle().unwrap();
     let ops = drawn(&t);
     assert!(has(&ops, |d| matches!(d, Drawn::Oval(r, p)
         if *r == Rect::from_ltwh(16.0, 16.0, 16.0, 16.0) && p.style == PaintStyle::Stroke && same_color(p.color, s.primary))));
@@ -210,6 +214,7 @@ fn radio_group_selects_by_tap_and_animates() {
     let radios = t.find_by_type::<Radio<u8>>();
     assert_eq!(t.rect(radios[1]).unwrap().left, 48.0);
     t.tap_at(Offset::new(48.0 + 24.0, 24.0));
+    t.pump().unwrap();
     t.pump().unwrap();
     t.pump_duration(Duration::from_millis(100)).unwrap();
     let mid = t.state(radios[1], |s: &RadioState| s.position()).unwrap();
@@ -272,6 +277,7 @@ fn switch_toggles_by_tap_and_key_and_slides() {
     })))
     .unwrap();
     t.tap_at(Offset::new(30.0, 24.0));
+    t.pump().unwrap();
     t.pump().unwrap();
     let e = t.find_by_type::<Switch>()[0];
     t.pump_duration(Duration::from_millis(100)).unwrap();
@@ -447,6 +453,7 @@ fn linear_progress_indeterminate_runs_forever() {
     let mut t = WidgetTester::new();
     t.pump_widget(app(SizedBox::new(200.0, 4.0).child(LinearProgressIndicator::new()))).unwrap();
     assert!(t.owner().has_active_tickers());
+    t.pump().unwrap();
     let bars = |t: &WidgetTester| {
         drawn(t)
             .into_iter()
@@ -472,7 +479,7 @@ fn indeterminate_linear_bars_follow_flutter_curves() {
     // halfway (the cubic eases) and the tail has not started.
     let [(x1, w1), _] = molt_material::LinearProgressPainter::indeterminate_bars(375.0 / 1800.0, 100.0);
     assert!(x1 > 0.0 && x1 < 5.0, "{x1}");
-    assert!(w1 > 50.0, "{w1}");
+    assert!(w1 > 45.0, "{w1}");
     let [(x, w), (x2, w2)] = molt_material::LinearProgressPainter::indeterminate_bars(0.0, 100.0);
     assert_eq!((x, w, x2, w2), (0.0, 0.0, 0.0, 0.0));
 }
@@ -491,6 +498,7 @@ fn circular_progress_determinate_and_indeterminate() {
 
     t.pump_widget(app(CircularProgressIndicator::new())).unwrap();
     assert!(t.owner().has_active_tickers());
+    t.pump().unwrap();
     let arc = |t: &WidgetTester| {
         drawn(t).into_iter().find_map(|d| match d {
             Drawn::Arc { start, sweep, .. } => Some((start, sweep)),

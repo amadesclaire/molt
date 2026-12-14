@@ -8,9 +8,13 @@ use molt_widgets::{
     MultiChildLayoutCx, MultiChildLayoutDelegate, Row, SizedBox, StatelessWidget, Widget,
 };
 
+use std::rc::Rc;
+
+use crate::button_style::ButtonStyle;
 use crate::icon_theme::{IconTheme, IconThemeData};
 use crate::material::Material;
-use crate::theme::Theme;
+use crate::state::WidgetStateProperty;
+use crate::theme::{Theme, ThemeData};
 
 /// Height of an app bar's toolbar, Material 3's 64.
 pub const TOOLBAR_HEIGHT: f64 = 64.0;
@@ -171,6 +175,22 @@ impl StatelessWidget for AppBar {
             .with_color(foreground);
         let text_direction = Directionality::maybe_of(cx).unwrap_or(TextDirection::Ltr);
 
+        // Icon buttons in the leading slot use the foreground color, as
+        // Flutter's Material 3 app bar does with an `IconButtonTheme`.
+        let leading_theme = {
+            let disabled = scheme.on_surface.scale_alpha(0.38);
+            let color = WidgetStateProperty::resolve_with(move |s: crate::WidgetStates| {
+                if s.is_disabled() { disabled } else { foreground }
+            });
+            let ours = ButtonStyle::new()
+                .with_foreground_color(color.clone())
+                .with_icon_color(color);
+            let style = theme.icon_button_style.as_ref().map_or(ours.clone(), |user| user.merge(&ours));
+            Rc::new(ThemeData {
+                icon_button_style: Some(style),
+                ..(*theme).clone()
+            })
+        };
         let mut children = Vec::new();
         if let Some(leading) = &self.leading {
             children.push(
@@ -178,8 +198,12 @@ impl StatelessWidget for AppBar {
                     "leading",
                     IconTheme::merge(
                         IconThemeData::new().with_color(foreground).with_size(24.0),
-                        ConstrainedBox::new(BoxConstraints::tight_for(Some(LEADING_WIDTH), None))
-                            .child(Center::new().child(leading.clone())),
+                        Theme {
+                            data: leading_theme,
+                            child: ConstrainedBox::new(BoxConstraints::tight_for(Some(LEADING_WIDTH), None))
+                                .child(Center::new().child(leading.clone()))
+                                .into_widget(),
+                        },
                     ),
                 )
                 .into_widget(),
