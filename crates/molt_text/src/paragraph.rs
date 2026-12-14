@@ -1030,6 +1030,12 @@ impl Paragraph {
                 let baseline = to_f64(m.baseline) - self.top_trim;
                 let (left, width) = match self.ellipsized {
                     Some(e) if e.line == line_number => (e.left, e.width),
+                    // parley's line advance leaves the justification
+                    // out; Flutter reports a justified line's full width.
+                    _ if self.style.text_align == TextAlign::Justify => (
+                        to_f64(m.offset + m.inline_min_coord),
+                        to_f64(line.runs().map(|r| r.advance()).sum::<f32>() - m.hanging_advance),
+                    ),
                     _ => (
                         to_f64(m.offset + m.inline_min_coord),
                         to_f64(m.advance - m.hanging_advance),
@@ -1064,11 +1070,9 @@ impl Paragraph {
     /// map to it, points below the last line to the last line, and points
     /// left or right of a line to its start or end.
     pub fn position_for_offset(&self, offset: Offset) -> TextPosition {
-        let cursor = Cursor::from_point(
-            &self.layout,
-            to_f32(offset.dx),
-            to_f32(offset.dy + self.top_trim),
-        );
+        let y = offset.dy + self.top_trim;
+        let dx = self.ellipsis_shift(self.line_index_at_y(y));
+        let cursor = Cursor::from_point(&self.layout, to_f32(offset.dx - dx), to_f32(y));
         TextPosition {
             offset: cursor.index(),
             affinity: TextAffinity::from_parley(cursor.affinity()),
@@ -1083,13 +1087,21 @@ impl Paragraph {
             position.affinity.to_parley(),
         );
         let b = cursor.geometry(&self.layout, 0.0);
+        let x = b.x0 + self.ellipsis_shift(self.line_index_at_y(f64::midpoint(b.y0, b.y1)));
         let (mut top, mut bottom) = (b.y0 - self.top_trim, b.y1 - self.top_trim);
         if self.top_trim != 0.0 || self.bottom_trim != 0.0 {
             let height = self.height();
             top = top.clamp(0.0, height);
             bottom = bottom.clamp(top, height);
         }
-        Rect::from_ltrb(b.x0, top, b.x0, bottom)
+        Rect::from_ltrb(x, top, x, bottom)
+    }
+
+    /// How far the ellipsized line's text moved when it was realigned
+    /// after the cut, for line `index`; zero on every other line. Carets,
+    /// hit tests and boxes on that line follow the glyphs.
+    fn ellipsis_shift(&self, index: usize) -> f64 {
+        self.ellipsized.filter(|e| e.line == index).map_or(0.0, |e| e.dx)
     }
 
     /// The top left of the caret for `position`.
@@ -1171,11 +1183,11 @@ impl Paragraph {
                 continue;
             }
             let m = line.metrics();
+            // As tall as the line, or as the glyphs where they overflow it
+            // (a height below 1).
             let (line_top, line_bottom) = self.line_extent(line_index, m);
-            let content_top = to_f64(m.content_block_min_coord) - self.top_trim;
-            let content_bottom = to_f64(m.content_block_max_coord) - self.top_trim;
-            let top = line_top.min(content_top.max(line_top - EPSILON).max(0.0_f64.min(line_top)));
-            let bottom = line_bottom.max(content_bottom.min(line_bottom));
+            let top = line_top.min(to_f64(m.content_block_min_coord) - self.top_trim);
+            let bottom = line_bottom.max(to_f64(m.content_block_max_coord) - self.top_trim);
             let cut = self.ellipsized.filter(|e| e.line == line_index);
             let mut x = to_f64(m.offset + m.inline_min_coord);
             let mut open: Option<(f64, f64, bool)> = None;

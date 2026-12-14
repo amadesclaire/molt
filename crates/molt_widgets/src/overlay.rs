@@ -402,7 +402,7 @@ impl OverlayHandle {
 }
 
 /// The element of entry `id` in the overlay `overlay`, if it is built.
-fn entry_element(owner: &BuildOwner, overlay: ElementId, id: OverlayEntryId) -> Option<ElementId> {
+pub(crate) fn entry_element(owner: &BuildOwner, overlay: ElementId, id: OverlayEntryId) -> Option<ElementId> {
     let theater = owner.children(overlay).into_iter().next()?;
     owner
         .children(theater)

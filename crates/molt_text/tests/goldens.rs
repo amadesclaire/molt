@@ -7,15 +7,18 @@
 
 #![allow(clippy::unwrap_used, reason = "test helpers fail the test on a broken tree")]
 
-use molt_core::{Affine, Axis, BoxConstraints, Color, CrossAxisAlignment, EdgeInsets, MainAxisSize, Size};
+use molt_core::{
+    Affine, Axis, BoxConstraints, Color, CrossAxisAlignment, EdgeInsets, MainAxisSize, Offset, Size, TextDirection,
+};
 use molt_harness::{assert_golden, render_scene_to_rgba};
 use molt_render::{
     FlexParentData, RenderColoredBox, RenderConstrainedBox, RenderFlex, RenderId, RenderPadding,
     RenderPositionedBox, RenderTree,
 };
 use molt_text::{
-    EditableConfig, FontCollection, FontWeight, ParagraphConfig, RenderEditable, RenderParagraph, TextAlign,
-    TextDecoration, TextDecorationStyle, TextOverflow, TextRange, TextSelection, TextSpan, TextStyle,
+    EditableConfig, FontCollection, FontWeight, ParagraphConfig, PlaceholderAlignment, RenderEditable,
+    RenderParagraph, Shadow, TextAlign, TextDecoration, TextDecorationStyle, TextEditor, TextOverflow, TextRange,
+    TextSelection, TextSpan, TextStyle, test_fonts,
 };
 use vello::Scene;
 
@@ -333,7 +336,18 @@ fn editable_image(
     height: u32,
     scroll: impl FnOnce(&RenderEditable) -> f64,
 ) -> Vec<u8> {
-    let mut t = tree();
+    editable_image_in(tree(), config, selection, width, height, scroll)
+}
+
+/// [`editable_image`] in the tree `t`, for other fonts.
+fn editable_image_in(
+    mut t: RenderTree,
+    config: EditableConfig,
+    selection: TextSelection,
+    width: u32,
+    height: u32,
+    scroll: impl FnOnce(&RenderEditable) -> f64,
+) -> Vec<u8> {
     let mut object = RenderEditable::new(config.with_style(TextStyle::new().with_font_size(18.0)));
     object.set_selection(Some(selection));
     object.set_show_cursor(true);
@@ -422,4 +436,151 @@ fn editable_single_line_scrolled() {
     // Clipped to the editable: the 8 px padding on both sides stays clear.
     assert!((0..42).all(|y| (0..8).all(|x| pixel(&rgba, 180, x, y) == [255, 246, 200])));
     assert!((0..42).all(|y| (172..180).all(|x| pixel(&rgba, 180, x, y) == [255, 246, 200])));
+}
+
+#[test]
+fn fade_overflow_ltr() {
+    let mut t = tree();
+    let p = paragraph(
+        &mut t,
+        ParagraphConfig::new(sized("Fading out at the right edge of the box", 16.0))
+            .with_soft_wrap(false)
+            .with_overflow(TextOverflow::Fade),
+    );
+    let colored = node(&mut t, RenderColoredBox::new(PALE_BLUE), &[p]);
+    let fixed = node(
+        &mut t,
+        RenderConstrainedBox::new(BoxConstraints::tight(Size::new(160.0, 30.0))),
+        &[colored],
+    );
+    let root = node(&mut t, RenderPadding::new(EdgeInsets::all(10.0)), &[fixed]);
+    let rgba = render(&mut t, root, 180, 50);
+    let object = t.object::<RenderParagraph>(p).unwrap();
+    assert!(object.did_overflow_width());
+    assert!(object.overflow_shader().is_some());
+    assert_golden!("paragraph/fade_overflow_ltr", rgba, 180, 50);
+    // Dark glyphs on the left; the last pixel columns of the box fade to
+    // the background, which the layer leaves untouched.
+    assert!((10..40).any(|y| (10..60).any(|x| pixel(&rgba, 180, x, y).iter().all(|&v| v < 100))));
+    assert!((10..40).all(|y| (167..170).all(|x| pixel(&rgba, 180, x, y)[2] >= 250)));
+    assert!((10..40).all(|y| pixel(&rgba, 180, 169, y) == [220, 232, 255]));
+}
+
+#[test]
+fn text_shadow() {
+    let mut t = tree();
+    let style = TextStyle::new()
+        .with_font_size(32.0)
+        .with_font_weight(FontWeight::BOLD)
+        .with_color(TEAL)
+        .with_shadows(vec![Shadow::new(ORANGE, Offset::new(3.0, 3.0), 0.0)]);
+    let p = paragraph(&mut t, ParagraphConfig::new(TextSpan::text("Shadow").styled(style)));
+    let pad = node(&mut t, RenderPadding::new(EdgeInsets::all(10.0)), &[p]);
+    let root = node(&mut t, RenderColoredBox::new(PALE_YELLOW), &[pad]);
+    let rgba = render(&mut t, root, 150, 64);
+    assert_golden!("paragraph/text_shadow", rgba, 150, 64);
+    let count = |want: [u8; 3]| {
+        (0..64)
+            .flat_map(|y| (0..150).map(move |x| (x, y)))
+            .filter(|&(x, y)| pixel(&rgba, 150, x, y) == want)
+            .count()
+    };
+    // Both the orange copy and the teal text show.
+    assert!(count([255, 140, 0]) > 50);
+    assert!(count([0, 128, 128]) > 50);
+}
+
+#[test]
+fn inline_placeholder() {
+    let mut t = tree();
+    let text = TextSpan::from_children(vec![
+        TextSpan::text("Text with a "),
+        TextSpan::placeholder(PlaceholderAlignment::Middle, None),
+        TextSpan::text(" box inside it, then a "),
+        TextSpan::placeholder(PlaceholderAlignment::Baseline, None),
+        TextSpan::text(" box on the baseline."),
+    ]);
+    let p = paragraph(&mut t, ParagraphConfig::new(text));
+    let mint = node(&mut t, RenderColoredBox::new(MINT), &[]);
+    let a = node(
+        &mut t,
+        RenderConstrainedBox::new(BoxConstraints::tight(Size::new(36.0, 24.0))),
+        &[mint],
+    );
+    let orange = node(&mut t, RenderColoredBox::new(ORANGE), &[]);
+    let b = node(
+        &mut t,
+        RenderConstrainedBox::new(BoxConstraints::tight(Size::new(18.0, 12.0))),
+        &[orange],
+    );
+    t.append_child(p, a).unwrap();
+    t.append_child(p, b).unwrap();
+    let pad = node(&mut t, RenderPadding::new(EdgeInsets::all(10.0)), &[p]);
+    let root = node(&mut t, RenderColoredBox::new(PALE_YELLOW), &[pad]);
+    let rgba = render(&mut t, root, 220, 90);
+    let object = t.object::<RenderParagraph>(p).unwrap();
+    let boxes = object.paragraph().placeholder_boxes();
+    assert_eq!(boxes.len(), 2);
+    assert_golden!("paragraph/inline_placeholder", rgba, 220, 90);
+    // Each child is painted at its box (plus the padding).
+    for (b, color) in boxes.iter().zip([[178, 235, 200], [255, 140, 0]]) {
+        let center = b.rect.center();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "small positive test coordinates")]
+        let (x, y) = ((center.dx + 10.0) as u32, (center.dy + 10.0) as u32);
+        assert_eq!(pixel(&rgba, 220, x, y), color, "{b:?}");
+    }
+}
+
+fn hebrew_tree() -> RenderTree {
+    let mut fonts = FontCollection::with_test_fonts();
+    fonts.register_font(test_fonts::HEBREW);
+    fonts.set_fallback_families([test_fonts::HEBREW_FAMILY]);
+    let mut t = RenderTree::new();
+    t.insert_service(fonts);
+    t
+}
+
+/// "Shalom" (four letters, two bytes each), a space and "abc".
+const SHALOM_ABC: &str = "\u{05E9}\u{05DC}\u{05D5}\u{05DD} abc";
+
+#[test]
+fn editable_rtl_caret_movement() {
+    // Lay the text out once to drive the editor's visual moves.
+    let mut t = hebrew_tree();
+    let config = EditableConfig::new(SHALOM_ABC).with_text_direction(TextDirection::Rtl);
+    let e = t.insert(RenderEditable::new(config.clone().with_style(TextStyle::new().with_font_size(18.0))));
+    t.layout(e, BoxConstraints::loose(Size::new(184.0, 26.0))).unwrap();
+    let layout = t.object::<RenderEditable>(e).unwrap();
+    let mut editor = TextEditor::new(SHALOM_ABC);
+    editor.set_selection(TextSelection::collapsed(0));
+    // In right-to-left Hebrew, moving left goes forward through the text.
+    editor.move_left(layout, false);
+    assert_eq!(editor.selection().extent, 2);
+    editor.move_left(layout, false);
+    editor.move_left(layout, false);
+    assert_eq!(editor.selection().extent, 6);
+    editor.move_right(layout, false);
+    editor.move_left(layout, false);
+    assert_eq!(editor.selection().extent, 6);
+    let rgba = editable_image_in(hebrew_tree(), config, editor.selection(), 200, 42, |_| 0.0);
+    assert_golden!("editable/rtl_caret_movement", rgba, 200, 42);
+}
+
+#[test]
+fn editable_mixed_direction_selection() {
+    // "abc ", "shalom" (bytes 4..12), " def": the selection from "c" into
+    // the first two Hebrew letters is two boxes, because those letters are
+    // the right half of the Hebrew word.
+    let text = "abc \u{05E9}\u{05DC}\u{05D5}\u{05DD} def";
+    let mut t = hebrew_tree();
+    let config = EditableConfig::new(text);
+    let e = t.insert(RenderEditable::new(config.clone().with_style(TextStyle::new().with_font_size(18.0))));
+    t.layout(e, BoxConstraints::loose(Size::new(184.0, 26.0))).unwrap();
+    let boxes = t.object::<RenderEditable>(e).unwrap().boxes_for_range(2..8);
+    assert_eq!(boxes.len(), 2, "{boxes:?}");
+    assert_eq!(boxes[0].direction, TextDirection::Ltr);
+    assert_eq!(boxes[1].direction, TextDirection::Rtl);
+    assert!(boxes[1].rect.left > boxes[0].rect.right + 10.0, "{boxes:?}");
+    let rgba = editable_image_in(hebrew_tree(), config, TextSelection::new(2, 8), 200, 42, |_| 0.0);
+    assert_golden!("editable/mixed_direction_selection", rgba, 200, 42);
 }

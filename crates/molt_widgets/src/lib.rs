@@ -34,6 +34,7 @@ mod actions;
 mod animated;
 mod basic;
 mod builder;
+mod composited;
 mod context;
 mod custom;
 mod element;
@@ -43,15 +44,20 @@ mod focus;
 mod focus_widgets;
 mod geometry;
 mod gesture_detector;
+mod hooks;
 mod input;
 mod key;
 mod keyboard;
 mod layout_builder;
 mod listener;
 mod media_query;
+mod navigator;
 mod notification;
+mod overlay;
 mod owner;
 mod page_view;
+mod pages;
+mod routes;
 mod scroll_view;
 mod scrollable;
 mod scrollbar;
@@ -85,6 +91,7 @@ pub use basic::{
     SizedBox, Spacer, Stack, Transform,
 };
 pub use builder::{Builder, StatefulBuilder, StatefulBuilderFn, StatefulBuilderState};
+pub use composited::{CompositedTransformFollower, CompositedTransformTarget, LayerLink};
 pub use context::{BuildCx, Callback, EventCx, OwnerContext, StateHandle, ValueCallback};
 pub use custom::{
     Baseline, CustomMultiChildLayout, CustomPaint, CustomPainter, CustomSingleChildLayout, LayoutId,
@@ -128,9 +135,23 @@ pub use molt_scroll::{
     ScrollMetrics, ScrollNotification, ScrollNotificationKind, ScrollPhysics, ScrollPosition,
     ScrollPositionAlignmentPolicy, ScrollbarConfig, ScrollbarGeometry,
 };
+pub use navigator::{
+    ModalRoute, ModalRouteData, NamedPageBuilder, Navigator, NavigatorHandle, NavigatorObserver, NavigatorState,
+    PopInvokedCallback, PopScope, Route, RouteFactory, RouteId, RouteRef, RouteResult, RouteResultCallback,
+    RouteSettings, WillPopScope,
+};
 pub use notification::{Notification, NotificationCallback, NotificationListener};
+pub use overlay::{
+    Overlay, OverlayChildBuilder, OverlayEntry, OverlayEntryBuilder, OverlayEntryId, OverlayHandle, OverlayPortal,
+    OverlayPortalController, OverlayPortalState, OverlayState, RenderTheater,
+};
 pub use owner::{BuildOwner, FrameOutput, MAX_LAYOUT_ROUNDS};
 pub use page_view::{PageController, PageView, PageViewState};
+pub use pages::{PageRoute, PageTransition, RouteTransitionBuilder, cupertino_values, fade_upwards_values};
+pub use routes::{
+    DEFAULT_DIALOG_BARRIER_COLOR, MENU_SCREEN_PADDING, MENU_VERTICAL_PADDING, ModalBarrier, PopupMenuLayout,
+    PopupRoute, RawDialogRoute, RelativeRect, show_general_dialog,
+};
 pub use scroll_view::{CustomScrollView, GridView, ListView, ScrollView, SingleChildScrollView};
 pub use scrollable::{
     SCROLL_ACTION_DURATION, SCROLL_LINE_INCREMENT, SCROLL_PAGE_FACTOR, ScrollBehavior, ScrollConfiguration,

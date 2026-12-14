@@ -74,6 +74,9 @@ pub struct SliverChildBuilderDelegate {
     pub add_repaint_boundaries: bool,
     /// Whether each child gets an [`IndexedSemantics`]. Default true.
     pub add_semantic_indexes: bool,
+    /// Whether each child gets an
+    /// [`AutomaticKeepAlive`](crate::AutomaticKeepAlive). Default true.
+    pub add_automatic_keep_alives: bool,
     /// Added to every semantic index.
     pub semantic_index_offset: usize,
     /// The semantic index of a child. `None` uses the child's index.
@@ -104,6 +107,7 @@ impl SliverChildBuilderDelegate {
             child_count,
             add_repaint_boundaries: true,
             add_semantic_indexes: true,
+            add_automatic_keep_alives: true,
             semantic_index_offset: 0,
             semantic_index_callback: None,
             find_child_index: None,
@@ -133,6 +137,9 @@ pub struct SliverChildListDelegate {
     pub add_repaint_boundaries: bool,
     /// Whether each child gets an [`IndexedSemantics`]. Default true.
     pub add_semantic_indexes: bool,
+    /// Whether each child gets an
+    /// [`AutomaticKeepAlive`](crate::AutomaticKeepAlive). Default true.
+    pub add_automatic_keep_alives: bool,
     /// Added to every semantic index.
     pub semantic_index_offset: usize,
 }
@@ -144,6 +151,7 @@ impl SliverChildListDelegate {
             children,
             add_repaint_boundaries: true,
             add_semantic_indexes: true,
+            add_automatic_keep_alives: true,
             semantic_index_offset: 0,
         }
     }
@@ -214,6 +222,10 @@ impl SliverChildDelegate {
                 d.semantic_index_offset,
             ),
         };
+        let keep_alives = match self {
+            Self::Builder(d) => d.add_automatic_keep_alives,
+            Self::List(d) => d.add_automatic_keep_alives,
+        };
         let semantic_index = match self {
             Self::Builder(SliverChildBuilderDelegate {
                 semantic_index_callback: Some(f),
@@ -227,6 +239,9 @@ impl SliverChildDelegate {
         }
         if semantics && let Some(semantic_index) = semantic_index {
             wrapped = IndexedSemantics::new(semantic_index + offset, wrapped).into_widget();
+        }
+        if keep_alives {
+            wrapped = crate::keep_alive::AutomaticKeepAlive::new(wrapped).into_widget();
         }
         wrapped
     }
@@ -261,8 +276,9 @@ impl ParentDataWidget for SliverIndexed {
     }
 
     fn should_apply(&self, current: Option<&SliverMultiBoxParentData>) -> bool {
-        // The sliver owns `layout_offset`; replacing the data resets it.
-        current.is_none_or(|d| d.index != self.index || d.keep_alive)
+        // The sliver owns `layout_offset` and `KeepAlive` owns
+        // `keep_alive`; replacing the data resets both.
+        current.is_none_or(|d| d.index != self.index)
     }
 }
 

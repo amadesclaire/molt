@@ -46,6 +46,9 @@ pub(crate) struct TextEditingRegistry {
     /// Editable render objects whose caret should be revealed after the
     /// next layout.
     pub(crate) reveal: Vec<RenderId>,
+    /// Whether carets stop blinking, see
+    /// [`BuildOwner::deterministic_cursor`].
+    pub(crate) deterministic_cursor: bool,
 }
 
 impl BuildOwner {

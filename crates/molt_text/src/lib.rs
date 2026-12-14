@@ -76,4 +76,4 @@ mod render_tests;
 #[cfg(all(test, feature = "test-fonts"))]
 mod tests;
 #[cfg(all(test, feature = "test-fonts"))]
-mod explore_tests;
+mod feature_tests;
