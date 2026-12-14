@@ -54,7 +54,10 @@ impl fmt::Display for ImageError {
                 format: Some(format),
                 message,
             } => write!(f, "unsupported {format:?} image: {message}"),
-            Self::Unsupported { format: None, message } => write!(f, "unsupported image: {message}"),
+            Self::Unsupported {
+                format: None,
+                message,
+            } => write!(f, "unsupported image: {message}"),
             Self::Decode { format, message } => write!(f, "malformed {format:?} image: {message}"),
             Self::LimitsExceeded => f.write_str("image exceeds the decode memory limit"),
             Self::Empty => f.write_str("image has no pixels"),

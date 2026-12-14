@@ -96,7 +96,12 @@ pub(crate) fn resize_rgba(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec
         .chunks_exact(4)
         .map(|p| {
             let a = f32::from(p[3]) / 255.0;
-            [lut[usize::from(p[0])] * a, lut[usize::from(p[1])] * a, lut[usize::from(p[2])] * a, a]
+            [
+                lut[usize::from(p[0])] * a,
+                lut[usize::from(p[1])] * a,
+                lut[usize::from(p[2])] * a,
+                a,
+            ]
         })
         .collect();
 

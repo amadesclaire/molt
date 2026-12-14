@@ -111,7 +111,10 @@ fn png_16_bit_rounds_to_nearest_8_bit() {
 #[test]
 fn png_grayscale_expands_to_rgba() {
     let gray = decode(&png(2, 1, ExtendedColorType::L8, &[10, 200])).unwrap();
-    assert_eq!(&only_frame(&gray).data()[..], &[10, 10, 10, 255, 200, 200, 200, 255]);
+    assert_eq!(
+        &only_frame(&gray).data()[..],
+        &[10, 10, 10, 255, 200, 200, 200, 255]
+    );
     let gray_alpha = decode(&png(1, 1, ExtendedColorType::La8, &[77, 128])).unwrap();
     assert_eq!(&only_frame(&gray_alpha).data()[..], &[77, 77, 77, 128]);
     let rgb = decode(&png(1, 1, ExtendedColorType::Rgb8, &[1, 2, 3])).unwrap();
@@ -283,7 +286,11 @@ fn gif_frames_delays_and_keep_disposal() {
     for y in 0..4 {
         for x in 0..4 {
             assert_eq!(pixel(first, x, y), [255, 0, 0, 255]);
-            let expected = if inside_square(x, y) { [0, 255, 0, 255] } else { [255, 0, 0, 255] };
+            let expected = if inside_square(x, y) {
+                [0, 255, 0, 255]
+            } else {
+                [255, 0, 0, 255]
+            };
             assert_eq!(pixel(second, x, y), expected, "({x}, {y})");
         }
     }
@@ -297,7 +304,11 @@ fn gif_background_disposal_clears_to_transparent() {
     let second = &decoded.frames[1].image;
     for y in 0..4 {
         for x in 0..4 {
-            let expected = if inside_square(x, y) { [0, 255, 0, 255] } else { [0, 0, 0, 0] };
+            let expected = if inside_square(x, y) {
+                [0, 255, 0, 255]
+            } else {
+                [0, 0, 0, 0]
+            };
             assert_eq!(pixel(second, x, y), expected, "({x}, {y})");
         }
     }
@@ -463,7 +474,10 @@ fn huge_declared_size_is_refused_without_allocating() {
 fn peek_size_reads_headers_of_every_format() {
     assert_eq!(peek_size(&png_rgba(2, 2, &PATTERN)).unwrap(), (2, 2));
     assert_eq!(peek_size(&jpeg(16, 8, &[0u8; 16 * 8 * 3])).unwrap(), (16, 8));
-    assert_eq!(peek_size(&two_frame_gif(gif::DisposalMethod::Keep, None)).unwrap(), (4, 4));
+    assert_eq!(
+        peek_size(&two_frame_gif(gif::DisposalMethod::Keep, None)).unwrap(),
+        (4, 4)
+    );
     assert_eq!(peek_size(&webp_lossless(2, 2, &PATTERN)).unwrap(), (2, 2));
     assert_eq!(peek_size(&bmp(2, 2, &PATTERN)).unwrap(), (2, 2));
     // The pixel data is not needed: a PNG cut just after its IDAT chunk
@@ -491,7 +505,13 @@ fn halving_a_checkerboard_gives_linear_mid_gray() {
     assert_eq!((by_height.width(), by_height.height()), (4, 3));
     let both = decode_resized(&bytes, Some(2), Some(3)).unwrap();
     assert_eq!((both.width(), both.height()), (2, 3));
-    assert!(both.frames[0].image.data().chunks_exact(4).all(|c| c == [188, 188, 188, 255]));
+    assert!(
+        both.frames[0]
+            .image
+            .data()
+            .chunks_exact(4)
+            .all(|c| c == [188, 188, 188, 255])
+    );
 }
 
 #[test]
@@ -502,7 +522,10 @@ fn resize_never_upscales_and_rejects_zero() {
     assert_eq!(&same.frames[0].image.data()[..], &PATTERN[..]);
     let clamped = decode_resized(&bytes, Some(100), Some(1)).unwrap();
     assert_eq!((clamped.width(), clamped.height()), (2, 1));
-    assert_eq!(decode_resized(&bytes, Some(0), None), Err(ImageError::InvalidTarget));
+    assert_eq!(
+        decode_resized(&bytes, Some(0), None),
+        Err(ImageError::InvalidTarget)
+    );
     let image = Image::new(1, 1, vec![0u8; 4]).unwrap();
     assert_eq!(resize(&image, 0, 1), Err(ImageError::InvalidTarget));
 }
@@ -550,7 +573,10 @@ fn cache_charges_pixel_bytes_and_evicts_oldest() {
     // 224 > 220: the least recently used, the big one, goes.
     assert!(!cache.contains_key(&key(2)));
     assert_eq!(cache.current_size_bytes(), 32);
-    assert_eq!(cache.keys_by_recency().cloned().collect::<Vec<_>>(), [key(1), key(3)]);
+    assert_eq!(
+        cache.keys_by_recency().cloned().collect::<Vec<_>>(),
+        [key(1), key(3)]
+    );
 }
 
 // ---------------------------------------------------------------- source
@@ -585,6 +611,9 @@ fn decoded_images_are_send_and_sync() {
     assert_send_sync::<ImageCache<ImageSource>>();
     // And decoding works on another thread.
     let bytes = png_rgba(2, 2, &PATTERN);
-    let decoded = std::thread::spawn(move || decode(&bytes)).join().unwrap().unwrap();
+    let decoded = std::thread::spawn(move || decode(&bytes))
+        .join()
+        .unwrap()
+        .unwrap();
     assert_eq!(decoded.width(), 2);
 }

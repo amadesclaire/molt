@@ -42,7 +42,8 @@ pub use error::PaintError;
 pub use gradient::{ColorStop, Gradient, GradientSpec, Shader, TileMode};
 pub use image::Image;
 pub use image_painting::{
-    ColorFilter, DecorationImage, ImagePaintOptions, ImageRepeat, image_tile_rects, nine_patch_rects, paint_image,
+    ColorFilter, DecorationImage, ImagePaintOptions, ImageRepeat, image_tile_rects, nine_patch_rects,
+    paint_image,
 };
 pub use paint::{BlendMode, FilterQuality, Paint, PaintStyle, StrokeCap, StrokeJoin};
 pub use path::{FLATTEN_TOLERANCE, Path, PathEl, PathFillType};

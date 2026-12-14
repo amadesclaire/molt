@@ -58,7 +58,11 @@ fn sizing_table_matches_flutter() {
     ];
     for (i, (image_size, width, height, constraints, (w, h))) in table.into_iter().enumerate() {
         let object = sized(image_size, width, height);
-        assert_eq!(object.size_for_constraints(constraints), Size::new(w, h), "row {i}");
+        assert_eq!(
+            object.size_for_constraints(constraints),
+            Size::new(w, h),
+            "row {i}"
+        );
         let mut t = RenderTree::new();
         let id = t.insert(object);
         assert_eq!(t.dry_layout(id, constraints), Size::new(w, h), "dry row {i}");
@@ -116,12 +120,20 @@ fn paints_with_paint_image_at_its_offset() {
     object.opacity = 0.5;
     let options = object.paint_options();
     let mut t = RenderTree::new();
-    let pad = t.insert(RenderPadding::new(molt_core::EdgeInsets::ltrb(5.0, 6.0, 0.0, 0.0)));
+    let pad = t.insert(RenderPadding::new(molt_core::EdgeInsets::ltrb(
+        5.0, 6.0, 0.0, 0.0,
+    )));
     let id = t.insert(object);
     t.append_child(pad, id).unwrap();
-    t.layout(pad, BoxConstraints::tight(Size::new(45.0, 46.0))).unwrap();
+    t.layout(pad, BoxConstraints::tight(Size::new(45.0, 46.0)))
+        .unwrap();
     let mut expected = Canvas::new();
-    paint_image(&mut expected, Rect::from_ltwh(5.0, 6.0, 40.0, 40.0), &img, &options);
+    paint_image(
+        &mut expected,
+        Rect::from_ltwh(5.0, 6.0, 40.0, 40.0),
+        &img,
+        &options,
+    );
     assert_eq!(t.paint(pad).unwrap().ops(), expected.finish().ops());
 
     // Without an image nothing is painted.

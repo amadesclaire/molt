@@ -51,6 +51,7 @@ pub use intrinsics::IntrinsicCtx;
 pub use layout::{LayoutCtx, LayoutError};
 pub use molt_core::tree::TreeError;
 pub use object::RenderObject;
+pub use objects::RenderImage;
 pub use objects::{
     DecorationPosition, PathClipper, RenderAbsorbPointer, RenderAspectRatio, RenderClipOval, RenderClipPath,
     RenderClipRRect, RenderClipRect, RenderColoredBox, RenderConstrainedBox, RenderConstrainedOverflowBox,
@@ -70,7 +71,6 @@ pub use objects::{
     RenderSemanticsAnnotations,
 };
 pub use objects::{RenderIntrinsicHeight, RenderIntrinsicWidth};
-pub use objects::RenderImage;
 pub use objects::{
     RenderShrinkWrappingViewport, RenderSingleChildViewport, RenderSliverFillRemaining,
     RenderSliverFillViewport, RenderSliverFixedExtentList, RenderSliverGrid, RenderSliverList,

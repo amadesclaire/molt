@@ -244,7 +244,10 @@ fn header(mut decoder: impl ImageDecoder) -> ((u32, u32), Orientation) {
 fn swaps_axes(orientation: Orientation) -> bool {
     matches!(
         orientation,
-        Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
     )
 }
 
@@ -270,7 +273,11 @@ fn decode_format(format: ImageFormat, bytes: &[u8]) -> Result<DecodedImage, Imag
             if decoder.is_apng().map_err(err)? {
                 let plays = apng_plays(bytes);
                 let apng = decoder.apng().map_err(err)?;
-                decode_animation(format, apng, plays.map_or(LoopCount::Infinite, LoopCount::from_plays))
+                decode_animation(
+                    format,
+                    apng,
+                    plays.map_or(LoopCount::Infinite, LoopCount::from_plays),
+                )
             } else {
                 decode_still(format, decoder)
             }

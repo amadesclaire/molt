@@ -192,7 +192,8 @@ pub fn paint_image(canvas: &mut Canvas, rect: Rect, image: &Image, options: &Ima
         paint = paint.with_color(Color::BLACK).with_blend_mode(BlendMode::SrcOver);
     }
 
-    let need_save = options.center_slice.is_some() || repeat != ImageRepeat::NoRepeat || options.flip_horizontally;
+    let need_save =
+        options.center_slice.is_some() || repeat != ImageRepeat::NoRepeat || options.flip_horizontally;
     if need_save {
         canvas.save();
     }
@@ -262,7 +263,10 @@ fn geometry(rect: Rect, image_size: Size, options: &ImagePaintOptions) -> Geomet
             input_size.width / scale - slice.width(),
             input_size.height / scale - slice.height(),
         );
-        output_size = Size::new(output_size.width - border.width, output_size.height - border.height);
+        output_size = Size::new(
+            output_size.width - border.width,
+            output_size.height - border.height,
+        );
         input_size = Size::new(
             input_size.width - border.width * scale,
             input_size.height - border.height * scale,
@@ -279,7 +283,10 @@ fn geometry(rect: Rect, image_size: Size, options: &ImagePaintOptions) -> Geomet
     let source_size = fitted.source * scale;
     let mut destination_size = fitted.destination;
     if let Some(border) = slice_border {
-        output_size = Size::new(output_size.width + border.width, output_size.height + border.height);
+        output_size = Size::new(
+            output_size.width + border.width,
+            output_size.height + border.height,
+        );
         destination_size = Size::new(
             destination_size.width + border.width,
             destination_size.height + border.height,
@@ -344,12 +351,20 @@ pub fn image_tile_rects(output: Rect, fundamental: Rect, repeat: ImageRepeat) ->
         }
     };
     let (start_x, stop_x) = if matches!(repeat, ImageRepeat::Repeat | ImageRepeat::RepeatX) {
-        span(output.left - fundamental.left, output.right - fundamental.right, stride_x)
+        span(
+            output.left - fundamental.left,
+            output.right - fundamental.right,
+            stride_x,
+        )
     } else {
         (0, 0)
     };
     let (start_y, stop_y) = if matches!(repeat, ImageRepeat::Repeat | ImageRepeat::RepeatY) {
-        span(output.top - fundamental.top, output.bottom - fundamental.bottom, stride_y)
+        span(
+            output.top - fundamental.top,
+            output.bottom - fundamental.bottom,
+            stride_y,
+        )
     } else {
         (0, 0)
     };

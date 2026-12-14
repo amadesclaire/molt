@@ -6,11 +6,16 @@ use std::f64::consts::FRAC_PI_4;
 use std::fmt::Debug;
 
 use molt_core::{
-    Affine, Alignment, BorderRadius, BoxConstraints, BoxFit, Clip, Color, EdgeInsets, Offset, Size,
+    Affine, Alignment, BorderRadius, BoxConstraints, BoxFit, Clip, Color, EdgeInsets, Offset, Rect, Size,
+    TextDirection,
 };
 use molt_core::{AxisDirection, ScrollDirection};
 use molt_harness::{assert_golden, render_scene_to_rgba};
-use molt_paint::{Border, BorderSide, BoxDecoration, BoxShadow, BoxShape, Path};
+use molt_paint::{
+    BlendMode, Border, BorderSide, BoxDecoration, BoxShadow, BoxShape, FilterQuality, Image, ImageRepeat,
+    Path,
+};
+use molt_render::RenderImage;
 use molt_render::{
     PersistentHeaderMode, RenderClipOval, RenderClipPath, RenderClipRRect, RenderClipRect, RenderColoredBox,
     RenderConstrainedBox, RenderConstrainedOverflowBox, RenderDecoratedBox, RenderFittedBox, RenderId,
@@ -555,4 +560,254 @@ fn scroll_floating_header_reappears() {
         ],
     );
     assert_golden!("scroll/floating_header_reappears", image, SIZE, SIZE);
+}
+
+// ------------------------------------------------------------------ images
+
+/// A `width` x `height` image split into quadrants: red top left, green
+/// top right, blue bottom left, yellow bottom right. Any flip or rotation
+/// shows.
+fn quadrants(width: u32, height: u32) -> Image {
+    let mut data = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let rgba = match (x < width / 2, y < height / 2) {
+                (true, true) => [220, 30, 30, 255],
+                (false, true) => [30, 170, 30, 255],
+                (true, false) => [30, 60, 220, 255],
+                (false, false) => [250, 210, 40, 255],
+            };
+            data.extend_from_slice(&rgba);
+        }
+    }
+    ok(Image::new(width, height, data))
+}
+
+/// A 30 x 30 nine-patch source: 10-pixel red corners, blue edges and a
+/// white middle.
+fn nine_patch_source() -> Image {
+    let mut data = Vec::new();
+    for y in 0..30 {
+        for x in 0..30 {
+            let edge_x = !(10..20).contains(&x);
+            let edge_y = !(10..20).contains(&y);
+            let rgba = match (edge_x, edge_y) {
+                (true, true) => [220, 30, 30, 255],
+                (false, false) => [255, 255, 255, 255],
+                _ => [30, 60, 220, 255],
+            };
+            data.extend_from_slice(&rgba);
+        }
+    }
+    ok(Image::new(30, 30, data))
+}
+
+/// A 32 x 32 disc on a transparent background: white on the left half,
+/// dark gray on the right.
+fn disc() -> Image {
+    let mut data = Vec::new();
+    for y in 0..32 {
+        for x in 0..32 {
+            let (dx, dy) = (f64::from(x) - 15.5, f64::from(y) - 15.5);
+            let rgba = if dx * dx + dy * dy > 15.0 * 15.0 {
+                [0, 0, 0, 0]
+            } else if x < 16 {
+                [255, 255, 255, 255]
+            } else {
+                [60, 60, 60, 255]
+            };
+            data.extend_from_slice(&rgba);
+        }
+    }
+    ok(Image::new(32, 32, data))
+}
+
+/// A crisp (nearest-neighbor) render image of `image`.
+fn render_image(image: &Image) -> RenderImage {
+    let mut object = RenderImage::new(Some(image.clone()));
+    object.filter_quality = FilterQuality::None;
+    object
+}
+
+/// Each object in its rectangle over a light gray cell, on the pale
+/// background. `under` boxes are painted first, in black.
+fn image_cells(cells: Vec<(RenderImage, Rect)>, under: &[Rect]) -> Vec<u8> {
+    let mut b = Builder::new();
+    let mut children = Vec::new();
+    let mut place = |b: &mut Builder, id: RenderId, rect: Rect| {
+        b.tree.set_parent_data(
+            id,
+            StackParentData {
+                left: Some(rect.left),
+                top: Some(rect.top),
+                width: Some(rect.width()),
+                height: Some(rect.height()),
+                ..StackParentData::default()
+            },
+        );
+        children.push(id);
+    };
+    for &rect in under {
+        let id = b.node(RenderColoredBox::new(Color::BLACK), &[]);
+        place(&mut b, id, rect);
+    }
+    for (object, rect) in cells {
+        let cell = b.node(RenderColoredBox::new(Color::from_rgba8(200, 200, 205, 255)), &[]);
+        place(&mut b, cell, rect);
+        let id = b.node(object, &[]);
+        place(&mut b, id, rect);
+    }
+    let stack = b.node(RenderStack::default(), &children);
+    let root = b.node(RenderColoredBox::new(PALE), &[stack]);
+    b.render(root)
+}
+
+/// The cell at `index` of a 3 x 3 grid of 56-pixel cells, 8 apart.
+fn grid_cell(index: usize) -> Rect {
+    let col = f64::from(u8::try_from(index % 3).unwrap_or(0));
+    let row = f64::from(u8::try_from(index / 3).unwrap_or(0));
+    Rect::from_ltwh(8.0 + col * 64.0, 8.0 + row * 64.0, 56.0, 56.0)
+}
+
+#[test]
+fn image_fits() {
+    // An 80 x 40 image in 56 x 56 cells, row by row: fill, contain, cover,
+    // fit width, fit height, none, scale down.
+    let source = quadrants(80, 40);
+    let fits = [
+        BoxFit::Fill,
+        BoxFit::Contain,
+        BoxFit::Cover,
+        BoxFit::FitWidth,
+        BoxFit::FitHeight,
+        BoxFit::None,
+        BoxFit::ScaleDown,
+    ];
+    let cells = fits
+        .iter()
+        .enumerate()
+        .map(|(i, &fit)| {
+            let mut object = render_image(&source);
+            object.fit = Some(fit);
+            (object, grid_cell(i))
+        })
+        .collect();
+    assert_golden!("image/fits", image_cells(cells, &[]), SIZE, SIZE);
+}
+
+#[test]
+fn image_alignments() {
+    // A 24 x 12 image unscaled in each cell, at the nine alignments in
+    // reading order: top left, top center, ..., bottom right.
+    let source = quadrants(24, 12);
+    let cells = (0..9)
+        .map(|i| {
+            let mut object = render_image(&source);
+            object.fit = Some(BoxFit::None);
+            let x = f64::from(u8::try_from(i % 3).unwrap_or(0)) - 1.0;
+            let y = f64::from(u8::try_from(i / 3).unwrap_or(0)) - 1.0;
+            object.alignment = Alignment::new(x, y);
+            (object, grid_cell(i))
+        })
+        .collect();
+    assert_golden!("image/alignments", image_cells(cells, &[]), SIZE, SIZE);
+}
+
+#[test]
+fn image_flip_rtl() {
+    // Top: plain, top left. Bottom: the same alignment with
+    // match_text_direction in right-to-left text. As in Flutter, the
+    // alignment's x is negated and then the whole box is mirrored, so the
+    // image stays top left but is drawn mirrored (green on its left). A
+    // widget that wants it at the start edge passes the resolved
+    // `AlignmentDirectional::TOP_START`, which is top right in RTL.
+    let source = quadrants(48, 24);
+    let mut object = render_image(&source);
+    object.fit = Some(BoxFit::None);
+    object.alignment = Alignment::TOP_LEFT;
+    object.match_text_direction = true;
+    object.text_direction = Some(TextDirection::Rtl);
+    let mut plain = render_image(&source);
+    plain.fit = Some(BoxFit::None);
+    plain.alignment = Alignment::TOP_LEFT;
+    let cells = vec![
+        (plain, Rect::from_ltwh(20.0, 20.0, 160.0, 70.0)),
+        (object, Rect::from_ltwh(20.0, 110.0, 160.0, 70.0)),
+    ];
+    assert_golden!("image/flip_rtl", image_cells(cells, &[]), SIZE, SIZE);
+}
+
+#[test]
+fn image_repeat() {
+    // A 24 x 16 image tiled from its centered position: both ways on top,
+    // horizontally only below.
+    let source = quadrants(24, 16);
+    let mut both = render_image(&source);
+    both.repeat = ImageRepeat::Repeat;
+    let mut x_only = render_image(&source);
+    x_only.repeat = ImageRepeat::RepeatX;
+    let cells = vec![
+        (both, Rect::from_ltwh(8.0, 8.0, 184.0, 88.0)),
+        (x_only, Rect::from_ltwh(8.0, 104.0, 184.0, 88.0)),
+    ];
+    assert_golden!("image/repeat", image_cells(cells, &[]), SIZE, SIZE);
+}
+
+#[test]
+fn image_nine_patch() {
+    // The 30 x 30 source stretched around its middle 10 x 10: corners stay
+    // 10 x 10, edges stretch along one axis, the middle both ways.
+    let source = nine_patch_source();
+    let mut wide = render_image(&source);
+    wide.center_slice = Some(Rect::from_ltrb(10.0, 10.0, 20.0, 20.0));
+    let mut small = wide.clone();
+    small.fit = Some(BoxFit::Fill);
+    let cells = vec![
+        (wide, Rect::from_ltwh(8.0, 8.0, 184.0, 110.0)),
+        (small, Rect::from_ltwh(8.0, 130.0, 60.0, 60.0)),
+    ];
+    assert_golden!("image/nine_patch", image_cells(cells, &[]), SIZE, SIZE);
+}
+
+#[test]
+fn image_tinted() {
+    // The disc plain, tinted red with src-in (one flat red disc), and
+    // multiplied by orange: the white half turns orange, the gray half dark
+    // orange, and the transparent corners orange too, since multiply keeps
+    // the source where the destination is transparent (Skia's formula
+    // `s * (1 - da) + d * (1 - sa) + s * d`).
+    let source = disc();
+    let plain = render_image(&source);
+    let mut src_in = render_image(&source);
+    src_in.color = Some(Color::RED);
+    let mut modulated = render_image(&source);
+    modulated.color = Some(ORANGE);
+    modulated.color_blend_mode = Some(BlendMode::Multiply);
+    let cells = vec![
+        (plain, grid_cell(3)),
+        (src_in, grid_cell(4)),
+        (modulated, grid_cell(5)),
+    ];
+    assert_golden!("image/tinted", image_cells(cells, &[]), SIZE, SIZE);
+}
+
+#[test]
+fn image_opacity() {
+    // The quadrant image at opacity 1, 0.5 and 0.25 over a black bar.
+    let source = quadrants(56, 56);
+    let cells = [1.0, 0.5, 0.25]
+        .into_iter()
+        .enumerate()
+        .map(|(i, opacity)| {
+            let mut object = render_image(&source);
+            object.opacity = opacity;
+            (object, grid_cell(3 + i))
+        })
+        .collect();
+    assert_golden!(
+        "image/opacity",
+        image_cells(cells, &[Rect::from_ltwh(0.0, 90.0, 200.0, 20.0)]),
+        SIZE,
+        SIZE
+    );
 }

@@ -109,7 +109,14 @@ fn default_fit_is_scale_down_and_rect_offset_applies() {
 #[test]
 fn empty_rect_or_image_draws_nothing() {
     assert!(ops(Rect::ZERO, &image(2, 2), &ImagePaintOptions::new()).is_empty());
-    assert!(ops(ltrb(0.0, 0.0, 10.0, 10.0), &image(0, 0), &ImagePaintOptions::new()).is_empty());
+    assert!(
+        ops(
+            ltrb(0.0, 0.0, 10.0, 10.0),
+            &image(0, 0),
+            &ImagePaintOptions::new()
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -142,7 +149,10 @@ fn repeat_tiles_cover_the_box_column_by_column() {
         repeat: ImageRepeat::RepeatX,
         ..ImagePaintOptions::new()
     };
-    let tiles: Vec<Rect> = draws(&ops(rect, &img, &x_only)).into_iter().map(|(_, d)| d).collect();
+    let tiles: Vec<Rect> = draws(&ops(rect, &img, &x_only))
+        .into_iter()
+        .map(|(_, d)| d)
+        .collect();
     assert_eq!(
         tiles,
         (0..5)
@@ -157,7 +167,10 @@ fn repeat_tiles_cover_the_box_column_by_column() {
         alignment: Alignment::TOP_LEFT,
         ..ImagePaintOptions::new()
     };
-    let tiles: Vec<Rect> = draws(&ops(rect, &img, &y_only)).into_iter().map(|(_, d)| d).collect();
+    let tiles: Vec<Rect> = draws(&ops(rect, &img, &y_only))
+        .into_iter()
+        .map(|(_, d)| d)
+        .collect();
     assert_eq!(tiles.len(), 5);
     assert_eq!(tiles[0], ltrb(0.0, 0.0, 20.0, 10.0));
     assert_eq!(tiles[4], ltrb(0.0, 40.0, 20.0, 50.0));
@@ -174,7 +187,11 @@ fn tile_rects_reach_partial_edges() {
     let lefts: Vec<f64> = tiles.iter().map(|r| r.left).collect();
     assert_eq!(lefts, [-25.0, 5.0, 35.0, 65.0, 95.0]);
     assert_eq!(
-        image_tile_rects(ltrb(0.0, 0.0, 10.0, 10.0), ltrb(0.0, 0.0, 0.0, 0.0), ImageRepeat::Repeat),
+        image_tile_rects(
+            ltrb(0.0, 0.0, 10.0, 10.0),
+            ltrb(0.0, 0.0, 0.0, 0.0),
+            ImageRepeat::Repeat
+        ),
         [Rect::ZERO]
     );
 }
@@ -238,7 +255,10 @@ fn nine_patch_shrinks_borders_that_do_not_fit() {
     );
     assert_eq!(pieces.len(), 6);
     assert_eq!(pieces[0], (ltrb(0.0, 0.0, 10.0, 10.0), ltrb(0.0, 0.0, 5.0, 10.0)));
-    assert_eq!(pieces[1], (ltrb(20.0, 0.0, 30.0, 10.0), ltrb(5.0, 0.0, 10.0, 10.0)));
+    assert_eq!(
+        pieces[1],
+        (ltrb(20.0, 0.0, 30.0, 10.0), ltrb(5.0, 0.0, 10.0, 10.0))
+    );
     // At scale 2 the corners are half as large in logical pixels.
     let scaled = nine_patch_rects(
         Size::new(30.0, 30.0),
@@ -261,9 +281,18 @@ fn nine_patch_with_scale_maps_the_slice_to_image_pixels() {
     };
     let pieces = draws(&ops(ltrb(0.0, 0.0, 100.0, 60.0), &img, &options));
     assert_eq!(pieces.len(), 9);
-    assert_eq!(pieces[0], (ltrb(0.0, 0.0, 20.0, 20.0), ltrb(0.0, 0.0, 10.0, 10.0)));
-    assert_eq!(pieces[4], (ltrb(20.0, 20.0, 40.0, 40.0), ltrb(10.0, 10.0, 90.0, 50.0)));
-    assert_eq!(pieces[8], (ltrb(40.0, 40.0, 60.0, 60.0), ltrb(90.0, 50.0, 100.0, 60.0)));
+    assert_eq!(
+        pieces[0],
+        (ltrb(0.0, 0.0, 20.0, 20.0), ltrb(0.0, 0.0, 10.0, 10.0))
+    );
+    assert_eq!(
+        pieces[4],
+        (ltrb(20.0, 20.0, 40.0, 40.0), ltrb(10.0, 10.0, 90.0, 50.0))
+    );
+    assert_eq!(
+        pieces[8],
+        (ltrb(40.0, 40.0, 60.0, 60.0), ltrb(90.0, 50.0, 100.0, 60.0))
+    );
 }
 
 #[test]
@@ -415,7 +444,11 @@ fn match_text_direction_flips_in_rtl_only() {
     let flipped = |direction| {
         let mut canvas = Canvas::new();
         deco.paint_with_direction(&mut canvas, rect, direction);
-        canvas.finish().ops().iter().any(|op| matches!(op, DrawOp::Transform(_)))
+        canvas
+            .finish()
+            .ops()
+            .iter()
+            .any(|op| matches!(op, DrawOp::Transform(_)))
     };
     assert!(flipped(Some(TextDirection::Rtl)));
     assert!(!flipped(Some(TextDirection::Ltr)));
@@ -426,7 +459,10 @@ fn match_text_direction_flips_in_rtl_only() {
 fn decoration_lerp_switches_images_halfway() {
     let a = BoxDecoration::new().with_image(DecorationImage::new(image(1, 1)));
     let b = BoxDecoration::new();
-    assert_eq!(BoxDecoration::lerp(Some(&a), Some(&b), 0.4).unwrap().image, a.image);
+    assert_eq!(
+        BoxDecoration::lerp(Some(&a), Some(&b), 0.4).unwrap().image,
+        a.image
+    );
     assert_eq!(BoxDecoration::lerp(Some(&a), Some(&b), 0.6).unwrap().image, None);
     assert_eq!(a.scale(0.5).image, a.image);
 }

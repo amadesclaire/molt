@@ -743,7 +743,12 @@ impl BoxDecoration {
     /// Like [`paint`](Self::paint), with the text direction a
     /// [`DecorationImage::match_text_direction`] image needs: Flutter's
     /// `BoxPainter.paint` with an `ImageConfiguration`.
-    pub fn paint_with_direction(&self, canvas: &mut Canvas, rect: Rect, text_direction: Option<TextDirection>) {
+    pub fn paint_with_direction(
+        &self,
+        canvas: &mut Canvas,
+        rect: Rect,
+        text_direction: Option<TextDirection>,
+    ) {
         for shadow in &self.box_shadow {
             self.paint_box(canvas, shadow.bounds(rect), &shadow.to_paint());
         }
