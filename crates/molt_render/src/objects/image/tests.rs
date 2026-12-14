@@ -97,7 +97,8 @@ fn intrinsics_follow_the_image() {
     assert_eq!(t.min_intrinsic_width(fixed, f64::INFINITY), 40.0);
     assert_eq!(t.max_intrinsic_width(fixed, 10.0), 40.0);
     assert_eq!(t.min_intrinsic_height(fixed, f64::INFINITY), 20.0);
-    assert_eq!(t.max_intrinsic_height(fixed, 60.0), 20.0);
+    // The fixed width yields to a tight intrinsic width, as in Flutter.
+    assert_eq!(t.max_intrinsic_height(fixed, 60.0), 30.0);
 
     let empty = t.insert(sized(None, None, Some(30.0)));
     assert_eq!(t.max_intrinsic_width(empty, f64::INFINITY), 0.0);
@@ -206,11 +207,20 @@ fn semantics_label_from_an_annotation_parent_marks_an_image() {
     let annotations = t.insert(RenderSemanticsAnnotations::new(label).with_container(true));
     let id = t.insert(RenderImage::new(Some(image(4, 4))));
     t.append_child(annotations, id).unwrap();
-    t.set_root(annotations).unwrap();
-    t.layout(annotations, loose(50.0, 50.0)).unwrap();
+    // The root's children always get their own nodes, so put the pair
+    // under a plain root.
+    let root = t.insert(RenderPadding::new(molt_core::EdgeInsets::ZERO));
+    t.append_child(root, annotations).unwrap();
+    t.set_root(root).unwrap();
+    t.layout(root, loose(50.0, 50.0)).unwrap();
     let mut owner = SemanticsOwner::new();
     assert!(t.flush_semantics(&mut owner).is_some());
     let node = owner.find_by_label("A cat").unwrap();
     let flags = owner.node(node).unwrap().flags();
     assert!(flags.contains(SemanticsFlag::IsImage), "{}", owner.debug_dump());
+    assert!(
+        !owner.debug_dump().contains("SemanticsNode#2"),
+        "the image merged into the labelled node:\n{}",
+        owner.debug_dump()
+    );
 }
