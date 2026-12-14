@@ -838,12 +838,28 @@ fn destructive_modes_become_non_destructive_passes() {
         blends(&p(BlendMode::Src)),
         vec![Some(Compose::DestOut.into()), Some(Compose::Plus.into())]
     );
-    assert_eq!(blends(&p(BlendMode::SrcIn)), vec![Some(Compose::SrcAtop.into())]);
-    assert_eq!(blends(&p(BlendMode::SrcOut)), vec![Some(Compose::Xor.into())]);
+    // Src-in, src-out, dst-atop and modulate: the opaque source, then the
+    // scale by its alpha, skipped when the color is opaque.
+    let dst_out = Some(Compose::DestOut.into());
+    assert_eq!(
+        blends(&p(BlendMode::SrcIn)),
+        vec![Some(Compose::SrcAtop.into()), dst_out]
+    );
+    assert_eq!(
+        blends(&p(BlendMode::SrcOut)),
+        vec![Some(Compose::Xor.into()), dst_out]
+    );
     assert_eq!(
         blends(&p(BlendMode::DstATop)),
-        vec![Some(Compose::DestOver.into())]
+        vec![Some(Compose::DestOver.into()), dst_out]
     );
+    let multiply_atop = Some(peniko::BlendMode::new(Mix::Multiply, Compose::SrcAtop));
+    assert_eq!(blends(&p(BlendMode::Modulate)), vec![multiply_atop, dst_out]);
+    let opaque = Paint::fill(Color::RED).with_blend_mode(BlendMode::Modulate);
+    assert_eq!(blends(&opaque), vec![multiply_atop]);
+    let modulate = passes(&p(BlendMode::Modulate), &source(&p(BlendMode::Modulate)));
+    assert!(matches!(modulate[0].brush, Brush::Solid(c) if c.components[3] == 1.0));
+    assert!(matches!(modulate[1].brush, Brush::Solid(c) if c.components[3] == 0.75));
     assert_eq!(blends(&p(BlendMode::Multiply)), vec![Some(Mix::Multiply.into())]);
     // No pass is destructive, so a bounding-box layer clip is safe.
     for mode in BlendMode::ALL {

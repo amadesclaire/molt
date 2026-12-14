@@ -44,11 +44,19 @@
 //! - A blend mode other than [`BlendMode::SrcOver`] wraps the draw in a
 //!   vello layer with that blend (see [`to_peniko_blend`]), clipped to the
 //!   shape's bounding box. Modes that change the destination where the
-//!   source is transparent (clear, src, src-in, dst-in, src-out, dst-atop)
-//!   are rewritten for single draws, because vello would apply them to the
-//!   whole tile around the shape; see `passes` in the source for the exact
-//!   rewrites and where they differ for translucent sources. A `SaveLayer`
-//!   uses the mode as it is, which matches Flutter's `saveLayer` inside
+//!   source is transparent (clear, src, src-in, dst-in, src-out, dst-atop,
+//!   modulate) are rewritten for single draws as one or two passes that
+//!   leave the destination alone outside the shape, because vello would
+//!   apply them to the whole tile around the shape. Clear, src and dst-in
+//!   are exact. Src-in, src-out and dst-atop draw the opaque source and
+//!   then scale by its alpha: exact for opaque sources and inside the shape
+//!   for translucent ones, off by at most a quarter of `1 - alpha` on
+//!   anti-aliased edges. Modulate does the same with multiply and is exact
+//!   over opaque and transparent backdrops; over a translucent backdrop its
+//!   color comes out too light (alpha stays exact). Images count as opaque
+//!   in these rewrites. See `passes` in the source for the formulas. A
+//!   `SaveLayer` uses the mode as it is (modulate as multiply, which only
+//!   matches where both are opaque), which matches Flutter's `saveLayer` inside
 //!   the layer's bounds (vello may also clear outside bounds in tiles the
 //!   bounds edge crosses). vello blends a layer with the content of the
 //!   enclosing layer, and a clip is a layer, so a blend inside a clip sees
@@ -58,9 +66,12 @@
 //!   [`Scene::draw_blurred_rounded_rect_in`], vello's only blur: exact for
 //!   rectangles, rounded rectangles with one circular radius, and circles.
 //!   Rounded rectangles with mixed or elliptical corners use the average
-//!   radius, ovals that are not circles become a blurred stadium (radius
-//!   half the shorter side), and paths, arcs and `DRRect`s become their
-//!   blurred bounding box. The blur is drawn with the paint color, or with
+//!   radius, and ovals that are not circles become a blurred stadium
+//!   (radius half the shorter side). A path that is a rectangle, rounded
+//!   rectangle or oval ([`Path::as_rect`], [`Path::as_rrect`],
+//!   [`Path::as_oval`]) and a full-turn arc are blurred as that shape.
+//!   Other paths, partial arcs and `DRRect`s become their blurred bounding
+//!   box. The blur is drawn with the paint color, or with
 //!   the average stop color of a gradient shader. Blurred strokes, lines,
 //!   glyphs and images are drawn sharp.
 //! - Glyph runs take the paint's brush (color with its alpha, or a
@@ -77,8 +88,13 @@
 //! - [`DrawOp::DrawPaint`] fills a rectangle far larger than any surface in
 //!   device space, so only the clips limit it. A gradient keeps its local
 //!   coordinates.
-//! - [`DrawOp::DrawShadow`] draws the blurred rectangles of
-//!   [`molt_paint::shadow_layers`].
+//! - [`DrawOp::DrawShadow`] draws each layer of
+//!   [`molt_paint::shadow_layers`] blurred in the path's shape when the path
+//!   is a rectangle, rounded rectangle or oval, with the same rules as a
+//!   blurred fill (circles and uniform radii exact, mixed radii averaged,
+//!   other ovals as a stadium), and as the blurred bounding box for any
+//!   other path. No cheap better fallback exists with vello's one blur
+//!   primitive: stacking translucent grown fills bands visibly.
 //! - [`Paint::anti_alias`] is ignored. vello always anti-aliases and cannot
 //!   turn it off per shape.
 
@@ -238,7 +254,9 @@ fn stroke_style(paint: &Paint, transform: kurbo::Affine) -> Stroke {
 /// separable and non-separable modes to [`Mix`] with [`Compose::SrcOver`].
 /// vello has no counterpart of Flutter's `modulate`, which multiplies alpha
 /// too: it maps to [`Mix::Multiply`], which matches it where both colors
-/// are opaque. [`BlendMode::Plus`] is [`Compose::Plus`].
+/// are opaque. This mapping is what a `SaveLayer` uses; single draws with
+/// `modulate` are drawn in two passes that are much closer (see the crate
+/// docs). [`BlendMode::Plus`] is [`Compose::Plus`].
 pub fn to_peniko_blend(mode: BlendMode) -> peniko::BlendMode {
     let compose = |c| peniko::BlendMode::new(Mix::Normal, c);
     let mix = |m| peniko::BlendMode::new(m, Compose::SrcOver);
@@ -549,6 +567,29 @@ impl BlurShape {
         }
     }
 
+    /// The blurred stand-in for `path`: its own shape when it is a
+    /// rectangle, rounded rectangle or oval (see [`Path::as_rect`]), and
+    /// its bounding box `bounds` otherwise.
+    fn path(path: &Path, bounds: kurbo::Rect) -> Self {
+        if let Some(rect) = path.as_rect() {
+            Self::rect(to_kurbo_rect(rect).abs())
+        } else if let Some(rrect) = path.as_rrect() {
+            Self::rrect(rrect)
+        } else if let Some(oval) = path.as_oval() {
+            Self::oval(to_kurbo_rect(oval))
+        } else {
+            Self::rect(bounds.abs())
+        }
+    }
+
+    /// The same shape moved by `offset`.
+    fn shift(self, offset: kurbo::Vec2) -> Self {
+        Self {
+            rect: self.rect + offset,
+            ..self
+        }
+    }
+
     /// The blurred stand-in for `rrect`: its average corner radius.
     fn rrect(rounded: RRect) -> Self {
         let bounds = to_kurbo_rect(rounded.rect).abs();
@@ -595,17 +636,38 @@ struct Pass {
 /// vello applies a layer's clip to the layer content only, then blends the
 /// result over the whole tile, so a mode that changes the destination
 /// where the source is transparent would also wipe out the backdrop next
-/// to the shape. Those modes are rewritten as modes that leave such pixels
-/// alone (`c` is the shape's coverage, `s` the source):
+/// to the shape. Those modes are rewritten as passes that each leave such
+/// pixels alone. Below `c` is the shape's coverage, `s` the source with
+/// alpha `sa`, `d` the destination with alpha `da` (colors premultiplied),
+/// and `o` the source made opaque (its color with alpha one):
 ///
-/// - clear: dst-out with an opaque source, `dst * (1 - c)`. Exact.
+/// - clear: dst-out with an opaque source, `d * (1 - c)`. Exact.
 /// - src: that, then plus with the source. Exact.
-/// - dst-in: dst-out with the source alpha inverted, `dst * (1 - c * (1 - sa))`.
-///   Exact for colors and gradients; images count as opaque.
-/// - src-in, src-out, dst-atop: src-atop, xor and dst-over, which agree
-///   with them wherever the source is opaque. Under a translucent source
-///   they keep `dst * c * (1 - sa)` of the destination that the true modes
-///   drop.
+/// - dst-in: dst-out with the source alpha inverted,
+///   `d * (1 - c * (1 - sa))`. Exact for colors and gradients; images
+///   count as opaque.
+/// - src-in, src-out, dst-atop and modulate: each of these is `sa` times
+///   the same mode applied to `o` (for example src-in is `s * da = sa *
+///   (o * da)`). So the draw is the mode's stand-in with `o` (src-atop,
+///   xor, dst-over and multiply composited src-atop, which agree with the
+///   modes for an opaque source and leave `d` alone where `c` is zero),
+///   followed by the dst-in pass above, which scales the result by `sa`
+///   inside the shape. The second pass is skipped for an opaque color.
+///   Exact for opaque sources, and inside the shape (`c` of 0 or 1) for
+///   translucent colors and gradients. On anti-aliased edges under a
+///   translucent source the result is off by `c * (1 - c) * (1 - sa) *
+///   (d - m)`, where `m` is the mode applied to `o`: at most a quarter of
+///   `1 - sa`. Images count as opaque: the image's own alpha is not
+///   separated from its color. Mask-blurred fills are all edge, so the
+///   edge error applies across the blur.
+/// - modulate's stand-in, multiply composited src-atop, gives
+///   `c * o * d + (1 - c) * d` over an opaque destination, the true
+///   modulate. Over a translucent destination (`0 < da < 1`) vello's
+///   multiply also mixes in the plain source color where the destination
+///   is see-through (the W3C `(1 - da) * o` term), which leaves the color
+///   too light, inside the shape, by `sa * da * (1 - da) * o * (1 - d /
+///   da)` per channel. The alpha is exact, and so is everything over a
+///   transparent destination.
 fn passes(paint: &Paint, source: &Source) -> Vec<Pass> {
     let normal = |blend: Option<peniko::BlendMode>| Pass {
         blend,
@@ -618,6 +680,51 @@ fn passes(paint: &Paint, source: &Source) -> Vec<Pass> {
         blur_color,
     };
     let opaque = peniko::Color::BLACK;
+    // `d * (1 - c * (1 - sa))`: dst-out with the source alpha inverted.
+    let scale_by_alpha = || {
+        let inverted = |c: peniko::Color| opaque.with_alpha(1.0 - c.components[3]);
+        let brush = match &source.brush {
+            Brush::Solid(c) => Brush::Solid(inverted(*c)),
+            Brush::Gradient(g) => {
+                let mut g = g.clone();
+                for stop in g.stops.iter_mut() {
+                    let alpha = stop.color.components[3];
+                    *stop = stop.with_alpha(1.0 - alpha);
+                }
+                Brush::Gradient(g)
+            }
+            Brush::Image(_) => Brush::Solid(inverted(peniko::Color::BLACK.with_alpha(paint.color.a))),
+        };
+        dst_out(brush, inverted(blur_color(paint)))
+    };
+    // The mode's stand-in with the source made opaque, then the scale by
+    // the source alpha unless that is one everywhere.
+    let opaque_then_alpha = |blend: peniko::BlendMode| {
+        let brush = match &source.brush {
+            Brush::Solid(c) => Brush::Solid(c.with_alpha(1.0)),
+            Brush::Gradient(g) => {
+                let mut g = g.clone();
+                for stop in g.stops.iter_mut() {
+                    *stop = stop.with_alpha(1.0);
+                }
+                Brush::Gradient(g)
+            }
+            Brush::Image(image) => {
+                let mut image = image.clone();
+                image.sampler.alpha = 1.0;
+                Brush::Image(image)
+            }
+        };
+        let mut passes = vec![Pass {
+            blend: Some(blend),
+            brush,
+            blur_color: blur_color(paint).with_alpha(1.0),
+        }];
+        if !is_opaque_color(&source.brush, paint) {
+            passes.push(scale_by_alpha());
+        }
+        passes
+    };
     match paint.blend_mode {
         BlendMode::SrcOver => vec![normal(None)],
         BlendMode::Clear => vec![dst_out(Brush::Solid(opaque), opaque)],
@@ -625,27 +732,22 @@ fn passes(paint: &Paint, source: &Source) -> Vec<Pass> {
             dst_out(Brush::Solid(opaque), opaque),
             normal(Some(Compose::Plus.into())),
         ],
-        BlendMode::DstIn => {
-            let inverted = |c: peniko::Color| opaque.with_alpha(1.0 - c.components[3]);
-            let brush = match &source.brush {
-                Brush::Solid(c) => Brush::Solid(inverted(*c)),
-                Brush::Gradient(g) => {
-                    let mut g = g.clone();
-                    for stop in g.stops.iter_mut() {
-                        let alpha = stop.color.components[3];
-                        *stop = stop.with_alpha(1.0 - alpha);
-                    }
-                    Brush::Gradient(g)
-                }
-                Brush::Image(_) => Brush::Solid(inverted(peniko::Color::BLACK.with_alpha(paint.color.a))),
-            };
-            vec![dst_out(brush, inverted(blur_color(paint)))]
-        }
-        BlendMode::SrcIn => vec![normal(Some(Compose::SrcAtop.into()))],
-        BlendMode::SrcOut => vec![normal(Some(Compose::Xor.into()))],
-        BlendMode::DstATop => vec![normal(Some(Compose::DestOver.into()))],
+        BlendMode::DstIn => vec![scale_by_alpha()],
+        BlendMode::SrcIn => opaque_then_alpha(Compose::SrcAtop.into()),
+        BlendMode::SrcOut => opaque_then_alpha(Compose::Xor.into()),
+        BlendMode::DstATop => opaque_then_alpha(Compose::DestOver.into()),
+        BlendMode::Modulate => opaque_then_alpha(peniko::BlendMode::new(Mix::Multiply, Compose::SrcAtop)),
         mode => vec![normal(Some(to_peniko_blend(mode)))],
     }
+}
+
+/// Whether `brush` is a solid color with alpha one, for which the alpha
+/// pass of [`passes`] changes nothing. A blurred fill uses the paint's
+/// color, so the paint color must be opaque too.
+fn is_opaque_color(brush: &Brush, paint: &Paint) -> bool {
+    matches!(brush, Brush::Solid(c) if c.components[3] >= 1.0)
+        && paint.shader.is_none()
+        && paint.color.a >= 1.0
 }
 
 /// [`draw_shape`] with an explicit source.
@@ -783,6 +885,17 @@ pub fn arc_path(rect: Rect, start_angle: f64, sweep_angle: f64, use_center: bool
         path.close_path();
     }
     path
+}
+
+/// The blurred stand-in for an arc of the ellipse inscribed in `rect`
+/// with outline `path`: the ellipse for a full turn (with or without the
+/// line to the center), the bounding box otherwise.
+fn arc_blur_shape(rect: Rect, sweep_angle: f64, path: &BezPath) -> BlurShape {
+    if sweep_angle.abs() >= TAU {
+        BlurShape::oval(to_kurbo_rect(rect))
+    } else {
+        BlurShape::rect(path.bounding_box())
+    }
 }
 
 /// The area between `outer` and `inner`, filled with the even-odd rule.
@@ -971,7 +1084,7 @@ impl SceneEncoder {
             }
             DrawOp::DrawPath { path, paint } => {
                 let bez = to_bez_path(path);
-                let blur = Some(BlurShape::rect(bez.bounding_box()));
+                let blur = Some(BlurShape::path(path, bez.bounding_box()));
                 let style = if paint.is_stroke() {
                     Style::Stroke
                 } else {
@@ -1000,7 +1113,7 @@ impl SceneEncoder {
                 paint,
             } => {
                 let path = arc_path(*rect, *start_angle, *sweep_angle, *use_center);
-                let blur = Some(BlurShape::rect(path.bounding_box()));
+                let blur = Some(arc_blur_shape(*rect, *sweep_angle, &path));
                 draw_shape(scene, transform, paint, &path, style_of(paint), blur);
             }
             DrawOp::DrawShadow {
@@ -1311,13 +1424,24 @@ fn draw_paint(scene: &mut Scene, transform: kurbo::Affine, paint: &Paint) {
 }
 
 /// Draws the blurred layers of the shadow of `path`, for `DrawShadow`.
+///
+/// Each layer is the path's shape (see [`BlurShape::path`]) moved to where
+/// [`shadow_layers`] puts the path's bounds.
 fn draw_shadow(scene: &mut Scene, transform: kurbo::Affine, path: &Path, color: Color, elevation: f64) {
     if path.is_empty() {
         return;
     }
-    for layer in shadow_layers(path.bounds(), color, elevation) {
-        let blur = BlurShape::rect(to_kurbo_rect(layer.rect).abs());
-        draw_blurred(scene, transform, blur, to_peniko_color(layer.color), layer.sigma);
+    let bounds = path.bounds();
+    let shape = BlurShape::path(path, to_kurbo_rect(bounds));
+    for layer in shadow_layers(bounds, color, elevation) {
+        let offset = kurbo::Vec2::new(layer.rect.left - bounds.left, layer.rect.top - bounds.top);
+        draw_blurred(
+            scene,
+            transform,
+            shape.shift(offset),
+            to_peniko_color(layer.color),
+            layer.sigma,
+        );
     }
 }
 

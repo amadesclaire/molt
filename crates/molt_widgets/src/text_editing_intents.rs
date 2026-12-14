@@ -18,7 +18,9 @@ use molt_text::{
 use crate::actions::{Actions, CallbackAction, Intent, Shortcuts, SingleActivator};
 use crate::clipboard::clipboard_of;
 use crate::context::{BuildCx, EventCx, StateHandle};
-use crate::editable_text::{EditableText, EditableTextState, Editing, SelectionChangedCause, edit, field_ref};
+use crate::editable_text::{
+    EditableText, EditableTextState, Editing, SelectionChangedCause, edit, field_ref,
+};
 use crate::keyboard::LogicalKey;
 use crate::platform::TargetPlatform;
 use crate::widget::{IntoWidget, StatelessWidget, Widget};
@@ -225,7 +227,10 @@ fn non_apple(s: Shortcuts) -> Shortcuts {
             (ArrowLeft, ArrowUp, Home)
         };
         s = s
-            .bind(key(del.clone()).control(), DeleteToNextWordBoundaryIntent { forward })
+            .bind(
+                key(del.clone()).control(),
+                DeleteToNextWordBoundaryIntent { forward },
+            )
             .bind(key(del).alt(), DeleteToLineBreakIntent { forward })
             .bind(
                 key(vertical.clone()).control().shift(),
@@ -326,7 +331,10 @@ fn apple(s: Shortcuts) -> Shortcuts {
                     collapse_selection: true,
                 },
             )
-            .bind(key(horizontal).meta().shift(), ExpandSelectionToLineBreakIntent { forward })
+            .bind(
+                key(horizontal).meta().shift(),
+                ExpandSelectionToLineBreakIntent { forward },
+            )
             .bind(
                 key(vertical.clone()).meta(),
                 ExtendSelectionToDocumentBoundaryIntent {
@@ -334,9 +342,15 @@ fn apple(s: Shortcuts) -> Shortcuts {
                     collapse_selection: true,
                 },
             )
-            .bind(key(vertical).meta().shift(), ExpandSelectionToDocumentBoundaryIntent { forward })
+            .bind(
+                key(vertical).meta().shift(),
+                ExpandSelectionToDocumentBoundaryIntent { forward },
+            )
             .bind(key(home.clone()), ScrollToDocumentBoundaryIntent { forward })
-            .bind(key(home).shift(), ExpandSelectionToDocumentBoundaryIntent { forward });
+            .bind(
+                key(home).shift(),
+                ExpandSelectionToDocumentBoundaryIntent { forward },
+            );
     }
     s.bind(ch("t").control(), TransposeCharactersIntent {})
         .bind(ch("x").meta(), CopySelectionTextIntent::CUT)
@@ -350,7 +364,11 @@ fn apple(s: Shortcuts) -> Shortcuts {
 /// The default editing shortcuts for `platform` around `child`.
 pub fn text_editing_shortcuts<M>(platform: TargetPlatform, child: impl IntoWidget<M>) -> Shortcuts {
     let s = Shortcuts::new(child).debug_label("DefaultTextEditingShortcuts");
-    if platform.is_apple() { apple(s) } else { non_apple(s) }
+    if platform.is_apple() {
+        apple(s)
+    } else {
+        non_apple(s)
+    }
 }
 
 /// The default editing shortcuts for the enclosing [`TargetPlatform`].
@@ -389,7 +407,11 @@ type Handle = StateHandle<EditableTextState>;
 fn collapse_toward(e: &mut Editing<'_>, forward: bool, collapse: bool) {
     let selection = e.editor.value.selection;
     if collapse && !selection.is_collapsed() {
-        let edge = if forward { selection.end() } else { selection.start() };
+        let edge = if forward {
+            selection.end()
+        } else {
+            selection.start()
+        };
         e.editor.set_selection(TextSelection::collapsed(edge));
     }
 }
@@ -441,7 +463,11 @@ fn move_page(e: &mut Editing<'_>, forward: bool, extend: bool) {
     let render: &RenderEditable = e.render;
     let selection = e.editor.value.selection;
     let caret = render.caret_rect_for(selection.extent_position());
-    let height = if e.size == Size::ZERO { render.preferred_line_height() } else { e.size.height };
+    let height = if e.size == Size::ZERO {
+        render.preferred_line_height()
+    } else {
+        e.size.height
+    };
     let dy = if forward { height } else { -height };
     let point = caret.center() + molt_core::Offset::new(0.0, dy);
     let target = if point.dy < 0.0 && !forward {
@@ -493,12 +519,19 @@ pub(crate) fn copy_selection(cx: &mut EventCx<'_>, handle: Handle, cut: bool) {
     if value.selection.is_collapsed() {
         return;
     }
-    let text = value.selection.clamped(&value.text).range().text_inside(&value.text).to_owned();
+    let text = value
+        .selection
+        .clamped(&value.text)
+        .range()
+        .text_inside(&value.text)
+        .to_owned();
     if clipboard_of(cx).set_text(&text).is_err() {
         return;
     }
     if cut {
-        edit(cx, handle, Some(SelectionChangedCause::Toolbar), true, |e| e.editor.delete_selection());
+        edit(cx, handle, Some(SelectionChangedCause::Toolbar), true, |e| {
+            e.editor.delete_selection();
+        });
     }
 }
 
@@ -511,7 +544,9 @@ pub(crate) fn paste(cx: &mut EventCx<'_>, handle: Handle) {
     let Ok(Some(text)) = clipboard_of(cx).get_text() else {
         return;
     };
-    edit(cx, handle, Some(SelectionChangedCause::Toolbar), true, |e| e.editor.insert_text(&text));
+    edit(cx, handle, Some(SelectionChangedCause::Toolbar), true, |e| {
+        e.editor.insert_text(&text);
+    });
 }
 
 fn scroll_to_document_boundary(cx: &mut EventCx<'_>, handle: Handle, forward: bool) {
@@ -537,7 +572,9 @@ fn on_edit<I: Intent + Copy>(
 ) -> Actions {
     actions.on(move |cx: &mut EventCx<'_>, intent: &I| {
         let intent = *intent;
-        edit(cx, handle, Some(SelectionChangedCause::Keyboard), format, |e| op(e, intent));
+        edit(cx, handle, Some(SelectionChangedCause::Keyboard), format, |e| {
+            op(e, intent);
+        });
     })
 }
 
@@ -575,29 +612,40 @@ fn deleting_actions(a: Actions, handle: Handle, read_only: bool) -> Actions {
 }
 
 fn moving_actions(a: Actions, handle: Handle) -> Actions {
-    let a = on_edit(a, handle, false, |e, i: ExtendSelectionByCharacterIntent| {
-        match (i.forward, i.collapse_selection) {
-            (true, collapse) => e.editor.move_right(e.render, !collapse),
-            (false, collapse) => e.editor.move_left(e.render, !collapse),
-        }
+    let a = on_edit(a, handle, false, |e, i: ExtendSelectionByCharacterIntent| match (
+        i.forward,
+        i.collapse_selection,
+    ) {
+        (true, collapse) => e.editor.move_right(e.render, !collapse),
+        (false, collapse) => e.editor.move_left(e.render, !collapse),
     });
-    let a = on_edit(a, handle, false, |e, i: ExtendSelectionToNextWordBoundaryIntent| {
-        collapse_toward(e, i.forward, i.collapse_selection);
-        if i.forward {
-            e.editor.move_word_forward(!i.collapse_selection);
-        } else {
-            e.editor.move_word_backward(!i.collapse_selection);
-        }
-    });
-    let a = on_edit(a, handle, false, |e, i: ExtendSelectionToNextWordBoundaryOrCaretLocationIntent| {
-        let mut probe = e.editor.clone();
-        if i.forward {
-            probe.move_word_forward(true);
-        } else {
-            probe.move_word_backward(true);
-        }
-        extend_or_stop_at_base(e, probe.value.selection.extent);
-    });
+    let a = on_edit(
+        a,
+        handle,
+        false,
+        |e, i: ExtendSelectionToNextWordBoundaryIntent| {
+            collapse_toward(e, i.forward, i.collapse_selection);
+            if i.forward {
+                e.editor.move_word_forward(!i.collapse_selection);
+            } else {
+                e.editor.move_word_backward(!i.collapse_selection);
+            }
+        },
+    );
+    let a = on_edit(
+        a,
+        handle,
+        false,
+        |e, i: ExtendSelectionToNextWordBoundaryOrCaretLocationIntent| {
+            let mut probe = e.editor.clone();
+            if i.forward {
+                probe.move_word_forward(true);
+            } else {
+                probe.move_word_backward(true);
+            }
+            extend_or_stop_at_base(e, probe.value.selection.extent);
+        },
+    );
     let a = on_edit(a, handle, false, |e, i: ExtendSelectionToLineBreakIntent| {
         collapse_toward(e, i.forward, i.collapse_selection);
         if i.forward {
@@ -622,42 +670,78 @@ fn moving_actions(a: Actions, handle: Handle) -> Actions {
         let expanded = e.editor.value.selection.expand_to(target, true);
         e.editor.set_selection(expanded);
     });
-    let a = on_edit(a, handle, false, |e, i: ExtendSelectionVerticallyToAdjacentLineIntent| {
-        if i.forward {
-            e.editor.move_down(e.render, !i.collapse_selection);
-        } else {
-            e.editor.move_up(e.render, !i.collapse_selection);
-        }
-    });
-    let a = on_edit(a, handle, false, |e, i: ExtendSelectionVerticallyToAdjacentPageIntent| {
-        move_page(e, i.forward, !i.collapse_selection);
-    });
-    let a = on_edit(a, handle, false, |e, i: ExtendSelectionToNextParagraphBoundaryIntent| {
-        collapse_toward(e, i.forward, i.collapse_selection);
-        move_paragraph(e, i.forward, !i.collapse_selection);
-    });
-    let a = on_edit(a, handle, false, |e, i: ExtendSelectionToNextParagraphBoundaryOrCaretLocationIntent| {
-        let selection = e.editor.value.selection;
-        let target = paragraph_target(&e.editor.value.text, selection.extent, i.forward);
-        extend_or_stop_at_base(e, target);
-    });
+    let a = on_edit(
+        a,
+        handle,
+        false,
+        |e, i: ExtendSelectionVerticallyToAdjacentLineIntent| {
+            if i.forward {
+                e.editor.move_down(e.render, !i.collapse_selection);
+            } else {
+                e.editor.move_up(e.render, !i.collapse_selection);
+            }
+        },
+    );
+    let a = on_edit(
+        a,
+        handle,
+        false,
+        |e, i: ExtendSelectionVerticallyToAdjacentPageIntent| {
+            move_page(e, i.forward, !i.collapse_selection);
+        },
+    );
+    let a = on_edit(
+        a,
+        handle,
+        false,
+        |e, i: ExtendSelectionToNextParagraphBoundaryIntent| {
+            collapse_toward(e, i.forward, i.collapse_selection);
+            move_paragraph(e, i.forward, !i.collapse_selection);
+        },
+    );
+    let a = on_edit(
+        a,
+        handle,
+        false,
+        |e, i: ExtendSelectionToNextParagraphBoundaryOrCaretLocationIntent| {
+            let selection = e.editor.value.selection;
+            let target = paragraph_target(&e.editor.value.text, selection.extent, i.forward);
+            extend_or_stop_at_base(e, target);
+        },
+    );
     document_actions(a, handle)
 }
 
 fn document_actions(a: Actions, handle: Handle) -> Actions {
-    let a = on_edit(a, handle, false, |e, i: ExtendSelectionToDocumentBoundaryIntent| {
-        if i.forward {
-            e.editor.move_to_document_end(!i.collapse_selection);
-        } else {
-            e.editor.move_to_document_start(!i.collapse_selection);
-        }
+    let a = on_edit(
+        a,
+        handle,
+        false,
+        |e, i: ExtendSelectionToDocumentBoundaryIntent| {
+            if i.forward {
+                e.editor.move_to_document_end(!i.collapse_selection);
+            } else {
+                e.editor.move_to_document_start(!i.collapse_selection);
+            }
+        },
+    );
+    let a = on_edit(
+        a,
+        handle,
+        false,
+        |e, i: ExpandSelectionToDocumentBoundaryIntent| {
+            let target = if i.forward { e.editor.value.text.len() } else { 0 };
+            let expanded = e
+                .editor
+                .value
+                .selection
+                .expand_to(TextPosition::new(target), true);
+            e.editor.set_selection(expanded);
+        },
+    );
+    let a = on_edit(a, handle, false, |e, _: SelectAllTextIntent| {
+        e.editor.select_all();
     });
-    let a = on_edit(a, handle, false, |e, i: ExpandSelectionToDocumentBoundaryIntent| {
-        let target = if i.forward { e.editor.value.text.len() } else { 0 };
-        let expanded = e.editor.value.selection.expand_to(TextPosition::new(target), true);
-        e.editor.set_selection(expanded);
-    });
-    let a = on_edit(a, handle, false, |e, _: SelectAllTextIntent| e.editor.select_all());
     a.on(move |cx: &mut EventCx<'_>, i: &ScrollToDocumentBoundaryIntent| {
         scroll_to_document_boundary(cx, handle, i.forward);
     })
@@ -674,7 +758,10 @@ fn clipboard_and_history_actions(a: Actions, handle: Handle, widget: &EditableTe
         })
         .enabled(can_copy),
     )
-    .action(CallbackAction::new(move |cx: &mut EventCx<'_>, _: &PasteTextIntent| paste(cx, handle)).enabled(editable))
+    .action(
+        CallbackAction::new(move |cx: &mut EventCx<'_>, _: &PasteTextIntent| paste(cx, handle))
+            .enabled(editable),
+    )
     .action(
         CallbackAction::new(move |cx: &mut EventCx<'_>, _: &UndoTextIntent| {
             let now = cx.owner().gesture_system().now();
@@ -697,7 +784,11 @@ fn clipboard_and_history_actions(a: Actions, handle: Handle, widget: &EditableTe
 }
 
 /// The actions of a field for every editing intent, around `child`.
-pub(crate) fn editing_actions<M>(handle: Handle, widget: &EditableText, child: impl IntoWidget<M>) -> Actions {
+pub(crate) fn editing_actions<M>(
+    handle: Handle,
+    widget: &EditableText,
+    child: impl IntoWidget<M>,
+) -> Actions {
     let a = Actions::new(child);
     let a = deleting_actions(a, handle, widget.read_only);
     let a = moving_actions(a, handle);

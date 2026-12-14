@@ -2,8 +2,8 @@
 //!
 //! Flutter's `drawShadow` asks Skia for a physically based shadow of an
 //! arbitrary path: an ambient shadow all around and a spot shadow cast by a
-//! light above the screen. molt approximates both with blurred rectangles,
-//! which every backend can draw:
+//! light above the screen. molt approximates both with blurred copies of
+//! the shape, placed by the path's bounds:
 //!
 //! - ambient: the path's bounds, unshifted, blurred with a sigma of
 //!   `elevation / 4`, in the shadow color with its alpha scaled by
@@ -11,12 +11,21 @@
 //! - spot: the path's bounds moved down by `elevation / 2`, blurred with a
 //!   sigma of `elevation / 2`, alpha scaled by [`SPOT_ALPHA`]
 //!
-//! Limits: the shadow follows the path's bounding box, not its outline, so
-//! a circle casts a soft square shadow (the blur hides much of that at
-//! larger elevations). The light does not move with the shape's position on
-//! screen, and an opaque occluder is not treated differently from a
-//! transparent one: the shadow is always drawn in full, which is what a
-//! transparent occluder needs and is hidden by an opaque one.
+//! Each layer's `rect` is where the path's bounds land. A backend draws the
+//! layer as the path's own shape moved by the same amount when the path is
+//! a rectangle, rounded rectangle or oval ([`Path::as_rect`],
+//! [`Path::as_rrect`], [`Path::as_oval`]), so a circle casts a round
+//! shadow. Any other path casts the shadow of its bounding box (the blur
+//! hides much of that at larger elevations).
+//!
+//! Limits: the light does not move with the shape's position on screen, and
+//! an opaque occluder is not treated differently from a transparent one:
+//! the shadow is always drawn in full, which is what a transparent occluder
+//! needs and is hidden by an opaque one.
+//!
+//! [`Path::as_rect`]: crate::Path::as_rect
+//! [`Path::as_rrect`]: crate::Path::as_rrect
+//! [`Path::as_oval`]: crate::Path::as_oval
 
 use molt_core::{Color, Offset, Rect};
 
@@ -26,10 +35,11 @@ pub const AMBIENT_ALPHA: f32 = 0.2;
 /// How much the spot shadow scales the shadow color's alpha.
 pub const SPOT_ALPHA: f32 = 0.3;
 
-/// One blurred rectangle of a shadow.
+/// One blurred layer of a shadow, placed by the bounds of the shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShadowLayer {
-    /// The rectangle before blurring, in local coordinates.
+    /// Where the shape's bounds land before blurring, in local
+    /// coordinates.
     pub rect: Rect,
     /// The color it is drawn with.
     pub color: Color,

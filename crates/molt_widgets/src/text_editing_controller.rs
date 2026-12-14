@@ -88,12 +88,18 @@ impl BuildOwner {
         &mut self,
         controller: TextEditingController,
     ) -> Option<&mut ControllerEntry> {
-        self.render.service_mut::<TextEditingRegistry>()?.controllers.get_mut(controller.0)
+        self.render
+            .service_mut::<TextEditingRegistry>()?
+            .controllers
+            .get_mut(controller.0)
     }
 
     /// Marks the dependents of `controller` dirty and returns its
     /// listeners, after a change.
-    pub(crate) fn controller_changed(&mut self, controller: TextEditingController) -> Vec<ControllerListener> {
+    pub(crate) fn controller_changed(
+        &mut self,
+        controller: TextEditingController,
+    ) -> Vec<ControllerListener> {
         let Some(entry) = self.controller_entry(controller) else {
             return Vec::new();
         };
@@ -127,7 +133,10 @@ impl BuildOwner {
             None => Vec::new(),
         };
         for id in reveal {
-            let target = self.render.object::<RenderEditable>(id).map(RenderEditable::scroll_offset_to_reveal_caret);
+            let target = self
+                .render
+                .object::<RenderEditable>(id)
+                .map(RenderEditable::scroll_offset_to_reveal_caret);
             if let Some(target) = target {
                 RenderEditable::set_scroll_offset_in(&mut self.render, id, target);
             }
@@ -143,7 +152,9 @@ impl BuildOwner {
         let Some(registry) = self.render.service_mut::<TextEditingRegistry>() else {
             return;
         };
-        registry.controllers.retain(|_, entry| entry.creator != Some(element));
+        registry
+            .controllers
+            .retain(|_, entry| entry.creator != Some(element));
         for entry in registry.controllers.values_mut() {
             entry.dependents.retain(|&e| e != element);
         }
@@ -190,27 +201,40 @@ impl TextEditingController {
 
     /// The whole value. Empty for a disposed controller.
     pub fn value(self, cx: &impl OwnerContext) -> TextEditingValue {
-        owner_of(cx).controller_entry(self).map(|e| e.editor.value.clone()).unwrap_or_default()
+        owner_of(cx)
+            .controller_entry(self)
+            .map(|e| e.editor.value.clone())
+            .unwrap_or_default()
     }
 
     /// The text.
     pub fn text(self, cx: &impl OwnerContext) -> String {
-        owner_of(cx).controller_entry(self).map(|e| e.editor.value.text.clone()).unwrap_or_default()
+        owner_of(cx)
+            .controller_entry(self)
+            .map(|e| e.editor.value.text.clone())
+            .unwrap_or_default()
     }
 
     /// The selection.
     pub fn selection(self, cx: &impl OwnerContext) -> TextSelection {
-        owner_of(cx).controller_entry(self).map(|e| e.editor.value.selection).unwrap_or_default()
+        owner_of(cx)
+            .controller_entry(self)
+            .map(|e| e.editor.value.selection)
+            .unwrap_or_default()
     }
 
     /// Whether the undo history has a step to undo.
     pub fn can_undo(self, cx: &impl OwnerContext) -> bool {
-        owner_of(cx).controller_entry(self).is_some_and(|e| e.editor.history.can_undo())
+        owner_of(cx)
+            .controller_entry(self)
+            .is_some_and(|e| e.editor.history.can_undo())
     }
 
     /// Whether the undo history has a step to redo.
     pub fn can_redo(self, cx: &impl OwnerContext) -> bool {
-        owner_of(cx).controller_entry(self).is_some_and(|e| e.editor.history.can_redo())
+        owner_of(cx)
+            .controller_entry(self)
+            .is_some_and(|e| e.editor.history.can_redo())
     }
 
     /// Replaces the value (clamped to the text), rebuilds the fields showing

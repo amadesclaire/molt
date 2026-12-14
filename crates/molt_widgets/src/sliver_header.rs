@@ -7,14 +7,16 @@ use std::rc::Rc;
 
 use molt_core::EdgeInsets;
 use molt_render::{
-    PersistentHeaderMode, RenderSliverIgnorePointer, RenderSliverOffstage, RenderSliverOpacity,
-    RenderSliverPersistentHeader,
+    Dirty, PersistentHeaderMode, RenderSliverIgnorePointer, RenderSliverOffstage, RenderSliverOpacity,
+    RenderSliverPersistentHeader, RenderViewport,
 };
 
 use crate::context::{BuildCx, owner_of_mut};
 use crate::element::ElementId;
+use crate::key::Key;
 use crate::media_query::MediaQuery;
 use crate::owner::BuildOwner;
+use crate::scroll_view::CustomScrollView;
 use crate::sliver::{SliverPadding, SliverToBoxAdapter};
 use crate::widget::{
     Children, IntoWidget, RenderMut, RenderObjectWidget, State, StatefulWidget, StatelessWidget, Widget,
@@ -401,5 +403,46 @@ impl StatelessWidget for SliverSafeArea {
         let padding = MediaQuery::maybe_of(cx).map_or(EdgeInsets::ZERO, |d| d.padding);
         let insets = crate::safe_area::safe_insets(padding, self.minimum, self.sides);
         SliverPadding::new(insets, self.sliver.clone()).into_widget()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Viewport center.
+
+/// After the build, points the viewport being built at the sliver keyed
+/// `center` (or back at its first sliver).
+pub(crate) fn schedule_viewport_center(cx: &mut BuildCx<'_>, center: Option<Key>) {
+    let viewport = cx.element();
+    let owner = owner_of_mut(cx);
+    owner.add_post_build_callback(move |cx| {
+        let owner = cx.owner_mut();
+        let Some(viewport_render) = owner.render_object_of(viewport) else {
+            return;
+        };
+        let target = center.and_then(|key| {
+            owner
+                .children(viewport)
+                .into_iter()
+                .find(|&e| owner.widget(e).and_then(Widget::key) == Some(&key))
+                .and_then(|e| owner.render_object_of(e))
+        });
+        owner.render.update_with::<RenderViewport>(viewport_render, |v| {
+            if v.center == target {
+                Dirty::None
+            } else {
+                v.center = target;
+                Dirty::Layout
+            }
+        });
+    });
+}
+
+impl CustomScrollView {
+    /// Sets the key of the sliver at scroll offset zero. Flutter's
+    /// `center`.
+    #[must_use]
+    pub fn center(mut self, key: impl Into<Key>) -> Self {
+        self.center = Some(key.into());
+        self
     }
 }

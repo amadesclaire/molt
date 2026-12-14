@@ -29,6 +29,7 @@ pub fn safe_insets(padding: EdgeInsets, minimum: EdgeInsets, sides: [bool; 4]) -
 /// padding it used from the child's media query. Flutter's `SafeArea`
 /// (without `maintainBottomViewPadding`).
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)] // Flutter's four side flags.
 pub struct SafeArea {
     /// Pad the left side.
     pub left: bool,
@@ -59,6 +60,7 @@ impl SafeArea {
 
     /// Sets which sides are padded.
     #[must_use]
+    #[allow(clippy::fn_params_excessive_bools)] // Flutter's four side flags.
     pub fn sides(mut self, left: bool, top: bool, right: bool, bottom: bool) -> Self {
         self.left = left;
         self.top = top;
@@ -145,13 +147,13 @@ impl CustomPainter for PlaceholderPainter {
         let rect = Rect::from_origin_size(Offset::ZERO, size);
         canvas.draw_rect(rect, &paint);
         canvas.draw_line(
-            Offset::new(rect.right(), rect.top()),
-            Offset::new(rect.left(), rect.bottom()),
+            Offset::new(rect.right, rect.top),
+            Offset::new(rect.left, rect.bottom),
             &paint,
         );
         canvas.draw_line(
-            Offset::new(rect.left(), rect.top()),
-            Offset::new(rect.right(), rect.bottom()),
+            Offset::new(rect.left, rect.top),
+            Offset::new(rect.right, rect.bottom),
             &paint,
         );
     }

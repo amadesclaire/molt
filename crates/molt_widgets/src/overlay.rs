@@ -249,7 +249,7 @@ impl OverlayHandle {
         self.element
     }
 
-    fn update<R>(&self, cx: &mut impl OwnerContext, f: impl FnOnce(&mut OverlayState) -> R) -> Option<R> {
+    fn update<R>(self, cx: &mut impl OwnerContext, f: impl FnOnce(&mut OverlayState) -> R) -> Option<R> {
         let owner = owner_of_mut(cx);
         let result = owner.with_state_mut::<OverlayState, _>(self.element, f)?;
         owner.mark_needs_build(self.element);
@@ -601,7 +601,7 @@ impl OverlayPortalController {
             .is_some_and(|p| p.showing)
     }
 
-    fn set(&self, cx: &mut impl OwnerContext, showing: bool) {
+    fn set(self, cx: &mut impl OwnerContext, showing: bool) {
         let owner = owner_of_mut(cx);
         let portal = owner.hooks.portals.entry(self.0).or_default();
         if portal.showing == showing {

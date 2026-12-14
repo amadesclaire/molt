@@ -32,6 +32,7 @@
 
 mod actions;
 mod animated;
+mod animated_size;
 mod basic;
 mod builder;
 mod clipboard;
@@ -48,6 +49,7 @@ mod geometry;
 mod gesture_detector;
 mod hooks;
 mod input;
+mod keep_alive;
 mod key;
 mod keyboard;
 mod layout_builder;
@@ -61,12 +63,14 @@ mod page_view;
 mod pages;
 mod platform;
 mod routes;
+mod safe_area;
 mod scroll_view;
 mod scrollable;
 mod scrollbar;
 mod selectable_text;
 mod semantics;
 mod sliver;
+mod sliver_header;
 pub mod testing;
 mod text;
 mod text_editing_controller;
@@ -98,6 +102,10 @@ pub use basic::{
     DecoratedBox, Expanded, Flex, Flexible, LimitedBox, Opacity, Padding, Positioned, RepaintBoundary, Row,
     SizedBox, Spacer, Stack, Transform,
 };
+pub use animated_size::{
+    AnimatedCrossFade, AnimatedCrossFadeState, AnimatedSize, AnimatedSizeState, AnimatedSizeWidgetState,
+    AnimatedSwitcher, AnimatedSwitcherState, CrossFadeState, RenderAnimatedSize, SwitcherTransitionBuilder,
+};
 pub use builder::{Builder, StatefulBuilder, StatefulBuilderFn, StatefulBuilderState};
 pub use clipboard::{Clipboard, ClipboardError, ClipboardService, MemoryClipboard};
 pub use composited::{CompositedTransformFollower, CompositedTransformTarget, LayerLink};
@@ -121,6 +129,7 @@ pub use focus::{FocusHandle, FocusId, KeyEventCallback, UnfocusDisposition};
 pub use focus_widgets::{Focus, FocusScope, FocusState, FocusTraversalGroup};
 pub use gesture_detector::{GestureCallback, GestureDetector, RawGestureDetector, RecognizerFactory};
 pub use input::{GestureHandler, PointerEventCallback};
+pub use keep_alive::{AutomaticKeepAlive, AutomaticKeepAliveState, KeepAlive, KeepAliveNotification};
 pub use key::{GlobalKey, Key, UniqueKey, ValueKey};
 pub use keyboard::{
     HardwareKeyboard, KeyEvent, KeyEventKind, KeyEventResult, LogicalKey, Modifiers, PhysicalKey,
@@ -164,6 +173,7 @@ pub use routes::{
     DEFAULT_DIALOG_BARRIER_COLOR, MENU_SCREEN_PADDING, MENU_VERTICAL_PADDING, ModalBarrier, PopupMenuLayout,
     PopupRoute, RawDialogRoute, RelativeRect, show_general_dialog,
 };
+pub use safe_area::{PLACEHOLDER_COLOR, Placeholder, PrimaryScrollController, SafeArea, safe_insets};
 pub use scroll_view::{CustomScrollView, GridView, ListView, ScrollView, SingleChildScrollView};
 pub use scrollable::{
     SCROLL_ACTION_DURATION, SCROLL_LINE_INCREMENT, SCROLL_PAGE_FACTOR, ScrollBehavior, ScrollConfiguration,
@@ -177,6 +187,10 @@ pub use sliver::{
     FindChildIndexCallback, LazySliverState, SemanticIndexCallback, SliverChildBuilder,
     SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate, SliverFillRemaining,
     SliverFillViewport, SliverFixedExtentList, SliverGrid, SliverList, SliverPadding, SliverToBoxAdapter,
+};
+pub use sliver_header::{
+    SliverIgnorePointer, SliverOffstage, SliverOpacity, SliverPersistentHeader, SliverPersistentHeaderDelegate,
+    SliverPersistentHeaderState, SliverSafeArea, SliverVisibility,
 };
 pub use text::{
     AlignDirectional, DefaultTextStyle, DefaultTextStyleData, Directionality, MergeDefaultTextStyle,

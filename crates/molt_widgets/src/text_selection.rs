@@ -30,7 +30,9 @@ use molt_text::{
 };
 
 use crate::context::{EventCx, StateHandle};
-use crate::editable_text::{EditableText, EditableTextState, Editing, SelectionChangedCause, edit, field_ref};
+use crate::editable_text::{
+    EditableText, EditableTextState, Editing, SelectionChangedCause, edit, field_ref,
+};
 use crate::gesture_detector::{RawGestureDetector, RecognizerFactory};
 use crate::listener::{Listener, MouseRegion};
 use crate::platform::TargetPlatform;
@@ -88,7 +90,11 @@ impl PointerTracking {
 /// Wraps the field's render object widget in its pointer handling: the
 /// I-beam cursor, mouse selection on raw pointer events, and tap and long
 /// press recognizers for touch.
-pub(crate) fn wrap_gestures(handle: StateHandle<EditableTextState>, widget: &EditableText, leaf: Widget) -> Widget {
+pub(crate) fn wrap_gestures(
+    handle: StateHandle<EditableTextState>,
+    widget: &EditableText,
+    leaf: Widget,
+) -> Widget {
     let mouse = MouseRegion::new().cursor(widget.mouse_cursor).child(leaf);
     if !widget.enabled {
         return mouse.into_widget();
@@ -127,7 +133,10 @@ pub(crate) fn wrap_gestures(handle: StateHandle<EditableTextState>, widget: &Edi
             _ => false,
         },
     );
-    let detector = RawGestureDetector::new().recognizer(tap).recognizer(long_press).child(mouse);
+    let detector = RawGestureDetector::new()
+        .recognizer(tap)
+        .recognizer(long_press)
+        .child(mouse);
     Listener::new()
         .on_pointer_down(move |cx, event| mouse_down(cx, handle, event))
         .on_pointer_move(move |cx, event| mouse_move(cx, handle, event))
@@ -140,8 +149,11 @@ pub(crate) fn wrap_gestures(handle: StateHandle<EditableTextState>, widget: &Edi
 /// The text position under a global point, and the render object.
 fn position_at(cx: &EventCx<'_>, id: RenderId, global: Offset) -> Option<TextPosition> {
     let tree = &cx.owner().render;
-    let local = crate::geometry::local_to_global(tree, id, true).inverse()?.transform_point(global);
-    tree.object::<RenderEditable>(id).map(|r| r.position_for_point(local))
+    let local = crate::geometry::local_to_global(tree, id, true)
+        .inverse()?
+        .transform_point(global);
+    tree.object::<RenderEditable>(id)
+        .map(|r| r.position_for_point(local))
 }
 
 fn request_focus(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>) {
@@ -156,7 +168,10 @@ fn platform_of(cx: &EventCx<'_>, handle: StateHandle<EditableTextState>) -> Targ
     let owner = cx.owner();
     let mut current = Some(handle.element());
     while let Some(e) = current {
-        if let Some(p) = owner.widget(e).and_then(|w| w.downcast_ref::<crate::platform::DefaultTargetPlatform>()) {
+        if let Some(p) = owner
+            .widget(e)
+            .and_then(|w| w.downcast_ref::<crate::platform::DefaultTargetPlatform>())
+        {
             return p.platform;
         }
         current = owner.parent(e);
@@ -166,7 +181,12 @@ fn platform_of(cx: &EventCx<'_>, handle: StateHandle<EditableTextState>) -> Targ
 
 /// The range a multi-tap of `count` selects around `offset`, and the drag
 /// unit that follows it.
-fn tap_range(e: &Editing<'_>, platform: TargetPlatform, count: u32, offset: usize) -> (usize, usize, DragUnit) {
+fn tap_range(
+    e: &Editing<'_>,
+    platform: TargetPlatform,
+    count: u32,
+    offset: usize,
+) -> (usize, usize, DragUnit) {
     let text = &e.editor.value.text;
     match count {
         1 => (offset, offset, DragUnit::Character),
@@ -203,7 +223,13 @@ fn line_range(e: &Editing<'_>, platform: TargetPlatform, offset: usize) -> (usiz
 
 /// Selects from the anchor range `(start, end)` to the unit around
 /// `offset`, keeping the far end of the anchor as base.
-fn extend_by_unit(e: &mut Editing<'_>, platform: TargetPlatform, unit: DragUnit, anchor: (usize, usize), offset: usize) {
+fn extend_by_unit(
+    e: &mut Editing<'_>,
+    platform: TargetPlatform,
+    unit: DragUnit,
+    anchor: (usize, usize),
+    offset: usize,
+) {
     let (start, end) = match unit {
         DragUnit::Character => (offset, offset),
         DragUnit::Word => word_range(&e.editor.value.text, e.editor.obscured, offset),
@@ -220,7 +246,9 @@ fn extend_by_unit(e: &mut Editing<'_>, platform: TargetPlatform, unit: DragUnit,
 }
 
 fn mouse_down(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, event: &PointerEvent) {
-    if event.device != PointerDeviceKind::Mouse || !event.buttons.contains(molt_gestures::PointerButtons::PRIMARY) {
+    if event.device != PointerDeviceKind::Mouse
+        || !event.buttons.contains(molt_gestures::PointerButtons::PRIMARY)
+    {
         return;
     }
     let Some(field) = field_ref(cx.owner(), handle) else {
@@ -240,18 +268,21 @@ fn mouse_down(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, even
     let held = cx.owner().hardware_keyboard().modifiers();
     let count = cx
         .owner_mut()
-        .with_state_mut::<EditableTextState, _>(handle.element(), |s| s.pointer.count(event.position, event.time_stamp))
+        .with_state_mut::<EditableTextState, _>(handle.element(), |s| {
+            s.pointer.count(event.position, event.time_stamp)
+        })
         .unwrap_or(1);
     let mut drag = None;
-    let cause = match count {
-        1 => SelectionChangedCause::Tap,
-        2 => SelectionChangedCause::DoubleTap,
-        _ => SelectionChangedCause::Tap,
+    let cause = if count == 2 {
+        SelectionChangedCause::DoubleTap
+    } else {
+        SelectionChangedCause::Tap
     };
     edit(cx, handle, Some(cause), false, |e| {
         if held.shift() && count == 1 {
             let base = e.editor.value.selection.base;
-            e.editor.set_selection(TextSelection::new(base, position.offset).with_affinity(position.affinity));
+            e.editor
+                .set_selection(TextSelection::new(base, position.offset).with_affinity(position.affinity));
             drag = Some((DragUnit::Character, base, base));
             return;
         }
@@ -265,9 +296,10 @@ fn mouse_down(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, even
         drag = Some((unit, start, end));
     });
     if let Some((unit, start, end)) = drag {
-        cx.owner_mut().with_state_mut::<EditableTextState, _>(handle.element(), |s| {
-            s.pointer.drag = Some((event.pointer, unit, start, end));
-        });
+        cx.owner_mut()
+            .with_state_mut::<EditableTextState, _>(handle.element(), |s| {
+                s.pointer.drag = Some((event.pointer, unit, start, end));
+            });
     }
 }
 
@@ -295,11 +327,12 @@ fn mouse_move(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, even
 }
 
 fn mouse_up(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, event: &PointerEvent) {
-    cx.owner_mut().with_state_mut::<EditableTextState, _>(handle.element(), |s| {
-        if s.pointer.drag.is_some_and(|d| d.0 == event.pointer) {
-            s.pointer.drag = None;
-        }
-    });
+    cx.owner_mut()
+        .with_state_mut::<EditableTextState, _>(handle.element(), |s| {
+            if s.pointer.drag.is_some_and(|d| d.0 == event.pointer) {
+                s.pointer.drag = None;
+            }
+        });
 }
 
 /// A touch tap (on up): word edge, word or line by tap count.
@@ -374,12 +407,14 @@ fn long_press(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, glob
         return;
     };
     let element = handle.element();
-    let origin = cx.owner_mut().with_state_mut::<EditableTextState, _>(element, |s| {
-        if start {
-            s.pointer.long_press_origin = Some(position.offset);
-        }
-        s.pointer.long_press_origin
-    });
+    let origin = cx
+        .owner_mut()
+        .with_state_mut::<EditableTextState, _>(element, |s| {
+            if start {
+                s.pointer.long_press_origin = Some(position.offset);
+            }
+            s.pointer.long_press_origin
+        });
     let origin = origin.flatten().unwrap_or(position.offset);
     let platform = platform_of(cx, handle);
     edit(cx, handle, Some(SelectionChangedCause::LongPress), false, |e| {

@@ -73,7 +73,8 @@ pub enum SelectionChangedCause {
 
 /// `on_selection_changed`: the new selection and its cause (`None` for
 /// input method changes).
-pub type SelectionChangedCallback = Rc<dyn Fn(&mut EventCx<'_>, TextSelection, Option<SelectionChangedCause>)>;
+pub type SelectionChangedCallback =
+    Rc<dyn Fn(&mut EventCx<'_>, TextSelection, Option<SelectionChangedCause>)>;
 
 /// A basic text input field. Flutter's `EditableText`.
 ///
@@ -434,7 +435,10 @@ impl fmt::Debug for EditableTextState {
 impl EditableTextState {
     /// The controller in use.
     pub fn controller(&self) -> Option<TextEditingController> {
-        self.widget.as_ref().and_then(|w| w.controller).or(self.own_controller)
+        self.widget
+            .as_ref()
+            .and_then(|w| w.controller)
+            .or(self.own_controller)
     }
 
     /// The focus node in use.
@@ -484,12 +488,14 @@ impl State<EditableText> for EditableTextState {
         self.ensure_own(new, cx);
         if let Some(connection) = self.connection {
             let configuration = new.input_configuration();
-            owner_of_mut(cx).text_input().set_configuration(connection, configuration);
+            owner_of_mut(cx)
+                .text_input()
+                .set_configuration(connection, configuration);
         }
     }
 
     fn on_tick(&mut self, widget: &EditableText, cx: &mut BuildCx<'_>, elapsed: Duration) {
-        let on = (elapsed.as_millis() / CURSOR_BLINK_HALF_PERIOD.as_millis()) % 2 == 0;
+        let on = (elapsed.as_millis() / CURSOR_BLINK_HALF_PERIOD.as_millis()).is_multiple_of(2);
         if on == self.cursor_on {
             return;
         }
@@ -554,10 +560,18 @@ impl EditableTextState {
         }
     }
 
-    fn leaf(&self, widget: &EditableText, cx: &mut BuildCx<'_>, value: &TextEditingValue, focused: bool) -> Widget {
+    fn leaf(
+        &self,
+        widget: &EditableText,
+        cx: &mut BuildCx<'_>,
+        value: &TextEditingValue,
+        focused: bool,
+    ) -> Widget {
         let style = DefaultTextStyle::of(cx).style.merge(&widget.style);
         let direction = widget.text_direction.unwrap_or_else(|| Directionality::of(cx));
-        let scale = widget.text_scale_factor.unwrap_or_else(|| MediaQuery::text_scale_factor_of(cx));
+        let scale = widget
+            .text_scale_factor
+            .unwrap_or_else(|| MediaQuery::text_scale_factor_of(cx));
         let mut config = EditableConfig::new(value.text.clone())
             .with_style(style)
             .with_text_align(widget.text_align)
@@ -710,7 +724,9 @@ pub(crate) fn restart_blink(owner: &mut BuildOwner, handle: StateHandle<Editable
         owner.start_ticker(element);
     }
     let show = owner
-        .with_state::<EditableTextState, _>(element, |s| s.widget.as_ref().is_some_and(EditableText::effective_show_cursor))
+        .with_state::<EditableTextState, _>(element, |s| {
+            s.widget.as_ref().is_some_and(EditableText::effective_show_cursor)
+        })
         .unwrap_or(false);
     if let Some(id) = owner.render_object_for(&key) {
         RenderEditable::set_show_cursor_in(&mut owner.render, id, show);
@@ -753,7 +769,12 @@ fn handle_key_event(
     let Some(field) = field_ref(cx.owner(), handle) else {
         return KeyEventResult::Ignored;
     };
-    if field.controller.value(cx).composing.is_some_and(|c| !c.is_collapsed()) {
+    if field
+        .controller
+        .value(cx)
+        .composing
+        .is_some_and(|c| !c.is_collapsed())
+    {
         // The input method owns the keys while it composes.
         return if event.logical.is_modifier() {
             KeyEventResult::Ignored
@@ -787,7 +808,11 @@ fn handle_key_event(
             if field.widget.read_only {
                 return KeyEventResult::Ignored;
             }
-            if cx.owner_mut().text_input().accept_insertion(InsertionSource::Key, text) {
+            if cx
+                .owner_mut()
+                .text_input()
+                .accept_insertion(InsertionSource::Key, text)
+            {
                 let text = text.to_owned();
                 edit(cx, handle, Some(SelectionChangedCause::Keyboard), true, |e| {
                     e.editor.insert_text(&text);
@@ -806,7 +831,11 @@ fn handle_key_event(
 
 /// The input method's action, or Enter on a single line field. Flutter's
 /// `performAction` and `_finalizeEditing`.
-pub(crate) fn perform_action(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, action: TextInputAction) {
+pub(crate) fn perform_action(
+    cx: &mut EventCx<'_>,
+    handle: StateHandle<EditableTextState>,
+    action: TextInputAction,
+) {
     let Some(field) = field_ref(cx.owner(), handle) else {
         return;
     };
@@ -859,7 +888,8 @@ fn focus_changed(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, f
     let owner = cx.owner_mut();
     let element = field.element;
     if focused {
-        let client: TextInputClient = Rc::new(move |cx: &mut EventCx<'_>, event| input_event(cx, handle, event));
+        let client: TextInputClient =
+            Rc::new(move |cx: &mut EventCx<'_>, event| input_event(cx, handle, event));
         let input = owner.text_input();
         let connection = input.attach_with(Some(element), field.widget.input_configuration(), client);
         input.set_editable(connection, field.render);
@@ -875,7 +905,9 @@ fn focus_changed(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, f
             owner.request_caret_reveal(id);
         }
     } else {
-        let connection = owner.with_state_mut::<EditableTextState, _>(element, |s| s.connection.take()).flatten();
+        let connection = owner
+            .with_state_mut::<EditableTextState, _>(element, |s| s.connection.take())
+            .flatten();
         if let Some(connection) = connection {
             owner.text_input().detach(connection);
         }
@@ -939,7 +971,11 @@ fn input_event(cx: &mut EventCx<'_>, handle: StateHandle<EditableTextState>, eve
 // ---------------------------------------------------------------------------
 // Semantics.
 
-fn semantics_properties(widget: &EditableText, value: &TextEditingValue, focused: bool) -> SemanticsProperties {
+fn semantics_properties(
+    widget: &EditableText,
+    value: &TextEditingValue,
+    focused: bool,
+) -> SemanticsProperties {
     let mut properties = SemanticsProperties {
         text_field: Some(true),
         focusable: Some(widget.enabled),
@@ -984,6 +1020,9 @@ fn semantics_properties(widget: &EditableText, value: &TextEditingValue, focused
     properties
 }
 
+/// An editing operation without captures.
+type EditOp = fn(&mut Editing<'_>);
+
 fn semantics_handlers(handle: StateHandle<EditableTextState>) -> SemanticsHandlers {
     let mut handlers = SemanticsHandlers::default();
     let focus: Callback = Rc::new(move |cx: &mut EventCx<'_>| {
@@ -993,11 +1032,19 @@ fn semantics_handlers(handle: StateHandle<EditableTextState>) -> SemanticsHandle
     });
     handlers.push(SemanticsAction::Tap, Rc::clone(&focus));
     handlers.push(SemanticsAction::Focus, focus);
-    let moves: [(SemanticsAction, fn(&mut Editing<'_>)); 4] = [
-        (SemanticsAction::MoveCursorBackwardByCharacter, |e| e.editor.move_backward(false)),
-        (SemanticsAction::MoveCursorForwardByCharacter, |e| e.editor.move_forward(false)),
-        (SemanticsAction::MoveCursorBackwardByWord, |e| e.editor.move_word_backward(false)),
-        (SemanticsAction::MoveCursorForwardByWord, |e| e.editor.move_word_forward(false)),
+    let moves: [(SemanticsAction, EditOp); 4] = [
+        (SemanticsAction::MoveCursorBackwardByCharacter, |e| {
+            e.editor.move_backward(false);
+        }),
+        (SemanticsAction::MoveCursorForwardByCharacter, |e| {
+            e.editor.move_forward(false);
+        }),
+        (SemanticsAction::MoveCursorBackwardByWord, |e| {
+            e.editor.move_word_backward(false);
+        }),
+        (SemanticsAction::MoveCursorForwardByWord, |e| {
+            e.editor.move_word_forward(false);
+        }),
     ];
     for (action, op) in moves {
         handlers.push(

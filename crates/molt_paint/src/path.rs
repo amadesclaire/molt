@@ -48,6 +48,16 @@ pub enum PathEl {
     Close,
 }
 
+/// The simple shape a [`Path`] was built as, if any. See [`Path::as_rect`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shape {
+    Rect(Rect),
+    /// With the radii as drawn: negatives cleared and scaled to fit.
+    RRect(RRect),
+    /// The ellipse inscribed in the rectangle.
+    Oval(Rect),
+}
+
 /// A 2D vector path.
 ///
 /// Mirrors Flutter's `Path`. Stored as a flat list of [`PathEl`]s. Every
@@ -57,10 +67,25 @@ pub enum PathEl {
 ///
 /// The [`fill_type`](Self::fill_type) says which points are inside. It is
 /// [`PathFillType::NonZero`] unless set otherwise.
-#[derive(Clone, Debug, Default, PartialEq)]
+///
+/// A path made by one [`add_rect`](Self::add_rect),
+/// [`add_rrect`](Self::add_rrect), [`add_oval`](Self::add_oval) or
+/// [`add_circle`](Self::add_circle) on an empty path, with nothing added
+/// after it, remembers that shape: see [`as_rect`](Self::as_rect),
+/// [`as_rrect`](Self::as_rrect) and [`as_oval`](Self::as_oval), which
+/// backends use to draw blurs and shadows of the exact shape. Equality
+/// compares the elements and fill type only.
+#[derive(Clone, Debug, Default)]
 pub struct Path {
     elements: Vec<PathEl>,
     fill_type: PathFillType,
+    shape: Option<Shape>,
+}
+
+impl PartialEq for Path {
+    fn eq(&self, other: &Self) -> bool {
+        self.elements == other.elements && self.fill_type == other.fill_type
+    }
 }
 
 impl Path {
@@ -69,7 +94,52 @@ impl Path {
         Self {
             elements: Vec::new(),
             fill_type: PathFillType::NonZero,
+            shape: None,
         }
+    }
+
+    /// The rectangle this path is, when it was built by a single
+    /// [`add_rect`](Self::add_rect) (or [`add_rrect`](Self::add_rrect) of
+    /// a rounded rectangle with no rounded corners) on an empty path, with
+    /// nothing added since. Like Skia's `isRect`, but by construction: a
+    /// rectangle drawn with [`line_to`](Self::line_to) is not recognized.
+    pub fn as_rect(&self) -> Option<Rect> {
+        match self.shape {
+            Some(Shape::Rect(rect)) => Some(rect),
+            _ => None,
+        }
+    }
+
+    /// The rounded rectangle this path is, when it was built by a single
+    /// [`add_rrect`](Self::add_rrect) with some rounded corner on an empty
+    /// path, with nothing added since.
+    ///
+    /// The radii are the ones drawn: negative and half-zero corners are
+    /// square, and radii too large for the sides are scaled down together.
+    /// A rounded rectangle without rounded corners gives
+    /// [`as_rect`](Self::as_rect) instead.
+    pub fn as_rrect(&self) -> Option<RRect> {
+        match self.shape {
+            Some(Shape::RRect(rrect)) => Some(rrect),
+            _ => None,
+        }
+    }
+
+    /// The rectangle whose inscribed ellipse this path is, when it was
+    /// built by a single [`add_oval`](Self::add_oval) or
+    /// [`add_circle`](Self::add_circle) on an empty path, with nothing
+    /// added since.
+    pub fn as_oval(&self) -> Option<Rect> {
+        match self.shape {
+            Some(Shape::Oval(rect)) => Some(rect),
+            _ => None,
+        }
+    }
+
+    /// Records `shape` when the path was empty before it was added, and
+    /// forgets any shape otherwise.
+    fn record(&mut self, was_empty: bool, shape: Shape) {
+        self.shape = was_empty.then_some(shape);
     }
 
     /// Which points are inside the path. [`PathFillType::NonZero`] by
@@ -103,6 +173,7 @@ impl Path {
 
     /// Starts a new subpath at `point`.
     pub fn move_to(&mut self, point: Offset) -> &mut Self {
+        self.shape = None;
         self.elements.push(PathEl::MoveTo(point));
         self
     }
@@ -110,6 +181,7 @@ impl Path {
     /// Adds a straight line from the current point to `point`.
     pub fn line_to(&mut self, point: Offset) -> &mut Self {
         self.ensure_subpath();
+        self.shape = None;
         self.elements.push(PathEl::LineTo(point));
         self
     }
@@ -117,6 +189,7 @@ impl Path {
     /// Adds a quadratic Bezier curve from the current point to `end`.
     pub fn quad_to(&mut self, control: Offset, end: Offset) -> &mut Self {
         self.ensure_subpath();
+        self.shape = None;
         self.elements.push(PathEl::QuadTo(control, end));
         self
     }
@@ -124,6 +197,7 @@ impl Path {
     /// Adds a cubic Bezier curve from the current point to `end`.
     pub fn cubic_to(&mut self, control1: Offset, control2: Offset, end: Offset) -> &mut Self {
         self.ensure_subpath();
+        self.shape = None;
         self.elements.push(PathEl::CubicTo(control1, control2, end));
         self
     }
@@ -131,6 +205,7 @@ impl Path {
     /// Closes the current subpath. Does nothing when there is no open subpath.
     pub fn close(&mut self) -> &mut Self {
         if matches!(self.elements.last(), Some(el) if *el != PathEl::Close) {
+            self.shape = None;
             self.elements.push(PathEl::Close);
         }
         self
@@ -138,11 +213,20 @@ impl Path {
 
     /// Adds `rect` as a closed subpath, clockwise from the top-left corner.
     pub fn add_rect(&mut self, rect: Rect) -> &mut Self {
+        let was_empty = self.is_empty();
         self.move_to(rect.top_left())
             .line_to(Offset::new(rect.right, rect.top))
             .line_to(rect.bottom_right())
             .line_to(Offset::new(rect.left, rect.bottom))
-            .close()
+            .close();
+        self.record(was_empty, Shape::Rect(rect));
+        self
+    }
+
+    /// Adds the circle around `center` with `radius` as a closed subpath:
+    /// [`add_oval`](Self::add_oval) of the square around it.
+    pub fn add_circle(&mut self, center: Offset, radius: f64) -> &mut Self {
+        self.add_oval(Rect::from_center(center, 2.0 * radius, 2.0 * radius))
     }
 
     /// Adds the ellipse inscribed in `rect` as a closed subpath.
@@ -150,6 +234,7 @@ impl Path {
     /// The subpath starts at the middle of the right edge and runs clockwise
     /// (on a y-down screen) through four cubic Bezier quarter arcs.
     pub fn add_oval(&mut self, rect: Rect) -> &mut Self {
+        let was_empty = self.is_empty();
         let c = rect.center();
         let rx = rect.width() / 2.0;
         let ry = rect.height() / 2.0;
@@ -161,7 +246,9 @@ impl Path {
             .cubic_to(p(-kx, ry), p(-rx, ky), p(-rx, 0.0))
             .cubic_to(p(-rx, -ky), p(-kx, -ry), p(0.0, -ry))
             .cubic_to(p(kx, -ry), p(rx, -ky), p(rx, 0.0))
-            .close()
+            .close();
+        self.record(was_empty, Shape::Oval(rect));
+        self
     }
 
     /// Adds `rrect` as a closed subpath.
@@ -176,6 +263,7 @@ impl Path {
         if rrect.is_rect() {
             return self.add_rect(rrect.rect);
         }
+        let was_empty = self.is_empty();
         let r = rrect.rect;
         let [tl, tr, br, bl] = fitted_radii(rrect);
 
@@ -212,7 +300,12 @@ impl Path {
                 Offset::new(r.left + tl.x, r.top),
             );
         }
-        self.close()
+        self.close();
+        self.record(
+            was_empty,
+            Shape::RRect(RRect::from_rect_and_corners(r, tl, tr, br, bl)),
+        );
+        self
     }
 
     /// Adds an arc of the ellipse inscribed in `rect` as a new open subpath,
@@ -260,7 +353,9 @@ impl Path {
     }
 
     /// A copy of the path with every point and control point mapped by
-    /// `transform`, Flutter's `Path.transform`. The fill type is kept.
+    /// `transform`, Flutter's `Path.transform`. The fill type is kept, and
+    /// so is a recognized shape (see [`as_rect`](Self::as_rect)) when the
+    /// transform only translates and scales by positive factors.
     #[must_use]
     pub fn transform(&self, transform: &Affine) -> Self {
         let map = |p: Offset| transform.transform_point(p);
@@ -278,6 +373,7 @@ impl Path {
         Self {
             elements,
             fill_type: self.fill_type,
+            shape: self.shape.and_then(|shape| map_shape(shape, transform)),
         }
     }
 
@@ -580,6 +676,35 @@ fn line_winding(a: Offset, b: Offset, point: Offset) -> i32 {
         return -1;
     }
     0
+}
+
+/// `shape` mapped by `transform`, or `None` unless the transform only
+/// translates and scales by positive factors, which keeps every corner
+/// where it was.
+fn map_shape(shape: Shape, transform: &Affine) -> Option<Shape> {
+    let [a, b, c, d, _, _] = transform.coeffs();
+    if !(b == 0.0 && c == 0.0 && a > 0.0 && d > 0.0) {
+        return None;
+    }
+    let map = |rect: Rect| {
+        let (tl, br) = (
+            transform.transform_point(rect.top_left()),
+            transform.transform_point(rect.bottom_right()),
+        );
+        Rect::from_ltrb(tl.dx, tl.dy, br.dx, br.dy)
+    };
+    let radius = |r: Radius| Radius::elliptical(r.x * a, r.y * d);
+    Some(match shape {
+        Shape::Rect(rect) => Shape::Rect(map(rect)),
+        Shape::Oval(rect) => Shape::Oval(map(rect)),
+        Shape::RRect(rrect) => Shape::RRect(RRect::from_rect_and_corners(
+            map(rrect.rect),
+            radius(rrect.top_left),
+            radius(rrect.top_right),
+            radius(rrect.bottom_right),
+            radius(rrect.bottom_left),
+        )),
+    })
 }
 
 /// The corner radii of `rrect` in the order top-left, top-right,
@@ -1092,5 +1217,105 @@ mod tests {
         assert_eq!(els[1], PathEl::LineTo(pt(20.0, 0.0)));
         assert_eq!(end_point(els[2]), Some(pt(40.0, 20.0)));
         assert_eq!(p.bounds(), rect);
+    }
+
+    #[test]
+    fn simple_shapes_are_recognized() {
+        let rect = Rect::from_ltrb(10.0, 20.0, 110.0, 70.0);
+        let mut r = Path::new();
+        r.add_rect(rect);
+        assert_eq!(r.as_rect(), Some(rect));
+        assert_eq!((r.as_rrect(), r.as_oval()), (None, None));
+
+        let mut o = Path::new();
+        o.add_oval(rect);
+        assert_eq!(o.as_oval(), Some(rect));
+        assert_eq!((o.as_rect(), o.as_rrect()), (None, None));
+
+        let mut c = Path::new();
+        c.add_circle(pt(50.0, 50.0), 20.0);
+        assert_eq!(c.as_oval(), Some(Rect::from_ltrb(30.0, 30.0, 70.0, 70.0)));
+
+        let rounded = RRect::from_rect_and_radius(rect, Radius::circular(8.0));
+        let mut rr = Path::new();
+        rr.add_rrect(rounded);
+        assert_eq!(rr.as_rrect(), Some(rounded));
+        assert_eq!((rr.as_rect(), rr.as_oval()), (None, None));
+
+        // Radii come back as drawn: negatives cleared, scaled to fit.
+        let mut big = Path::new();
+        big.add_rrect(RRect::from_rect_and_corners(
+            rect,
+            Radius::circular(60.0),
+            Radius::circular(60.0),
+            Radius::circular(-3.0),
+            Radius::elliptical(4.0, 0.0),
+        ));
+        let drawn = big.as_rrect().unwrap_or_default();
+        assert_eq!(drawn.top_left, Radius::circular(50.0));
+        assert_eq!(drawn.top_right, Radius::circular(50.0));
+        assert_eq!(drawn.bottom_right, Radius::ZERO);
+        assert_eq!(drawn.bottom_left, Radius::ZERO);
+
+        // A rounded rectangle without rounded corners is a rectangle.
+        let mut square = Path::new();
+        square.add_rrect(RRect::from(rect));
+        assert_eq!(square.as_rect(), Some(rect));
+        assert_eq!(square.as_rrect(), None);
+    }
+
+    #[test]
+    fn shapes_are_forgotten_when_more_is_added() {
+        let rect = Rect::from_ltrb(0.0, 0.0, 10.0, 10.0);
+        let mut two = Path::new();
+        two.add_rect(rect).add_rect(rect.shift(pt(20.0, 0.0)));
+        assert_eq!(two.as_rect(), None);
+
+        let mut after = Path::new();
+        after.add_oval(rect).line_to(pt(30.0, 30.0));
+        assert_eq!(after.as_oval(), None);
+
+        let mut moved = Path::new();
+        moved.add_rect(rect).move_to(pt(5.0, 5.0));
+        assert_eq!(moved.as_rect(), None);
+
+        let mut prefix = Path::new();
+        prefix.move_to(pt(1.0, 1.0)).add_oval(rect);
+        assert_eq!(prefix.as_oval(), None);
+
+        let mut arc = Path::new();
+        arc.add_arc(rect, 0.0, TAU);
+        assert_eq!((arc.as_rect(), arc.as_rrect(), arc.as_oval()), (None, None, None));
+
+        // A hand-drawn rectangle is the same path but not recognized.
+        let hand = polygon(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]);
+        let mut built = Path::new();
+        built.add_rect(rect);
+        assert_eq!(hand, built);
+        assert_eq!(hand.as_rect(), None);
+
+        // An extra close and a fill type change keep the shape.
+        built.close().set_fill_type(PathFillType::EvenOdd);
+        assert_eq!(built.as_rect(), Some(rect));
+    }
+
+    #[test]
+    fn transform_keeps_shapes_under_scale_and_translate() {
+        let rounded = RRect::from_rect_and_corners(
+            Rect::from_ltrb(0.0, 0.0, 40.0, 20.0),
+            Radius::circular(4.0),
+            Radius::ZERO,
+            Radius::elliptical(2.0, 3.0),
+            Radius::ZERO,
+        );
+        let mut p = Path::new();
+        p.add_rrect(rounded);
+        let t = Affine::translate(pt(5.0, 6.0)) * Affine::scale(2.0, 3.0);
+        let mapped = p.transform(&t).as_rrect().unwrap_or_default();
+        assert_eq!(mapped.rect, Rect::from_ltrb(5.0, 6.0, 85.0, 66.0));
+        assert_eq!(mapped.top_left, Radius::elliptical(8.0, 12.0));
+        assert_eq!(mapped.bottom_right, Radius::elliptical(4.0, 9.0));
+        assert_eq!(p.transform(&Affine::rotate(0.3)).as_rrect(), None);
+        assert_eq!(p.transform(&Affine::scale(-1.0, 1.0)).as_rrect(), None);
     }
 }

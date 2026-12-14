@@ -516,7 +516,6 @@ impl NavigatorState {
     /// Creates the entry for `route` and its overlay entries (returned, not
     /// inserted).
     fn new_entry(
-        &mut self,
         ncx: &mut NavCx<'_>,
         route: Rc<dyn Route>,
         on_result: Option<RouteResultCallback>,
@@ -586,7 +585,7 @@ impl NavigatorState {
 
     fn push(&mut self, ncx: &mut NavCx<'_>, route: Rc<dyn Route>, on_result: Option<RouteResultCallback>) -> RouteId {
         let previous = self.top_active().map(|i| self.entries[i].reference());
-        let (entry, overlay_entries) = self.new_entry(ncx, route, on_result, true);
+        let (entry, overlay_entries) = Self::new_entry(ncx, route, on_result, true);
         let id = entry.id;
         let reference = entry.reference();
         ncx.focus_after_build(entry.focus);
@@ -645,7 +644,7 @@ impl NavigatorState {
             return self.push(ncx, route, on_result);
         };
         let old = self.entries[old_index].reference();
-        let (entry, overlay_entries) = self.new_entry(ncx, route, on_result, true);
+        let (entry, overlay_entries) = Self::new_entry(ncx, route, on_result, true);
         let id = entry.id;
         let reference = entry.reference();
         ncx.focus_after_build(entry.focus);
@@ -810,13 +809,19 @@ impl State<Navigator> for NavigatorState {
         };
         let mut last_focus = None;
         for route in routes {
-            let (entry, overlay_entries) = self.new_entry(&mut ncx, route, None, false);
+            let (entry, overlay_entries) = Self::new_entry(&mut ncx, route, None, false);
+            let previous = self.entries.last().map(RouteEntry::reference);
+            let reference = entry.reference();
+            ncx.notify(move |o, cx| o.did_push(cx, &reference, previous.as_ref()));
             last_focus = Some(entry.focus);
             self.entries.push(entry);
             self.initial_overlay.extend(overlay_entries);
         }
         if let Some(focus) = last_focus {
             ncx.focus_after_build(focus);
+        }
+        for effect in std::mem::take(&mut ncx.effects) {
+            ncx.owner.add_post_build_callback(effect);
         }
     }
 
@@ -864,11 +869,11 @@ impl NavigatorHandle {
         self.element
     }
 
-    fn run<R>(&self, cx: &mut impl OwnerContext, f: impl FnOnce(&mut NavigatorState, &mut NavCx<'_>) -> R) -> Option<R> {
+    fn run<R>(self, cx: &mut impl OwnerContext, f: impl FnOnce(&mut NavigatorState, &mut NavCx<'_>) -> R) -> Option<R> {
         with_navigator(owner_of_mut(cx), self.element, f)
     }
 
-    fn read<R>(&self, cx: &impl OwnerContext, f: impl FnOnce(&NavigatorState) -> R) -> Option<R> {
+    fn read<R>(self, cx: &impl OwnerContext, f: impl FnOnce(&NavigatorState) -> R) -> Option<R> {
         owner_of(cx).with_state::<NavigatorState, _>(self.element, f)
     }
 
@@ -906,7 +911,7 @@ impl NavigatorHandle {
         self.push_rc(cx, route, on_result)
     }
 
-    fn resolve(&self, cx: &impl OwnerContext, name: &str, arguments: Option<Rc<dyn Any>>) -> Option<Rc<dyn Route>> {
+    fn resolve(self, cx: &impl OwnerContext, name: &str, arguments: Option<Rc<dyn Any>>) -> Option<Rc<dyn Route>> {
         let navigator = owner_of(cx).widget(self.element)?.downcast_ref::<Navigator>()?;
         let settings = RouteSettings {
             name: Some(name.to_owned()),
@@ -1063,7 +1068,7 @@ impl NavigatorHandle {
     }
 
     /// The scope element of the top active route.
-    fn current_scope(&self, cx: &impl OwnerContext) -> Option<ElementId> {
+    fn current_scope(self, cx: &impl OwnerContext) -> Option<ElementId> {
         let scope = self
             .read(cx, |s| s.top_active().map(|i| s.entries[i].scope))
             .flatten()?;

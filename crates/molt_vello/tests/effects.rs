@@ -528,6 +528,149 @@ fn draw_shadow_under_shape() {
     assert_golden!("effects/draw_shadow", rgba, SIZE, SIZE);
 }
 
+#[test]
+fn draw_shadow_shapes_at_elevations() {
+    // Rows: a circle, a stadium and a card. Columns: elevations 1, 3, 6
+    // and 12. Each shape is drawn white over its shadow.
+    let rgba = render_with(|c| {
+        c.draw_rect(
+            Rect::from_ltwh(0.0, 0.0, 200.0, 200.0),
+            &Paint::fill(Color::from_rgba8(235, 235, 235, 255)),
+        );
+        for (row, y) in [28.0, 92.0, 156.0].into_iter().enumerate() {
+            for (col, elevation) in [1.0, 3.0, 6.0, 12.0].into_iter().enumerate() {
+                let x = 25.0 + 50.0 * f64::from(u8::try_from(col).unwrap());
+                let center = Offset::new(x, y);
+                let mut path = Path::new();
+                match row {
+                    0 => path.add_circle(center, 14.0),
+                    1 => path.add_rrect(RRect::from_rect_and_radius(
+                        Rect::from_center(center, 36.0, 18.0),
+                        Radius::circular(9.0),
+                    )),
+                    _ => path.add_rrect(RRect::from_rect_and_radius(
+                        Rect::from_center(center, 34.0, 26.0),
+                        Radius::circular(4.0),
+                    )),
+                };
+                c.draw_shadow(&path, Color::BLACK, elevation, false);
+                c.draw_path(&path, &Paint::fill(Color::WHITE));
+            }
+        }
+    });
+    assert_golden!("effects/draw_shadow_shapes", rgba, SIZE, SIZE);
+}
+
+/// The circle the shadow checks use: centered, radius 60.
+fn shadow_circle() -> Path {
+    let mut path = Path::new();
+    path.add_circle(Offset::new(100.0, 90.0), 60.0);
+    path
+}
+
+#[test]
+fn circle_shadow_is_round_and_symmetric() {
+    for elevation in [2.0, 6.0] {
+        let rgba = render_with(|c| c.draw_shadow(&shadow_circle(), Color::BLACK, elevation, false));
+        // The corners of the bounding box are 25 px outside the circle,
+        // far beyond the blur: no shadow there.
+        for (x, y) in [(41, 31), (158, 31), (41, 149), (158, 149)] {
+            assert_eq!(
+                pixel(&rgba, x, y),
+                [255, 255, 255, 255],
+                "{elevation} at {x}, {y}"
+            );
+        }
+        // Just below the circle the spot shadow shows.
+        let below = pixel(&rgba, 100, 151);
+        assert!(below[0] < 245, "{elevation}: {below:?}");
+        // Left and right mirror each other: pixel 40 + k mirrors 159 - k.
+        for y in [60, 90, 120, 145] {
+            for k in [0, 5, 10, 20] {
+                let (a, b) = (pixel(&rgba, 40 + k, y), pixel(&rgba, 159 - k, y));
+                assert!(a[0].abs_diff(b[0]) <= 1, "{elevation} y {y}: {a:?} vs {b:?}");
+            }
+        }
+    }
+}
+
+/// Draws the layers of `shadow_layers` by hand as mask-blurred shapes, the
+/// exact result `draw_shadow` should give for simple shapes.
+fn shadow_by_hand(c: &mut Canvas, bounds: Rect, elevation: f64, draw: impl Fn(&mut Canvas, Rect, &Paint)) {
+    for layer in molt_paint::shadow_layers(bounds, Color::BLACK, elevation) {
+        draw(
+            c,
+            layer.rect,
+            &Paint::fill(layer.color).with_mask_blur(layer.sigma),
+        );
+    }
+}
+
+#[test]
+fn simple_path_shadows_use_the_exact_shape() {
+    let rect = Rect::from_ltwh(40.0, 40.0, 120.0, 90.0);
+    let rounded = RRect::from_rect_and_radius(rect, Radius::circular(20.0));
+    let mut rrect_path = Path::new();
+    rrect_path.add_rrect(rounded);
+    let shadow = render_with(|c| c.draw_shadow(&rrect_path, Color::BLACK, 6.0, false));
+    let by_hand = render_with(|c| {
+        shadow_by_hand(c, rect, 6.0, |c, r, p| {
+            c.draw_rrect(RRect::from_rect_and_radius(r, Radius::circular(20.0)), p);
+        });
+    });
+    assert_eq!(shadow, by_hand);
+    // Square corners would darken the corner of the bounds.
+    assert_eq!(pixel(&shadow, 41, 41), [255, 255, 255, 255]);
+
+    let circle = render_with(|c| c.draw_shadow(&shadow_circle(), Color::BLACK, 6.0, false));
+    let circle_by_hand = render_with(|c| {
+        shadow_by_hand(c, shadow_circle().bounds(), 6.0, |c, r, p| {
+            c.draw_circle(r.center(), r.width() / 2.0, p);
+        });
+    });
+    assert_eq!(circle, circle_by_hand);
+
+    // A path that is not a simple shape casts the shadow of its bounds.
+    let mut triangle = Path::new();
+    triangle
+        .move_to(Offset::new(40.0, 130.0))
+        .line_to(Offset::new(100.0, 40.0))
+        .line_to(Offset::new(160.0, 130.0))
+        .close();
+    let general = render_with(|c| c.draw_shadow(&triangle, Color::BLACK, 6.0, false));
+    let boxed = render_with(|c| shadow_by_hand(c, rect, 6.0, Canvas::draw_rect));
+    assert_eq!(general, boxed);
+}
+
+#[test]
+fn blurred_oval_path_is_the_oval() {
+    let oval = Rect::from_ltwh(40.0, 60.0, 120.0, 80.0);
+    let mut path = Path::new();
+    path.add_oval(oval);
+    let paint = Paint::fill(Color::BLACK).with_mask_blur(4.0);
+    let rgba = render_with(|c| c.draw_path(&path, &paint));
+    assert_eq!(rgba, render_with(|c| c.draw_oval(oval, &paint)));
+    // So is a full-turn arc.
+    let arc = render_with(|c| c.draw_arc(oval, 0.0, std::f64::consts::TAU, true, &paint));
+    assert_eq!(rgba, arc);
+    // The oval covers pixels 40..=159 and 60..=139: mirrored pixels match.
+    for k in [-8, -2, 0, 4, 20] {
+        let (lo, hi) = (u32::try_from(40 + k).unwrap(), u32::try_from(159 - k).unwrap());
+        let (a, b) = (pixel(&rgba, lo, 100), pixel(&rgba, hi, 100));
+        assert!(a[0].abs_diff(b[0]) <= 1, "x {lo} {a:?} vs {hi} {b:?}");
+        let (lo, hi) = (u32::try_from(60 + k).unwrap(), u32::try_from(139 - k).unwrap());
+        let (a, b) = (pixel(&rgba, 100, lo), pixel(&rgba, 100, hi));
+        assert!(a[0].abs_diff(b[0]) <= 1, "y {lo} {a:?} vs {hi} {b:?}");
+    }
+    // A blurred circle given as a path leaves the corners of its bounds
+    // clear, where a blurred bounding box would not.
+    let mut circle = Path::new();
+    circle.add_circle(Offset::new(100.0, 100.0), 50.0);
+    let rgba = render_with(|c| c.draw_path(&circle, &Paint::fill(Color::BLACK).with_mask_blur(3.0)));
+    assert_eq!(pixel(&rgba, 53, 53), [255, 255, 255, 255]);
+    assert_eq!(pixel(&rgba, 100, 100), [0, 0, 0, 255]);
+}
+
 // Extra canvas ops.
 
 #[test]
@@ -784,5 +927,117 @@ fn destructive_modes_leave_pixels_next_to_the_shape_alone() {
             _ => BACK_A.to_rgba8(),
         };
         assert_eq!(pixel(&rgba, 100, 100), expected, "{mode:?} inside");
+    }
+}
+
+// Blend modes over see-through backdrops and with translucent sources.
+
+/// Replaces the surface with `backdrop` (it may be translucent), draws a
+/// rectangle of `source` with `mode` from 50 to 150 on both axes, and
+/// returns the pixel in the middle.
+fn blend_over(backdrop: Color, source: Color, mode: BlendMode) -> [u8; 4] {
+    let rgba = render_with(|c| {
+        let all = Rect::from_ltwh(0.0, 0.0, 200.0, 200.0);
+        c.draw_rect(all, &Paint::fill(backdrop).with_blend_mode(BlendMode::Src));
+        c.draw_rect(
+            Rect::from_ltwh(50.0, 50.0, 100.0, 100.0),
+            &Paint::fill(source).with_blend_mode(mode),
+        );
+    });
+    // Next to the shape, in tiles its edge crosses, nothing changes.
+    let untouched = pixel(&rgba, 47, 100);
+    let want = backdrop.to_rgba8();
+    let close = |a: [u8; 4], b: [u8; 4]| {
+        a[3].abs_diff(b[3]) <= 1 && (b[3] == 0 || a.iter().zip(b).all(|(&x, y)| x.abs_diff(y) <= 1))
+    };
+    assert!(
+        close(untouched, want),
+        "{mode:?} beside: {untouched:?} vs {want:?}"
+    );
+    pixel(&rgba, 100, 100)
+}
+
+/// Straight sRGB channels in `0..=1`.
+fn channels(color: Color) -> [f64; 4] {
+    color.to_rgba8().map(|v| f64::from(v) / 255.0)
+}
+
+/// Checks `actual` against straight-alpha `[r, g, b, a]` in `0..=1`
+/// within `tolerance` per channel. The color is not checked where the
+/// expected alpha is zero.
+fn assert_straight(actual: [u8; 4], expected: [f64; 4], tolerance: u8, what: &str) {
+    let want = expected.map(|v| {
+        // In 0..=255 after the clamp.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let byte = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        byte
+    });
+    let count = if want[3] == 0 { 3..4 } else { 0..4 };
+    let ok = count
+        .into_iter()
+        .all(|i| actual[i].abs_diff(want[i]) <= tolerance);
+    assert!(ok, "{what}: got {actual:?}, expected {want:?}");
+}
+
+/// Backdrops: transparent, translucent and opaque.
+const BACKDROPS: [f32; 3] = [0.0, 0.7, 1.0];
+
+#[test]
+fn modulate_multiplies_color_and_alpha() {
+    // Flutter's modulate: premultiplied source times destination, so the
+    // straight color is the product and so is the alpha.
+    for source_alpha in [1.0, 0.6] {
+        for backdrop_alpha in BACKDROPS {
+            let source = SOURCE.with_alpha(source_alpha);
+            let backdrop = BACK_A.with_alpha(backdrop_alpha);
+            let got = blend_over(backdrop, source, BlendMode::Modulate);
+            let (s, d) = (channels(source), channels(backdrop));
+            let alpha = s[3] * d[3];
+            let what = format!("source alpha {source_alpha}, backdrop alpha {backdrop_alpha}");
+            if backdrop_alpha == 0.7 {
+                // Over a translucent backdrop the alpha is exact and the
+                // color is lighter by the documented `(1 - da)` share of
+                // the plain source color: straight `s * (1 - da + da * d)`.
+                let color = |i: usize| s[i] * (1.0 - d[3] + d[3] * d[i]);
+                assert_straight(got, [color(0), color(1), color(2), alpha], 3, &what);
+            } else {
+                let color = |i: usize| s[i] * d[i];
+                assert_straight(got, [color(0), color(1), color(2), alpha], 3, &what);
+            }
+        }
+    }
+}
+
+#[test]
+fn src_in_src_out_dst_atop_with_translucent_sources() {
+    for source_alpha in [1.0, 0.6, 0.0] {
+        for backdrop_alpha in BACKDROPS {
+            let source = SOURCE.with_alpha(source_alpha);
+            let backdrop = BACK_A.with_alpha(backdrop_alpha);
+            let (s, d) = (channels(source), channels(backdrop));
+            let (sa, da) = (s[3], d[3]);
+            let what =
+                |mode| format!("{mode:?}, source alpha {source_alpha}, backdrop alpha {backdrop_alpha}");
+            // src-in: `s * da`.
+            let got = blend_over(backdrop, source, BlendMode::SrcIn);
+            assert_straight(got, [s[0], s[1], s[2], sa * da], 3, &what(BlendMode::SrcIn));
+            // src-out: `s * (1 - da)`.
+            let got = blend_over(backdrop, source, BlendMode::SrcOut);
+            assert_straight(
+                got,
+                [s[0], s[1], s[2], sa * (1.0 - da)],
+                3,
+                &what(BlendMode::SrcOut),
+            );
+            // dst-atop: `d * sa + s * (1 - da)`, with alpha `sa`.
+            let got = blend_over(backdrop, source, BlendMode::DstATop);
+            let color = |i: usize| da * d[i] + (1.0 - da) * s[i];
+            assert_straight(
+                got,
+                [color(0), color(1), color(2), sa],
+                3,
+                &what(BlendMode::DstATop),
+            );
+        }
     }
 }

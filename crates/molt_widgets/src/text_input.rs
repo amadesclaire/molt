@@ -18,7 +18,7 @@
 //! text, and a commit of the same text). The rule here, see
 //! [`TextInput`]: a key press inserts its text when nothing is composing,
 //! no control or meta modifier is held (control together with alt, as
-//! AltGr sends on Windows, still types) and the text has no control
+//! `AltGr` sends on Windows, still types) and the text has no control
 //! characters. While a field composes (a non-empty preedit), key presses
 //! go to the input method only: the field swallows them. An insertion from
 //! one source that repeats the text of the insertion just made by the other
@@ -32,7 +32,7 @@ use std::rc::Rc;
 use molt_core::Rect;
 use molt_text::{RenderEditable, TextEditingDelta};
 
-use crate::context::{EventCx, OwnerContext, owner_of, owner_of_mut};
+use crate::context::EventCx;
 use crate::element::ElementId;
 use crate::owner::BuildOwner;
 
@@ -236,7 +236,10 @@ impl TextInput {
     }
 
     /// Attaches `client`, replacing any other, and marks the state active.
-    pub fn attach(&mut self, client: impl Fn(&mut EventCx<'_>, TextInputEvent) + 'static) -> TextInputConnection {
+    pub fn attach(
+        &mut self,
+        client: impl Fn(&mut EventCx<'_>, TextInputEvent) + 'static,
+    ) -> TextInputConnection {
         self.attach_with(None, TextInputConfiguration::default(), Rc::new(client))
     }
 
@@ -297,7 +300,11 @@ impl TextInput {
     }
 
     /// Updates the hints of the current attachment.
-    pub fn set_configuration(&mut self, connection: TextInputConnection, configuration: TextInputConfiguration) {
+    pub fn set_configuration(
+        &mut self,
+        connection: TextInputConnection,
+        configuration: TextInputConfiguration,
+    ) {
         if self.is_attached(connection) {
             self.state.input_type = configuration.input_type;
             self.state.action = Some(configuration.action);
@@ -309,7 +316,11 @@ impl TextInput {
 
     /// Sets the editable render object whose caret becomes
     /// [`TextInputState::cursor_area`] after each layout.
-    pub(crate) fn set_editable(&mut self, connection: TextInputConnection, editable: Option<molt_render::RenderId>) {
+    pub(crate) fn set_editable(
+        &mut self,
+        connection: TextInputConnection,
+        editable: Option<molt_render::RenderId>,
+    ) {
         if let Some(client) = self.client.as_mut().filter(|c| c.connection == connection) {
             client.editable = editable;
         }
@@ -373,7 +384,10 @@ impl BuildOwner {
     /// text, its caret in root coordinates and its hints. Default (inactive)
     /// without a service.
     pub fn text_input_state(&self) -> TextInputState {
-        self.render.service::<TextInput>().map(TextInput::state).unwrap_or_default()
+        self.render
+            .service::<TextInput>()
+            .map(TextInput::state)
+            .unwrap_or_default()
     }
 
     /// Routes an input method event to the attached field, or queues it
@@ -418,23 +432,15 @@ impl BuildOwner {
         let Some(id) = input.client.as_ref().and_then(|c| c.editable) else {
             return;
         };
-        let area = self.render.object::<RenderEditable>(id).and_then(RenderEditable::caret_rect).map(|rect| {
-            crate::geometry::local_to_global(&self.render, id, false).transform_rect_bbox(rect)
-        });
+        let area = self
+            .render
+            .object::<RenderEditable>(id)
+            .and_then(RenderEditable::caret_rect)
+            .map(|rect| crate::geometry::local_to_global(&self.render, id, false).transform_rect_bbox(rect));
         if let Some(input) = self.render.service_mut::<TextInput>() {
             input.state.cursor_area = area;
         }
     }
-}
-
-/// The text input service of any owner context.
-pub(crate) fn text_input_of(cx: &mut impl OwnerContext) -> &mut TextInput {
-    owner_of_mut(cx).text_input()
-}
-
-/// The text input state of any owner context.
-pub(crate) fn text_input_state_of(cx: &impl OwnerContext) -> TextInputState {
-    owner_of(cx).text_input_state()
 }
 
 impl crate::testing::WidgetTester {
@@ -443,7 +449,11 @@ impl crate::testing::WidgetTester {
         let owner = self.owner();
         std::iter::once(element)
             .chain(owner.descendants(element))
-            .find(|&e| owner.widget(e).is_some_and(crate::Widget::is::<crate::EditableText>))
+            .find(|&e| {
+                owner
+                    .widget(e)
+                    .is_some_and(crate::Widget::is::<crate::EditableText>)
+            })
     }
 
     /// Focuses the field at or below `element`, which attaches it to the
@@ -485,7 +495,8 @@ impl crate::testing::WidgetTester {
         };
         let old = controller.value(self);
         let new = molt_text::TextEditingValue::new(text);
-        self.owner_mut().update_editing_value(vec![TextEditingDelta::between(&old, &new)])
+        self.owner_mut()
+            .update_editing_value(vec![TextEditingDelta::between(&old, &new)])
     }
 
     /// Sends an input method event, see

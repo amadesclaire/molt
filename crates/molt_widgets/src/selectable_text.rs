@@ -80,7 +80,12 @@ impl State<SelectableText> for SelectableTextState {
         self.controller = Some(controller);
     }
 
-    fn did_update_widget_with_cx(&mut self, old: &SelectableText, new: &SelectableText, cx: &mut BuildCx<'_>) {
+    fn did_update_widget_with_cx(
+        &mut self,
+        old: &SelectableText,
+        new: &SelectableText,
+        cx: &mut BuildCx<'_>,
+    ) {
         if old.text != new.text
             && let Some(controller) = self.controller
         {

@@ -87,7 +87,13 @@ impl ScrollView {
 
     /// The scrollable and viewport around `slivers`, padded by `padding`.
     /// Flutter's `ScrollView.build` with `buildViewport`.
-    pub fn build_slivers(&self, mut slivers: Vec<Widget>) -> Widget {
+    pub fn build_slivers(&self, slivers: Vec<Widget>) -> Widget {
+        self.build_slivers_centered(slivers, None)
+    }
+
+    /// [`build_slivers`](Self::build_slivers) with the viewport's center
+    /// sliver key.
+    pub(crate) fn build_slivers_centered(&self, mut slivers: Vec<Widget>, center: Option<crate::key::Key>) -> Widget {
         let direction = self.axis_direction();
         if let Some(padding) = self.padding
             && slivers.len() == 1
@@ -106,6 +112,7 @@ impl ScrollView {
         } else {
             let mut v = Viewport::new(direction, slivers).cache_extent(cache_extent);
             v.clip_behavior = self.clip_behavior;
+            v.center = center;
             v.into_widget()
         };
         self.scrollable(viewport)
@@ -184,6 +191,8 @@ pub struct CustomScrollView {
     pub view: ScrollView,
     /// The slivers.
     pub slivers: Vec<Widget>,
+    /// The key of the sliver at scroll offset zero, Flutter's `center`.
+    pub center: Option<crate::key::Key>,
 }
 
 impl CustomScrollView {
@@ -192,6 +201,7 @@ impl CustomScrollView {
         Self {
             view: ScrollView::default(),
             slivers,
+            center: None,
         }
     }
 }
@@ -202,7 +212,7 @@ impl StatelessWidget for CustomScrollView {
     fn build(&self, _cx: &mut BuildCx<'_>) -> Widget {
         let mut view = self.view.clone();
         view.padding = None;
-        view.build_slivers(self.slivers.clone())
+        view.build_slivers_centered(self.slivers.clone(), self.center.clone())
     }
 }
 

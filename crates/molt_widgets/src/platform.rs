@@ -57,7 +57,8 @@ impl TargetPlatform {
     /// The platform of the nearest [`DefaultTargetPlatform`] above `cx`, or
     /// [`host`](Self::host). Registers a dependency.
     pub fn of(cx: &mut BuildCx<'_>) -> Self {
-        cx.depend_on::<DefaultTargetPlatform>().map_or_else(Self::host, |w| w.platform)
+        cx.depend_on::<DefaultTargetPlatform>()
+            .map_or_else(Self::host, |w| w.platform)
     }
 }
 

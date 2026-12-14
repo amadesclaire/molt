@@ -14,6 +14,7 @@ use crate::{
 
 mod animation;
 mod custom;
+mod editable;
 mod focus;
 mod gestures;
 mod global_key;
@@ -21,11 +22,15 @@ mod inherited;
 mod keyed;
 mod lifecycle;
 mod misc;
+mod navigator;
+mod overlay;
 mod render_wiring;
 mod scrolling;
 mod scrolling2;
+mod sliver_extra;
 mod state;
 mod text;
+mod text_input;
 mod widgets;
 
 /// A shared call log. Tests may use `Rc<RefCell<..>>`; the framework does

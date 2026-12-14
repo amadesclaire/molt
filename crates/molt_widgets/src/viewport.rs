@@ -54,6 +54,9 @@ pub struct Viewport {
     pub allow_implicit_scrolling: bool,
     /// The slivers.
     pub slivers: Vec<Widget>,
+    /// The key of the sliver at scroll offset zero, Flutter's `center`.
+    /// Slivers before it grow in reverse. `None`: the first sliver.
+    pub center: Option<crate::key::Key>,
 }
 
 impl Viewport {
@@ -67,6 +70,7 @@ impl Viewport {
             clip_behavior: Clip::HardEdge,
             allow_implicit_scrolling: false,
             slivers,
+            center: None,
         }
     }
 
@@ -95,10 +99,12 @@ impl RenderObjectWidget for Viewport {
         render.cache_extent = self.cache_extent;
         render.clip_behavior = self.clip_behavior;
         render.allow_implicit_scrolling = self.allow_implicit_scrolling;
+        crate::sliver_header::schedule_viewport_center(cx, self.center.clone());
         render
     }
 
-    fn update_render_object(&self, _cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderViewport>) {
+    fn update_render_object(&self, cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderViewport>) {
+        crate::sliver_header::schedule_viewport_center(cx, self.center.clone());
         let cross = self
             .cross_axis_direction
             .unwrap_or_else(|| default_cross(self.axis_direction));

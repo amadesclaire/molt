@@ -52,8 +52,11 @@ impl BuildOwner {
         }
         clients.insert(client, keep_alive);
         if clients.len() > 256 {
-            let live: Vec<ElementId> = clients.keys().copied().filter(|&e| self.contains(e)).collect();
-            self.hooks.keep_alive_clients.retain(|e, _| live.contains(e));
+            let known: Vec<ElementId> = clients.keys().copied().collect();
+            let dead: Vec<ElementId> = known.into_iter().filter(|&e| !self.contains(e)).collect();
+            for e in dead {
+                self.hooks.keep_alive_clients.remove(&e);
+            }
         }
         self.add_post_build_callback(move |cx| {
             let notification = KeepAliveNotification { client, keep_alive };
