@@ -153,6 +153,12 @@ pub struct EditableText {
     pub enable_interactive_selection: bool,
     /// The mouse cursor over the field. Default the I-beam.
     pub mouse_cursor: MouseCursor,
+    /// Called with the global anchor point when the user asks for a
+    /// context menu: a secondary mouse click (which first moves the caret
+    /// there unless it lands inside the selection) or the end of a touch
+    /// long press. Flutter's `contextMenuBuilder` trigger; the design layer
+    /// shows the menu.
+    pub on_context_menu_request: Option<ValueCallback<molt_core::Offset>>,
 }
 
 impl Default for EditableText {
@@ -251,6 +257,7 @@ impl EditableText {
             enabled: true,
             enable_interactive_selection: true,
             mouse_cursor: MouseCursor::Text,
+            on_context_menu_request: None,
         }
     }
 
@@ -419,6 +426,10 @@ pub struct EditableTextState {
     connection: Option<TextInputConnection>,
     cursor_on: bool,
     pub(crate) pointer: PointerTracking,
+    /// The cause of the last selection change made through [`edit`].
+    pub(crate) last_cause: Option<SelectionChangedCause>,
+    /// The selection handle links and their points.
+    pub(crate) handle_links: crate::editable_text_hooks::HandleLinks,
 }
 
 impl fmt::Debug for EditableTextState {
@@ -475,6 +486,8 @@ impl StatefulWidget for EditableText {
             connection: None,
             cursor_on: true,
             pointer: PointerTracking::default(),
+            last_cause: None,
+            handle_links: crate::editable_text_hooks::HandleLinks::default(),
         }
     }
 }
@@ -482,6 +495,8 @@ impl StatefulWidget for EditableText {
 impl State<EditableText> for EditableTextState {
     fn init_state(&mut self, widget: &EditableText, cx: &mut BuildCx<'_>) {
         self.ensure_own(widget, cx);
+        let element = cx.element();
+        owner_of_mut(cx).add_after_layout_hook(element, crate::editable_text_hooks::update_handle_points);
     }
 
     fn did_update_widget_with_cx(&mut self, _old: &EditableText, new: &EditableText, cx: &mut BuildCx<'_>) {
@@ -525,6 +540,7 @@ impl State<EditableText> for EditableTextState {
         let focused = focus.has_focus(cx);
         let value = controller.value(cx);
         let leaf = self.leaf(widget, cx, &value, focused);
+        let leaf = crate::editable_text_hooks::with_handle_targets(&self.handle_links, leaf);
         let platform = TargetPlatform::of(cx);
         let child = crate::text_selection::wrap_gestures(handle, widget, leaf);
         let child = Focus::new(child)
@@ -538,6 +554,10 @@ impl State<EditableText> for EditableTextState {
         let child = crate::text_editing_intents::text_editing_shortcuts(platform, child);
         EditableSemantics {
             properties: semantics_properties(widget, &value, focused),
+            text_selection: focused.then(|| molt_semantics::TextSelection {
+                base: value.selection.base,
+                extent: value.selection.extent,
+            }),
             handle,
             child: child.into_widget(),
         }
@@ -581,7 +601,8 @@ impl EditableTextState {
             .with_obscure_text(widget.obscure_text)
             .with_composing(value.composing)
             .with_cursor_width(widget.cursor_width)
-            .with_text_scale_factor(scale);
+            .with_text_scale_factor(scale)
+            .with_read_only(widget.read_only);
         config.obscuring_character = widget.obscuring_character;
         EditableLeaf {
             config,
@@ -655,6 +676,9 @@ pub(crate) fn edit(
     };
     let mut editor = std::mem::take(&mut entry.editor);
     editor.obscured = field.widget.obscure_text;
+    // The editor refuses text changes itself in a read only field; the
+    // flag is the field's, so code changing the controller still can.
+    let was_read_only = std::mem::replace(&mut editor.read_only, field.widget.read_only);
     if editor.history.is_empty() {
         editor.record_history(now);
     }
@@ -680,12 +704,16 @@ pub(crate) fn edit(
         }
     }
     editor.record_history(now);
+    editor.read_only = was_read_only;
     let value = editor.value.clone();
     if let Some(entry) = owner.controller_entry_mut(field.controller) {
         entry.editor = editor;
     }
     if value == old {
         return false;
+    }
+    if value.selection != old.selection {
+        owner.with_state_mut::<EditableTextState, _>(field.element, |s| s.last_cause = cause);
     }
     let listeners = owner.controller_changed(field.controller);
     for listener in listeners {

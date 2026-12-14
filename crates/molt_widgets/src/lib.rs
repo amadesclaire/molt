@@ -151,6 +151,9 @@ pub use molt_gestures::{
     ScaleStartDetails, ScaleUpdateDetails, TapDownDetails, TapUpDetails, Velocity,
 };
 pub use molt_render::SliverGridDelegate;
+pub use molt_semantics::{
+    SemanticsAction, SemanticsActions, SemanticsConfiguration, SemanticsFlag, SemanticsFlags, SemanticsProperties,
+};
 pub use molt_scroll as scroll;
 pub use molt_scroll::{
     BouncingScrollPhysics, ClampingScrollPhysics, FixedScrollMetrics, PageScrollPhysics, ScrollDirection,
@@ -216,7 +219,7 @@ pub use text_input::{
 };
 pub use text_selection::{TAP_COUNT_SLOP, TAP_COUNT_TIMEOUT};
 pub use transitions::{FadeTransition, RotationTransition, ScaleTransition, SizeTransition, SlideTransition};
-pub use traversal::{TraversalDirection, TraversalPolicy};
+pub use traversal::{TraversalDirection, TraversalEdgeBehavior, TraversalPolicy};
 pub use viewport::{ShrinkWrappingViewport, SingleChildViewport, Viewport};
 pub use widget::{
     Children, InheritedMarker, InheritedWidget, IntoWidget, ParentDataMarker, ParentDataWidget, RenderMut,

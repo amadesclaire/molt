@@ -28,6 +28,7 @@ mod render_wiring;
 mod scrolling;
 mod scrolling2;
 mod sliver_extra;
+mod small_fixes;
 mod state;
 mod text;
 mod text_input;

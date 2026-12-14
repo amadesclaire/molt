@@ -166,7 +166,14 @@ fn walk(list: &DisplayList, base: Affine, out: &mut Vec<Drawn>) {
                 color,
                 elevation,
                 ..
-            } => out.push(Drawn::Shadow(path.transform(&t).bounds(), *color, *elevation)),
+            } => {
+                // Expanded into its ambient and spot layers, reported like
+                // the blurred fills above (elevation four times the sigma).
+                let bounds = path.transform(&t).bounds();
+                for layer in molt_paint::shadow_layers(bounds, *color, *elevation) {
+                    out.push(Drawn::Shadow(layer.rect, layer.color, 4.0 * layer.sigma));
+                }
+            }
             DrawOp::DrawGlyphRun { origin, paint, .. } => {
                 out.push(Drawn::Glyphs(t.transform_point(*origin), paint.color));
             }

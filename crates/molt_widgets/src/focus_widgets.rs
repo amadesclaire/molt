@@ -31,6 +31,7 @@ pub struct Focus {
     pub(crate) debug_label: Option<String>,
     pub(crate) scope: bool,
     pub(crate) policy: Option<TraversalPolicy>,
+    pub(crate) traversal_edge_behavior: Option<crate::traversal::TraversalEdgeBehavior>,
     pub(crate) child: Widget,
 }
 
@@ -60,6 +61,7 @@ impl Focus {
             debug_label: None,
             scope: false,
             policy: None,
+            traversal_edge_behavior: None,
             child: child.into_widget(),
         }
     }
@@ -120,6 +122,18 @@ impl Focus {
     /// Whether traversal may reach the node's descendants.
     pub fn descendants_are_traversable(mut self, value: bool) -> Self {
         self.descendants_are_traversable = Some(value);
+        self
+    }
+
+    /// For a scope ([`FocusScope::new`]): what next/previous traversal does
+    /// past its last or first member. Scopes default to
+    /// [`TraversalEdgeBehavior::ClosedLoop`]; the scopes of modal routes
+    /// always use it, which keeps Tab inside a dialog. Ignored for plain
+    /// focus nodes.
+    ///
+    /// [`TraversalEdgeBehavior::ClosedLoop`]: crate::TraversalEdgeBehavior::ClosedLoop
+    pub fn traversal_edge_behavior(mut self, behavior: crate::traversal::TraversalEdgeBehavior) -> Self {
+        self.traversal_edge_behavior = Some(behavior);
         self
     }
 
@@ -230,6 +244,9 @@ impl State<Focus> for FocusState {
             data.on_focus_change.clone_from(&widget.on_focus_change);
             if widget.policy.is_some() || own {
                 data.policy = widget.policy;
+            }
+            if let Some(behavior) = widget.traversal_edge_behavior {
+                data.traversal_edge_behavior = behavior;
             }
         }
         focus.reparent(node, parent);

@@ -50,6 +50,7 @@ impl BuildOwner {
             let live: HashSet<ElementId> = order.iter().copied().collect();
             self.tickers.retain(|e, _| live.contains(e));
         }
+        self.hooks.in_tick_phase = true;
         for element in order {
             let Some(start) = self.tickers.get_mut(&element) else {
                 continue;
@@ -58,6 +59,8 @@ impl BuildOwner {
             let elapsed = timestamp.saturating_sub(start);
             self.tick_state(element, elapsed);
         }
+        self.hooks.in_tick_phase = false;
+        self.run_after_tick_callbacks();
         // Scroll motions moved during the ticks.
         self.dispatch_scroll_notifications();
     }

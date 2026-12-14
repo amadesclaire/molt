@@ -26,6 +26,24 @@ pub enum TraversalDirection {
     Left,
 }
 
+/// What next/previous traversal does past the last or first member of a
+/// focus scope. Flutter's `TraversalEdgeBehavior`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TraversalEdgeBehavior {
+    /// Wrap around to the other end of the scope. The default, and what
+    /// modal routes use, so focus stays inside a dialog.
+    #[default]
+    ClosedLoop,
+    /// Move on in the enclosing scope, past this scope's members. Falls
+    /// back to a closed loop when the enclosing scope is the root scope,
+    /// as in Flutter.
+    ParentScope,
+    /// Stay on the edge member; the traversal reports no move.
+    /// Flutter's `stop` (and `leaveFlutterView`, which has no platform
+    /// to hand focus to here).
+    Stop,
+}
+
 /// How a [`FocusTraversalGroup`](crate::FocusTraversalGroup) orders its
 /// members for next/previous traversal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -241,12 +259,18 @@ pub(crate) fn move_focus(owner: &mut BuildOwner, current: FocusId, forward: bool
     let (Some(&first), Some(&last)) = (sorted.first(), sorted.last()) else {
         return false;
     };
-    if forward && focused == last {
-        owner.focus.request_focus(first);
-        return true;
-    }
-    if !forward && focused == first {
-        owner.focus.request_focus(last);
+    if (forward && focused == last) || (!forward && focused == first) {
+        let behavior = owner
+            .focus
+            .data(scope)
+            .map_or(TraversalEdgeBehavior::ClosedLoop, |d| d.traversal_edge_behavior);
+        let target = match behavior {
+            TraversalEdgeBehavior::Stop => return false,
+            TraversalEdgeBehavior::ParentScope => leave_scope(owner, scope, focused, forward),
+            TraversalEdgeBehavior::ClosedLoop => None,
+        };
+        let wrap = if forward { first } else { last };
+        owner.focus.request_focus(target.unwrap_or(wrap));
         return true;
     }
     let ordered: Vec<FocusId> = if forward {
@@ -265,6 +289,29 @@ pub(crate) fn move_focus(owner: &mut BuildOwner, current: FocusId, forward: bool
         }
         None => false,
     }
+}
+
+/// The member of the scope enclosing `scope` that comes after (or before)
+/// `scope`'s members, seen from `focused`, wrapping around in the
+/// enclosing scope. `None` when the enclosing scope is the root scope (a
+/// closed loop then, as in Flutter) or has no member outside `scope`.
+fn leave_scope(owner: &BuildOwner, scope: FocusId, focused: FocusId, forward: bool) -> Option<FocusId> {
+    let focus = &owner.focus;
+    let parent = focus.enclosing_scope(scope)?;
+    if parent == focus.root {
+        return None;
+    }
+    let mut order = sort_all_descendants(owner, parent, focused);
+    if !forward {
+        order.reverse();
+    }
+    let inside = |n: FocusId| focus.nodes.is_ancestor_or_self(scope, n);
+    let at = order.iter().position(|&n| n == focused)?;
+    order[at + 1..]
+        .iter()
+        .chain(&order[..at])
+        .copied()
+        .find(|&n| !inside(n) && focus.can_traverse_to(n) && !focus.data(n).is_some_and(|d| d.is_scope))
 }
 
 fn cmp_f64(a: f64, b: f64) -> Ordering {

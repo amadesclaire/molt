@@ -126,13 +126,11 @@ impl RenderMaterialShape {
     }
 }
 
-/// Paints the shadow of `shape` in `rect` lifted to `elevation`: the
-/// ambient and spot layers of [`molt_paint::shadow_layers`], each drawn as
-/// the shape itself (rounded rectangle or oval) with a Gaussian mask blur.
-///
-/// `Canvas::draw_shadow` would do, but the vello backend draws its layers
-/// as blurred rectangles of the path bounds, which shows square corners
-/// around rounded and circular shapes at small elevations.
+/// Paints the shadow of `shape` in `rect` lifted to `elevation` with
+/// [`Canvas::draw_shadow`] on the shape's path (Flutter's
+/// `RenderPhysicalShape` does the same). The backend draws the ambient and
+/// spot layers of [`molt_paint::shadow_layers`] in the path's own shape, so
+/// rounded and circular surfaces get rounded shadows.
 pub fn paint_shape_shadow(
     canvas: &mut Canvas,
     shape: MaterialShape,
@@ -140,12 +138,8 @@ pub fn paint_shape_shadow(
     color: Color,
     elevation: f64,
 ) {
-    for layer in molt_paint::shadow_layers(rect, color, elevation) {
-        let paint = Paint::fill(layer.color).with_mask_blur(layer.sigma);
-        match shape.rrect(layer.rect) {
-            Some(rounded) => canvas.draw_rrect(rounded, &paint),
-            None => canvas.draw_oval(MaterialShape::circle(layer.rect), &paint),
-        }
+    if elevation > 0.0 && color.a > 0.0 {
+        canvas.draw_shadow(&shape.path(rect), color, elevation, false);
     }
 }
 

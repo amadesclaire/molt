@@ -11,7 +11,7 @@
 
 use molt_core::Size;
 use molt_text::{
-    RenderEditable, TextPosition, TextSelection, hard_line_end, hard_line_start, next_grapheme_boundary,
+    RenderEditable, TextPosition, TextSelection, next_grapheme_boundary,
     previous_grapheme_boundary,
 };
 
@@ -430,33 +430,14 @@ fn extend_or_stop_at_base(e: &mut Editing<'_>, target: usize) {
     e.editor.set_selection(next);
 }
 
-fn paragraph_target(text: &str, extent: usize, forward: bool) -> usize {
-    if forward {
-        let end = hard_line_end(text, extent);
-        if end == extent && extent < text.len() {
-            hard_line_end(text, next_grapheme_boundary(text, extent))
-        } else {
-            end
-        }
-    } else {
-        let start = hard_line_start(text, extent);
-        if start == extent && extent > 0 {
-            hard_line_start(text, previous_grapheme_boundary(text, extent))
-        } else {
-            start
-        }
-    }
-}
-
+/// Moves or extends to the paragraph boundary with molt_text's editor
+/// (Flutter's paragraph moves: already at a boundary, on to the next one).
 fn move_paragraph(e: &mut Editing<'_>, forward: bool, extend: bool) {
-    let selection = e.editor.value.selection;
-    let target = paragraph_target(&e.editor.value.text, selection.extent, forward);
-    let next = if extend {
-        TextSelection::new(selection.base, target)
+    if forward {
+        e.editor.move_to_paragraph_end(extend);
     } else {
-        TextSelection::collapsed(target)
-    };
-    e.editor.set_selection(next);
+        e.editor.move_to_paragraph_start(extend);
+    }
 }
 
 fn move_page(e: &mut Editing<'_>, forward: bool, extend: bool) {
@@ -704,9 +685,13 @@ fn moving_actions(a: Actions, handle: Handle) -> Actions {
         handle,
         false,
         |e, i: ExtendSelectionToNextParagraphBoundaryOrCaretLocationIntent| {
-            let selection = e.editor.value.selection;
-            let target = paragraph_target(&e.editor.value.text, selection.extent, i.forward);
-            extend_or_stop_at_base(e, target);
+            let mut probe = e.editor.clone();
+            if i.forward {
+                probe.move_to_paragraph_end(true);
+            } else {
+                probe.move_to_paragraph_start(true);
+            }
+            extend_or_stop_at_base(e, probe.value.selection.extent);
         },
     );
     document_actions(a, handle)

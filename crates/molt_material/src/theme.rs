@@ -251,6 +251,8 @@ pub struct ThemeData {
     pub slider_theme: SliderThemeData,
     /// Progress indicator overrides.
     pub progress_indicator_theme: ProgressIndicatorThemeData,
+    /// Text field decoration overrides.
+    pub input_decoration_theme: crate::input_decorator::InputDecorationTheme,
 }
 
 impl ThemeData {

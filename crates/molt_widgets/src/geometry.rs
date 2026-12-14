@@ -83,10 +83,11 @@ pub(crate) fn hit_entry_transform(tree: &RenderTree, entry: &HitTestEntry, globa
 }
 
 /// The bounding box of `id` in root coordinates, through paint transforms.
+/// [`RenderTree::global_rect`] asks every render object for its child
+/// paint transform, so composited followers and any custom transforming
+/// object count too.
 pub(crate) fn global_rect(tree: &RenderTree, id: RenderId) -> Option<Rect> {
-    let size = tree.size(id)?;
-    let local = Rect::from_origin_size(Offset::ZERO, size);
-    Some(local_to_global(tree, id, false).transform_rect_bbox(local))
+    tree.global_rect(id)
 }
 
 #[cfg(test)]

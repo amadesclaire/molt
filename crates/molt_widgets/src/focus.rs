@@ -72,6 +72,9 @@ pub(crate) struct FocusNodeData {
     pub(crate) notified_primary: bool,
     /// Flutter's `_requestFocusWhenReparented`.
     pub(crate) request_when_reparented: bool,
+    /// For scopes: what next/previous traversal does at the first or last
+    /// member. Flutter's `FocusScopeNode.traversalEdgeBehavior`.
+    pub(crate) traversal_edge_behavior: crate::traversal::TraversalEdgeBehavior,
 }
 
 impl FocusNodeData {
@@ -92,6 +95,7 @@ impl FocusNodeData {
             notified_focus: false,
             notified_primary: false,
             request_when_reparented: false,
+            traversal_edge_behavior: crate::traversal::TraversalEdgeBehavior::ClosedLoop,
         }
     }
 }
@@ -692,6 +696,19 @@ fn create_node(owner: &mut BuildOwner, element: ElementId, label: Option<&str>, 
 }
 
 impl BuildOwner {
+    /// Creates a focus node (a scope node with `scope`) owned by nobody: it
+    /// lives until removed. For tests and for code that keeps nodes outside
+    /// the tree; widgets use [`BuildCx::create_focus_node`].
+    ///
+    /// [`BuildCx::create_focus_node`]: crate::BuildCx::create_focus_node
+    pub fn create_focus_node(&mut self, debug_label: Option<&str>, scope: bool) -> FocusHandle {
+        let id = self.focus.create(None, scope);
+        if let Some(data) = self.focus.data_mut(id) {
+            data.debug_label = debug_label.map(str::to_owned);
+        }
+        FocusHandle(id)
+    }
+
     /// The node with primary focus, as last applied. The root scope when
     /// nothing else has focus.
     pub fn primary_focus(&self) -> Option<FocusHandle> {

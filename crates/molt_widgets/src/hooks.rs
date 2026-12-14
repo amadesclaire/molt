@@ -33,6 +33,10 @@ pub(crate) type AfterLayoutHook = fn(&mut BuildOwner, ElementId) -> bool;
 #[derive(Default)]
 pub(crate) struct FrameHooks {
     post_build: Vec<PostBuildCallback>,
+    /// Callbacks queued during the tick phase, run when it ends.
+    after_ticks: Vec<PostBuildCallback>,
+    /// Whether [`BuildOwner::begin_frame`] is ticking states.
+    pub(crate) in_tick_phase: bool,
     after_layout: HashMap<ElementId, AfterLayoutHook>,
     /// Overlay portal controllers and their portals.
     pub(crate) portals: crate::overlay::PortalRecords,
@@ -44,6 +48,7 @@ impl fmt::Debug for FrameHooks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FrameHooks")
             .field("post_build", &self.post_build.len())
+            .field("after_ticks", &self.after_ticks.len())
             .field("after_layout", &self.after_layout.len())
             .field("portals", &self.portals.len())
             .field("keep_alive_clients", &self.keep_alive_clients.len())
@@ -58,6 +63,35 @@ impl BuildOwner {
     /// scope. Like Flutter's `addPostFrameCallback`, but run before layout.
     pub fn add_post_build_callback(&mut self, f: impl FnOnce(&mut EventCx<'_>) + 'static) {
         self.hooks.post_build.push(Box::new(f));
+    }
+
+    /// Runs `f` with an [`EventCx`] once the tick phase of
+    /// [`begin_frame`](Self::begin_frame) is over, before the frame's
+    /// build. Outside the tick phase it runs after the current (or next)
+    /// build pass, like [`add_post_build_callback`](Self::add_post_build_callback).
+    pub fn run_after_ticks(&mut self, f: impl FnOnce(&mut EventCx<'_>) + 'static) {
+        if self.hooks.in_tick_phase {
+            self.hooks.after_ticks.push(Box::new(f));
+        } else {
+            self.hooks.post_build.push(Box::new(f));
+        }
+    }
+
+    /// Runs the callbacks queued during the tick phase, including ones
+    /// they queue.
+    pub(crate) fn run_after_tick_callbacks(&mut self) {
+        for _ in 0..8 {
+            let callbacks = std::mem::take(&mut self.hooks.after_ticks);
+            if callbacks.is_empty() {
+                break;
+            }
+            for callback in callbacks {
+                callback(&mut EventCx::new(self));
+            }
+        }
+        // Anything still queued runs after the next build pass.
+        let rest = std::mem::take(&mut self.hooks.after_ticks);
+        self.hooks.post_build.extend(rest);
     }
 
     /// Runs the pending post-build callbacks, including ones they add.
@@ -121,6 +155,19 @@ impl BuildCx<'_> {
     /// [`BuildOwner::add_post_build_callback`].
     pub fn add_post_build_callback(&mut self, f: impl FnOnce(&mut EventCx<'_>) + 'static) {
         owner_of_mut(self).add_post_build_callback(f);
+    }
+}
+
+impl BuildCx<'_> {
+    /// Queues `f` to run with an [`EventCx`] right after the tick phase of
+    /// the current frame. This is how [`State::on_tick`](crate::State::on_tick)
+    /// runs user callbacks (an `on_end`, an `on_dismissed`): the state is
+    /// taken out of its element during `on_tick`, so callbacks that use
+    /// handles to it, or that need an `EventCx`, must wait until the ticks
+    /// are done. Called outside a tick, `f` runs after the current build
+    /// pass instead.
+    pub fn run_after_ticks(&mut self, f: impl FnOnce(&mut EventCx<'_>) + 'static) {
+        owner_of_mut(self).run_after_ticks(f);
     }
 }
 

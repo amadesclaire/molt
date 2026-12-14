@@ -371,8 +371,12 @@ impl WidgetTester {
     /// The rectangle of `element`'s render object in root coordinates,
     /// through paint transforms (so it is right inside scrolled viewports,
     /// where [`rect`](Self::rect) is not).
+    ///
+    /// Uses [`RenderTree::global_rect`](molt_render::RenderTree::global_rect),
+    /// so every render object's paint transform counts, composited
+    /// followers included.
     pub fn global_rect(&self, element: ElementId) -> Option<Rect> {
-        crate::geometry::global_rect(self.owner.render_tree(), self.render_id(element)?)
+        self.owner.render_tree().global_rect(self.render_id(element)?)
     }
 
     /// Runs `f` on the state of `element` if it is an `S`.
@@ -454,8 +458,7 @@ impl WidgetTester {
     /// The center of `element`'s render object in root coordinates,
     /// through paint transforms.
     pub fn center(&self, element: ElementId) -> Option<Offset> {
-        let id = self.render_id(element)?;
-        crate::geometry::global_rect(self.owner.render_tree(), id).map(molt_core::Rect::center)
+        self.global_rect(element).map(molt_core::Rect::center)
     }
 
     /// Presses at `position` long enough for a long press (Flutter's long
@@ -681,6 +684,20 @@ impl WidgetTester {
             self.pump()?;
         }
         Ok(None)
+    }
+
+    /// Creates a focus node that lives until it is removed, for tests that
+    /// hand a node to a [`Focus`](crate::Focus) from outside the tree.
+    /// [`BuildCx::create_focus_node`](crate::BuildCx::create_focus_node)
+    /// for tests.
+    pub fn create_focus_node(&mut self, debug_label: Option<&str>) -> crate::FocusHandle {
+        self.owner.create_focus_node(debug_label, false)
+    }
+
+    /// Creates a focus scope node, like
+    /// [`create_focus_node`](Self::create_focus_node).
+    pub fn create_focus_scope_node(&mut self, debug_label: Option<&str>) -> crate::FocusHandle {
+        self.owner.create_focus_node(debug_label, true)
     }
 
     /// The display list of the last successful frame.

@@ -18,7 +18,7 @@ use molt_render::{
     RenderBlockSemantics, RenderExcludeSemantics, RenderId, RenderIndexedSemantics, RenderMergeSemantics,
     RenderSemanticsAnnotations,
 };
-use molt_semantics::{ActionDispatch, SemanticsAction, SemanticsOwner, SemanticsProperties, SemanticsUpdate};
+use molt_semantics::{ActionArgs, ActionDispatch, SemanticsAction, SemanticsOwner, SemanticsProperties, SemanticsUpdate};
 
 use crate::context::{BuildCx, Callback, EventCx, owner_of_mut};
 use crate::element::{ElementId, ElementKind};
@@ -26,16 +26,35 @@ use crate::owner::BuildOwner;
 use crate::scrollable::ViewportRef;
 use crate::widget::{Children, IntoWidget, RenderMut, RenderObjectWidget, Widget};
 
+/// A semantics action callback that reads the action's arguments (the
+/// selection of `SetSelection`, the text of `SetText`).
+pub(crate) type ArgsCallback = Rc<dyn Fn(&mut EventCx<'_>, &ActionArgs)>;
+
 /// The semantics action callbacks one element registered.
 #[derive(Clone, Default)]
 pub(crate) struct SemanticsHandlers {
     handlers: Vec<(SemanticsAction, Callback)>,
+    with_args: Vec<(SemanticsAction, ArgsCallback)>,
 }
 
 impl SemanticsHandlers {
     pub(crate) fn push(&mut self, action: SemanticsAction, callback: Callback) {
         self.handlers.retain(|(a, _)| *a != action);
         self.handlers.push((action, callback));
+    }
+
+    /// Registers a callback that receives the action's arguments. It wins
+    /// over a plain callback for the same action.
+    pub(crate) fn push_with_args(&mut self, action: SemanticsAction, callback: ArgsCallback) {
+        self.with_args.retain(|(a, _)| *a != action);
+        self.with_args.push((action, callback));
+    }
+
+    fn get_with_args(&self, action: SemanticsAction) -> Option<ArgsCallback> {
+        self.with_args
+            .iter()
+            .find(|(a, _)| *a == action)
+            .map(|(_, c)| Rc::clone(c))
     }
 
     fn get(&self, action: SemanticsAction) -> Option<Callback> {
@@ -46,7 +65,7 @@ impl SemanticsHandlers {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.handlers.is_empty()
+        self.handlers.is_empty() && self.with_args.is_empty()
     }
 }
 
@@ -86,11 +105,13 @@ impl BuildOwner {
         let Some(element) = self.element_of_render(target) else {
             return false;
         };
-        let callback = self
-            .semantics_handlers
-            .get(&element)
-            .and_then(|h| h.get(dispatch.action));
-        let ran = if let Some(callback) = callback {
+        let handlers = self.semantics_handlers.get(&element);
+        let with_args = handlers.and_then(|h| h.get_with_args(dispatch.action));
+        let callback = handlers.and_then(|h| h.get(dispatch.action));
+        let ran = if let Some(callback) = with_args {
+            callback(&mut EventCx::new(self), &dispatch.args);
+            true
+        } else if let Some(callback) = callback {
             callback(&mut EventCx::new(self));
             true
         } else if let Some(viewport) = ViewportRef::classify(&self.render, target)

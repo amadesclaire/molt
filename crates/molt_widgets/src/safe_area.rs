@@ -216,7 +216,10 @@ impl StatelessWidget for PrimaryScrollController {
                     scroll_action(cx, scrollable.element(), *intent);
                 }
             },
-        ));
+        )
+        // Without a scrollable attached the keys go on to other handlers,
+        // as Flutter's `ScrollAction.isEnabled` lets them.
+        .enabled_when(move |owner, _| controller.has_clients(owner)));
         PrimaryScrollMarker {
             controller,
             child: actions.into_widget(),

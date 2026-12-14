@@ -43,15 +43,28 @@ pub trait Action<I: Intent>: 'static {
     fn consumes_key(&self, _intent: &I) -> bool {
         true
     }
+
+    /// [`is_enabled`](Self::is_enabled) with the owner, for actions whose
+    /// enablement depends on the app's state (Flutter's `isEnabled` reads
+    /// whatever it likes). The framework calls this one; the default calls
+    /// `is_enabled`. Override one of the two.
+    fn is_enabled_in(&self, owner: &BuildOwner, intent: &I) -> bool {
+        let _ = owner;
+        self.is_enabled(intent)
+    }
 }
 
 /// The closure of a [`CallbackAction`].
 type InvokeFn<I> = dyn Fn(&mut EventCx<'_>, &I);
 
+/// The enablement test of a [`CallbackAction`].
+type EnabledFn<I> = dyn Fn(&BuildOwner, &I) -> bool;
+
 /// An action that calls a closure. Flutter's `CallbackAction`.
 pub struct CallbackAction<I> {
     on_invoke: Rc<InvokeFn<I>>,
     enabled: bool,
+    enabled_when: Option<Rc<EnabledFn<I>>>,
     consumes_key: bool,
 }
 
@@ -60,6 +73,7 @@ impl<I> Clone for CallbackAction<I> {
         Self {
             on_invoke: Rc::clone(&self.on_invoke),
             enabled: self.enabled,
+            enabled_when: self.enabled_when.clone(),
             consumes_key: self.consumes_key,
         }
     }
@@ -80,6 +94,7 @@ impl<I: Intent> CallbackAction<I> {
         Self {
             on_invoke: Rc::new(f),
             enabled: true,
+            enabled_when: None,
             consumes_key: true,
         }
     }
@@ -87,6 +102,14 @@ impl<I: Intent> CallbackAction<I> {
     /// Sets whether the action is enabled.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Makes the action enabled only while `f` says so, asked each time
+    /// the action is looked up (on top of [`enabled`](Self::enabled)).
+    #[must_use]
+    pub fn enabled_when(mut self, f: impl Fn(&BuildOwner, &I) -> bool + 'static) -> Self {
+        self.enabled_when = Some(Rc::new(f));
         self
     }
 
@@ -109,12 +132,16 @@ impl<I: Intent> Action<I> for CallbackAction<I> {
     fn consumes_key(&self, _intent: &I) -> bool {
         self.consumes_key
     }
+
+    fn is_enabled_in(&self, owner: &BuildOwner, intent: &I) -> bool {
+        self.enabled && self.enabled_when.as_ref().is_none_or(|f| f(owner, intent))
+    }
 }
 
 /// An action, type-erased over its intent type.
 trait ErasedAction {
     fn invoke(&self, cx: &mut EventCx<'_>, intent: &dyn Any);
-    fn is_enabled(&self, intent: &dyn Any) -> bool;
+    fn is_enabled(&self, owner: &BuildOwner, intent: &dyn Any) -> bool;
     fn consumes_key(&self, intent: &dyn Any) -> bool;
 }
 
@@ -127,8 +154,10 @@ impl<I: Intent, A: Action<I>> ErasedAction for Erase<I, A> {
         }
     }
 
-    fn is_enabled(&self, intent: &dyn Any) -> bool {
-        intent.downcast_ref::<I>().is_some_and(|i| self.0.is_enabled(i))
+    fn is_enabled(&self, owner: &BuildOwner, intent: &dyn Any) -> bool {
+        intent
+            .downcast_ref::<I>()
+            .is_some_and(|i| self.0.is_enabled_in(owner, i))
     }
 
     fn consumes_key(&self, intent: &dyn Any) -> bool {
@@ -266,7 +295,7 @@ impl Actions {
             while let Some(e) = current {
                 if let Some(actions) = owner.widget(e).and_then(|w| w.downcast_ref::<Actions>())
                     && let Some(binding) = actions.find(TypeId::of::<I>())
-                    && binding.action.is_enabled(intent)
+                    && binding.action.is_enabled(owner, intent)
                 {
                     found = Some(Rc::clone(&binding.action));
                     break;
@@ -295,7 +324,8 @@ impl Actions {
 
     /// Whether an enabled action for `intent` is reachable from `element`.
     pub fn is_enabled<I: Intent>(cx: &impl OwnerContext, element: ElementId, intent: &I) -> bool {
-        Self::maybe_find(owner_of(cx), element, TypeId::of::<I>()).is_some_and(|a| a.is_enabled(intent))
+        let owner = owner_of(cx);
+        Self::maybe_find(owner, element, TypeId::of::<I>()).is_some_and(|a| a.is_enabled(owner, intent))
     }
 }
 
@@ -497,7 +527,7 @@ impl Shortcuts {
                     return KeyEventResult::Ignored;
                 };
                 let value: &dyn Any = &*intent.value;
-                if !action.is_enabled(value) {
+                if !action.is_enabled(owner, value) {
                     return KeyEventResult::Ignored;
                 }
                 action.invoke(cx, value);

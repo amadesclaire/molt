@@ -1391,7 +1391,10 @@ impl State<ModalScope> for ModalScopeState {
         let transitions =
             snap.route
                 .build_transitions(cx, snap.animation, snap.secondary, content.into_widget());
-        let focus = FocusScope::new(transitions).focus_node(snap.focus);
+        // Tab stays inside the route, however the scopes around it traverse.
+        let focus = FocusScope::new(transitions)
+            .focus_node(snap.focus)
+            .traversal_edge_behavior(crate::traversal::TraversalEdgeBehavior::ClosedLoop);
         let navigator = NavigatorHandle {
             element: widget.navigator,
         };
