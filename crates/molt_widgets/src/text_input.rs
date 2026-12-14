@@ -436,3 +436,71 @@ pub(crate) fn text_input_of(cx: &mut impl OwnerContext) -> &mut TextInput {
 pub(crate) fn text_input_state_of(cx: &impl OwnerContext) -> TextInputState {
     owner_of(cx).text_input_state()
 }
+
+impl crate::testing::WidgetTester {
+    /// The [`EditableText`](crate::EditableText) at `element` or below it.
+    fn editable_at(&self, element: ElementId) -> Option<ElementId> {
+        let owner = self.owner();
+        std::iter::once(element)
+            .chain(owner.descendants(element))
+            .find(|&e| owner.widget(e).is_some_and(crate::Widget::is::<crate::EditableText>))
+    }
+
+    /// Focuses the field at or below `element`, which attaches it to the
+    /// text input service, as tapping it to show the keyboard does.
+    /// Returns whether a field was found. Flutter's `showKeyboard`.
+    pub fn show_keyboard(&mut self, element: ElementId) -> bool {
+        let Some(field) = self.editable_at(element) else {
+            return false;
+        };
+        let focus = self
+            .owner()
+            .with_state::<crate::EditableTextState, _>(field, crate::EditableTextState::focus_node)
+            .flatten();
+        let Some(focus) = focus else {
+            return false;
+        };
+        focus.request_focus(self);
+        self.owner_mut().after_input();
+        true
+    }
+
+    /// Focuses the field at or below `element` and replaces its whole text
+    /// with `text` through the input method, caret at the end, as Flutter's
+    /// `enterText` does: formatters and `on_changed` run. Returns whether a
+    /// field got the text. Pump to see it.
+    pub fn enter_text(&mut self, element: ElementId, text: &str) -> bool {
+        if !self.show_keyboard(element) {
+            return false;
+        }
+        let Some(field) = self.editable_at(element) else {
+            return false;
+        };
+        let controller = self
+            .owner()
+            .with_state::<crate::EditableTextState, _>(field, crate::EditableTextState::controller)
+            .flatten();
+        let Some(controller) = controller else {
+            return false;
+        };
+        let old = controller.value(self);
+        let new = molt_text::TextEditingValue::new(text);
+        self.owner_mut().update_editing_value(vec![TextEditingDelta::between(&old, &new)])
+    }
+
+    /// Sends an input method event, see
+    /// [`BuildOwner::handle_text_input_event`].
+    pub fn send_text_input_event(&mut self, event: TextInputEvent) -> bool {
+        self.owner_mut().handle_text_input_event(event)
+    }
+
+    /// The state the shell would read after the last frame.
+    pub fn text_input_state(&self) -> TextInputState {
+        self.owner().text_input_state()
+    }
+
+    /// The clipboard service (in memory unless one was installed).
+    pub fn clipboard(&mut self) -> &mut crate::ClipboardService {
+        self.owner_mut().clipboard()
+    }
+}

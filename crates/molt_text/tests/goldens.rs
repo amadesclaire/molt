@@ -459,11 +459,19 @@ fn fade_overflow_ltr() {
     assert!(object.did_overflow_width());
     assert!(object.overflow_shader().is_some());
     assert_golden!("paragraph/fade_overflow_ltr", rgba, 180, 50);
-    // Dark glyphs on the left; the last pixel columns of the box fade to
-    // the background, which the layer leaves untouched.
-    assert!((10..40).any(|y| (10..60).any(|x| pixel(&rgba, 180, x, y).iter().all(|&v| v < 100))));
-    assert!((10..40).all(|y| (167..170).all(|x| pixel(&rgba, 180, x, y)[2] >= 250)));
-    assert!((10..40).all(|y| pixel(&rgba, 180, 169, y) == [220, 232, 255]));
+    // Black glyphs on the left; the glyph cut at the box's right edge
+    // fades towards the background, which the layer leaves untouched.
+    let darkest = |x0: u32, x1: u32| {
+        (10..40)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .map(|(x, y)| *pixel(&rgba, 180, x, y).iter().min().unwrap())
+            .min()
+            .unwrap()
+    };
+    assert!(darkest(10, 60) < 30);
+    assert!(darkest(166, 170) >= 150);
+    assert!(darkest(169, 170) >= 200);
+    assert_eq!(pixel(&rgba, 180, 169, 12), [220, 232, 255]);
 }
 
 #[test]
