@@ -40,3 +40,15 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 `crates/molt_text/assets/fonts` contains Noto Sans, licensed under the SIL
 Open Font License 1.1. See `crates/molt_text/assets/fonts/OFL.txt`.
+
+## Noto Sans Hebrew
+
+`crates/molt_text/assets/fonts/NotoSansHebrew-Regular.ttf` is licensed under
+the SIL Open Font License 1.1. See
+`crates/molt_text/assets/fonts/OFL-NotoSansHebrew.txt`.
+
+## Google color-fonts test font
+
+`crates/molt_text/assets/fonts/test_glyphs-glyf_colr_1.ttf` is used only by
+tests and is licensed under the Apache License 2.0. See
+`crates/molt_text/assets/fonts/LICENSE-color-fonts-Apache-2.0.txt`.

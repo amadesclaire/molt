@@ -146,7 +146,6 @@ impl ParagraphConfig {
             text_direction: self.text_direction,
             max_lines: self.max_lines,
             ellipsis: (self.overflow == TextOverflow::Ellipsis).then(|| ELLIPSIS.to_owned()),
-            ..ParagraphStyle::default()
         }
     }
 
@@ -509,7 +508,11 @@ impl RenderParagraph {
 
     /// The paragraph shaped with `fonts` and `dims`: this one when it
     /// already is, otherwise a shaped copy.
-    fn shaped<'p>(&'p self, fonts: &mut FontCollection, dims: Option<&[PlaceholderDimensions]>) -> Cow<'p, Paragraph> {
+    fn shaped<'p>(
+        &'p self,
+        fonts: &mut FontCollection,
+        dims: Option<&[PlaceholderDimensions]>,
+    ) -> Cow<'p, Paragraph> {
         let same_dims = dims.is_none_or(|d| d == self.paragraph.placeholder_dimensions());
         if same_dims && self.paragraph.is_shaped_with(fonts) {
             Cow::Borrowed(&self.paragraph)
@@ -542,8 +545,9 @@ impl RenderParagraph {
     /// so each width is measured once per layout.
     fn scratch(&self, ctx: &mut IntrinsicCtx<'_>, min_width: f64, max_width: f64) -> Option<Paragraph> {
         let child_constraints = BoxConstraints::new(0.0, max_width, 0.0, f64::INFINITY);
-        let dims = (self.paragraph.placeholder_count() > 0)
-            .then(|| self.measured_dimensions(ctx, |ctx, child| ctx.child_dry_layout(child, child_constraints)));
+        let dims = (self.paragraph.placeholder_count() > 0).then(|| {
+            self.measured_dimensions(ctx, |ctx, child| ctx.child_dry_layout(child, child_constraints))
+        });
         let fonts = ctx.service_mut::<FontCollection>()?;
         let mut copy = self.paragraph.clone();
         if let Some(dims) = dims {
@@ -575,14 +579,14 @@ impl RenderParagraph {
             let fade = ellipsis.width();
             match self.config.text_direction {
                 TextDirection::Rtl => (Offset::new(fade, 0.0), Offset::ZERO),
-                TextDirection::Ltr => (
-                    Offset::new(size.width - fade, 0.0),
-                    Offset::new(size.width, 0.0),
-                ),
+                TextDirection::Ltr => (Offset::new(size.width - fade, 0.0), Offset::new(size.width, 0.0)),
             }
         } else {
             let end = size.height;
-            (Offset::new(0.0, end - ellipsis.height() / 2.0), Offset::new(0.0, end))
+            (
+                Offset::new(0.0, end - ellipsis.height() / 2.0),
+                Offset::new(0.0, end),
+            )
         };
         Gradient::linear(
             from,
@@ -608,7 +612,10 @@ impl RenderObject for RenderParagraph {
                 } else {
                     None
                 };
-                dims.push(PlaceholderDimensions { size, baseline_offset });
+                dims.push(PlaceholderDimensions {
+                    size,
+                    baseline_offset,
+                });
             }
         }
         let max_width = self.line_width(constraints.max_width);

@@ -8,7 +8,8 @@
 #![allow(clippy::unwrap_used, reason = "test helpers fail the test on a broken tree")]
 
 use molt_core::{
-    Affine, Axis, BoxConstraints, Color, CrossAxisAlignment, EdgeInsets, MainAxisSize, Offset, Size, TextDirection,
+    Affine, Axis, BoxConstraints, Color, CrossAxisAlignment, EdgeInsets, MainAxisSize, Offset, Size,
+    TextDirection,
 };
 use molt_harness::{assert_golden, render_scene_to_rgba};
 use molt_render::{
@@ -17,8 +18,8 @@ use molt_render::{
 };
 use molt_text::{
     EditableConfig, FontCollection, FontWeight, ParagraphConfig, PlaceholderAlignment, RenderEditable,
-    RenderParagraph, Shadow, TextAlign, TextDecoration, TextDecorationStyle, TextEditor, TextOverflow, TextRange,
-    TextSelection, TextSpan, TextStyle, test_fonts,
+    RenderParagraph, Shadow, TextAlign, TextDecoration, TextDecorationStyle, TextEditor, TextOverflow,
+    TextRange, TextSelection, TextSpan, TextStyle, test_fonts,
 };
 use vello::Scene;
 
@@ -482,7 +483,10 @@ fn text_shadow() {
         .with_font_weight(FontWeight::BOLD)
         .with_color(TEAL)
         .with_shadows(vec![Shadow::new(ORANGE, Offset::new(3.0, 3.0), 0.0)]);
-    let p = paragraph(&mut t, ParagraphConfig::new(TextSpan::text("Shadow").styled(style)));
+    let p = paragraph(
+        &mut t,
+        ParagraphConfig::new(TextSpan::text("Shadow").styled(style)),
+    );
     let pad = node(&mut t, RenderPadding::new(EdgeInsets::all(10.0)), &[p]);
     let root = node(&mut t, RenderColoredBox::new(PALE_YELLOW), &[pad]);
     let rgba = render(&mut t, root, 150, 64);
@@ -533,7 +537,11 @@ fn inline_placeholder() {
     // Each child is painted at its box (plus the padding).
     for (b, color) in boxes.iter().zip([[178, 235, 200], [255, 140, 0]]) {
         let center = b.rect.center();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "small positive test coordinates")]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "small positive test coordinates"
+        )]
         let (x, y) = ((center.dx + 10.0) as u32, (center.dy + 10.0) as u32);
         assert_eq!(pixel(&rgba, 220, x, y), color, "{b:?}");
     }
@@ -556,8 +564,11 @@ fn editable_rtl_caret_movement() {
     // Lay the text out once to drive the editor's visual moves.
     let mut t = hebrew_tree();
     let config = EditableConfig::new(SHALOM_ABC).with_text_direction(TextDirection::Rtl);
-    let e = t.insert(RenderEditable::new(config.clone().with_style(TextStyle::new().with_font_size(18.0))));
-    t.layout(e, BoxConstraints::loose(Size::new(184.0, 26.0))).unwrap();
+    let e = t.insert(RenderEditable::new(
+        config.clone().with_style(TextStyle::new().with_font_size(18.0)),
+    ));
+    t.layout(e, BoxConstraints::loose(Size::new(184.0, 26.0)))
+        .unwrap();
     let layout = t.object::<RenderEditable>(e).unwrap();
     let mut editor = TextEditor::new(SHALOM_ABC);
     editor.set_selection(TextSelection::collapsed(0));
@@ -582,8 +593,11 @@ fn editable_mixed_direction_selection() {
     let text = "abc \u{05E9}\u{05DC}\u{05D5}\u{05DD} def";
     let mut t = hebrew_tree();
     let config = EditableConfig::new(text);
-    let e = t.insert(RenderEditable::new(config.clone().with_style(TextStyle::new().with_font_size(18.0))));
-    t.layout(e, BoxConstraints::loose(Size::new(184.0, 26.0))).unwrap();
+    let e = t.insert(RenderEditable::new(
+        config.clone().with_style(TextStyle::new().with_font_size(18.0)),
+    ));
+    t.layout(e, BoxConstraints::loose(Size::new(184.0, 26.0)))
+        .unwrap();
     let boxes = t.object::<RenderEditable>(e).unwrap().boxes_for_range(2..8);
     assert_eq!(boxes.len(), 2, "{boxes:?}");
     assert_eq!(boxes[0].direction, TextDirection::Ltr);
@@ -591,4 +605,50 @@ fn editable_mixed_direction_selection() {
     assert!(boxes[1].rect.left > boxes[0].rect.right + 10.0, "{boxes:?}");
     let rgba = editable_image_in(hebrew_tree(), config, TextSelection::new(2, 8), 200, 42, |_| 0.0);
     assert_golden!("editable/mixed_direction_selection", rgba, 200, 42);
+}
+
+/// Google's `COLRv1` test font (Apache 2.0, see
+/// `assets/fonts/LICENSE-color-fonts-Apache-2.0.txt`). Its `PaletteCircles`
+/// glyph at U+F0E00 is a row of circles in the palette's colors.
+static COLR_TEST_FONT: &[u8] = include_bytes!("../assets/fonts/test_glyphs-glyf_colr_1.ttf");
+
+#[test]
+fn color_glyphs_render_in_color() {
+    let mut fonts = FontCollection::with_test_fonts();
+    let families = fonts.register_font(COLR_TEST_FONT);
+    assert_eq!(families.len(), 1, "{families:?}");
+    let mut t = RenderTree::new();
+    t.insert_service(fonts);
+    let style = TextStyle::new()
+        .with_font_size(64.0)
+        .with_font_family(families[0].as_str())
+        .with_color(Color::BLACK);
+    let p = paragraph(
+        &mut t,
+        ParagraphConfig::new(TextSpan::text("\u{F0E00}").styled(style)),
+    );
+    let rgba = render(&mut t, p, 96, 96);
+    // The glyph draws in its palette's colors, not the text color: count
+    // clearly red, green and blue pixels.
+    let count = |f: &dyn Fn([u8; 3]) -> bool| {
+        (0..96)
+            .flat_map(|y| (0..96).map(move |x| (x, y)))
+            .filter(|&(x, y)| f(pixel(&rgba, 96, x, y)))
+            .count()
+    };
+    let saturated = |c: [u8; 3]| {
+        let (max, min) = (*c.iter().max().unwrap(), *c.iter().min().unwrap());
+        max - min > 100
+    };
+    let colored = count(&saturated);
+    let hues = [0, 1, 2]
+        .iter()
+        .filter(|&&channel| {
+            count(&|c: [u8; 3]| {
+                saturated(c) && c.iter().enumerate().all(|(i, &v)| i == channel || v < c[channel])
+            }) > 20
+        })
+        .count();
+    assert!(colored > 200, "{colored} colored pixels");
+    assert!(hues >= 2, "{hues} dominant channels");
 }

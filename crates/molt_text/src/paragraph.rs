@@ -704,7 +704,9 @@ impl Paragraph {
                         let dx = cut.map_or(0.0, |c| c.dx);
                         let x = to_f64(b.x) + dx;
                         let y = to_f64(b.y) - self.top_trim;
-                        let slot = usize::try_from(b.id).ok().and_then(|i| placeholder_boxes.get_mut(i));
+                        let slot = usize::try_from(b.id)
+                            .ok()
+                            .and_then(|i| placeholder_boxes.get_mut(i));
                         if let Some(slot) = slot {
                             *slot = Some(TextBox {
                                 rect: Rect::from_ltwh(x, y, to_f64(b.width), to_f64(b.height)),
@@ -1262,9 +1264,7 @@ impl Paragraph {
             return None;
         }
         let caret = self.caret_rect(position);
-        Some(self.line_index_at_y(
-            f64::midpoint(caret.top, caret.bottom) + self.top_trim,
-        ))
+        Some(self.line_index_at_y(f64::midpoint(caret.top, caret.bottom) + self.top_trim))
     }
 
     /// The index of the line at height `y` in parley's coordinates (before
@@ -1700,7 +1700,11 @@ fn style_at(styles: &[ResolvedStyle], index: usize) -> &ResolvedStyle {
 
 /// A text scale factor that is not finite and positive counts as 1.
 fn sanitize_scale(factor: f64) -> f64 {
-    if factor.is_finite() && factor > 0.0 { factor } else { 1.0 }
+    if factor.is_finite() && factor > 0.0 {
+        factor
+    } else {
+        1.0
+    }
 }
 
 /// Negative and NaN widths count as zero.
@@ -2005,14 +2009,16 @@ fn resolve_strut(
         style.font_style = font_style;
     }
     let size = style.font_size;
-    let content = match strut.height.filter(|h| h.is_finite() && *h >= 0.0) {
-        Some(height) => height * size,
-        None => {
-            let (ascent, descent) = font_extents(fonts, &style, chain);
-            ascent + descent
-        }
+    let content = if let Some(height) = strut.height.filter(|h| h.is_finite() && *h >= 0.0) {
+        height * size
+    } else {
+        let (ascent, descent) = font_extents(fonts, &style, chain);
+        ascent + descent
     };
-    let leading = strut.leading.filter(|l| l.is_finite()).map_or(0.0, |l| l.max(0.0) * size);
+    let leading = strut
+        .leading
+        .filter(|l| l.is_finite())
+        .map_or(0.0, |l| l.max(0.0) * size);
     style.height = None;
     ResolvedStrut {
         style,

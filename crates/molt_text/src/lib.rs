@@ -1,22 +1,28 @@
 //! Text shaping, line breaking and paragraph layout for molt, on `parley`.
 //!
-//! - [`TextStyle`], [`TextSpan`]: styled text trees, as in Flutter
-//! - [`ParagraphStyle`]: alignment, direction and line limit
+//! - [`TextStyle`], [`TextSpan`]: styled text trees, as in Flutter, with
+//!   shadows, font features and variations, interpolation
+//!   ([`TextStyle::lerp`]) and inline placeholders
+//!   ([`TextSpan::placeholder`])
+//! - [`ParagraphStyle`]: alignment, direction, line limit, strut
+//!   ([`StrutStyle`]), [`TextHeightBehavior`] and [`TextWidthBasis`]
 //! - [`FontCollection`]: the fonts text is shaped with. Only registered
 //!   fonts are used, never the machine's, so layout is deterministic.
 //! - [`Paragraph`]: lays text out to a width, reports metrics, maps between
 //!   points and text positions, and paints into a [`molt_paint::Canvas`] as
 //!   positioned glyph runs.
-//! - [`RenderParagraph`]: a leaf [`molt_render::RenderObject`] showing a
-//!   [`TextSpan`], Flutter's `RenderParagraph`. It reads its fonts from the
-//!   render tree's [`FontCollection`] service.
+//! - [`RenderParagraph`]: a [`molt_render::RenderObject`] showing a
+//!   [`TextSpan`], Flutter's `RenderParagraph`, with its children laid out
+//!   in the text's placeholders. It reads its fonts from the render tree's
+//!   [`FontCollection`] service.
 //! - Editing: [`TextEditingValue`], [`TextSelection`], [`TextRange`],
 //!   [`TextEditingDelta`], input formatters ([`TextInputFormatter`]),
 //!   [`UndoHistory`], the operations of [`TextEditor`], and
 //!   [`RenderEditable`], Flutter's editable text render object.
 //!
 //! With the default `test-fonts` feature, [`test_fonts`] bundles Noto Sans
-//! Regular and Bold and [`FontCollection::with_test_fonts`] registers them.
+//! Regular and Bold, which [`FontCollection::with_test_fonts`] registers,
+//! and Noto Sans Hebrew for right-to-left tests.
 //!
 //! Text offsets are UTF-8 byte offsets into the paragraph's plain text.
 
@@ -55,9 +61,7 @@ pub use render_editable::{
 pub use render_paragraph::{
     ELLIPSIS, ParagraphConfig, ParagraphLayoutOptions, RenderParagraph, RenderParagraphChange, TextOverflow,
 };
-pub use span::{
-    PLACEHOLDER_CHAR, PlaceholderAlignment, PlaceholderDimensions, PlaceholderSpan, TextSpan,
-};
+pub use span::{PLACEHOLDER_CHAR, PlaceholderAlignment, PlaceholderDimensions, PlaceholderSpan, TextSpan};
 pub use style::{
     FontFeature, FontStyle, FontVariation, FontWeight, ParagraphStyle, Shadow, StrutStyle, TextAlign,
     TextDecoration, TextDecorationStyle, TextHeightBehavior, TextLeadingDistribution, TextStyle,
@@ -70,10 +74,10 @@ mod editing_tests;
 #[cfg(all(test, feature = "test-fonts"))]
 mod editor_tests;
 #[cfg(all(test, feature = "test-fonts"))]
+mod feature_tests;
+#[cfg(all(test, feature = "test-fonts"))]
 mod render_editable_tests;
 #[cfg(all(test, feature = "test-fonts"))]
 mod render_tests;
 #[cfg(all(test, feature = "test-fonts"))]
 mod tests;
-#[cfg(all(test, feature = "test-fonts"))]
-mod feature_tests;

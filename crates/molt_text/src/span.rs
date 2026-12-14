@@ -251,7 +251,10 @@ mod tests {
         assert_eq!(flat.text, "a\u{FFFC}b\u{FFFC}");
         let indices: Vec<usize> = flat.placeholders.iter().map(|p| p.index).collect();
         assert_eq!(indices, vec![1, 5]);
-        assert_eq!(flat.placeholders[1].span.baseline, Some(TextBaseline::Ideographic));
+        assert_eq!(
+            flat.placeholders[1].span.baseline,
+            Some(TextBaseline::Ideographic)
+        );
         assert_eq!(flat.pieces.len(), 4);
     }
 

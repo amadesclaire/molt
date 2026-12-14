@@ -1011,7 +1011,10 @@ impl TextStyle {
     }
 
     /// Returns a copy with a family fallback list.
-    pub fn with_font_family_fallback<S: Into<Arc<str>>>(mut self, families: impl IntoIterator<Item = S>) -> Self {
+    pub fn with_font_family_fallback<S: Into<Arc<str>>>(
+        mut self,
+        families: impl IntoIterator<Item = S>,
+    ) -> Self {
         self.font_family_fallback = Some(families.into_iter().map(Into::into).collect());
         self
     }
@@ -1120,10 +1123,7 @@ impl TextStyle {
             color: changes.color.or(self.color),
             background_color: changes.background_color.or(self.background_color),
             font_size: scaled(self.font_size, changes.font_size_factor, changes.font_size_delta),
-            font_family: changes
-                .font_family
-                .clone()
-                .or_else(|| self.font_family.clone()),
+            font_family: changes.font_family.clone().or_else(|| self.font_family.clone()),
             font_family_fallback: changes
                 .font_family_fallback
                 .clone()

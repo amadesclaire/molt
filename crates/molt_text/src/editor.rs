@@ -9,9 +9,9 @@ use std::time::Duration;
 use molt_core::{Offset, Rect, TextDirection};
 
 use crate::editing::{
-    TextEditingDelta, TextEditingValue, TextRange, TextSelection, clamp_offset, hard_line_end, hard_line_start,
-    is_grapheme_boundary, next_grapheme_boundary, next_word_end, previous_grapheme_boundary, previous_word_start,
-    word_segment_at,
+    TextEditingDelta, TextEditingValue, TextRange, TextSelection, clamp_offset, hard_line_end,
+    hard_line_start, is_grapheme_boundary, next_grapheme_boundary, next_word_end, previous_grapheme_boundary,
+    previous_word_start, word_segment_at,
 };
 use crate::formatter::{TextInputFormatter, format_edit_update};
 use crate::paragraph::{Paragraph, TextAffinity, TextPosition};
@@ -834,7 +834,11 @@ pub(crate) fn word_at_position(text: &str, obscured: bool, position: TextPositio
 }
 
 /// Flutter's `selectPositionAt`.
-pub(crate) fn selection_at_points(layout: &impl EditingLayout, from: Offset, to: Option<Offset>) -> TextSelection {
+pub(crate) fn selection_at_points(
+    layout: &impl EditingLayout,
+    from: Offset,
+    to: Option<Offset>,
+) -> TextSelection {
     let from = layout.position_for_offset(from);
     let extent = to.map_or(from.offset, |to| layout.position_for_offset(to).offset);
     TextSelection::new(from.offset, extent).with_affinity(from.affinity)

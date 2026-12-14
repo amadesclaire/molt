@@ -60,7 +60,10 @@ fn assert_lines(p: &Paragraph, expected: &[(f64, f64, f64)]) {
     let actual = lines(p);
     assert_eq!(actual.len(), expected.len(), "{actual:?}");
     for (a, e) in actual.iter().zip(expected) {
-        assert!(close(a.0, e.0) && close(a.1, e.1) && close(a.2, e.2), "{actual:?} != {expected:?}");
+        assert!(
+            close(a.0, e.0) && close(a.1, e.1) && close(a.2, e.2),
+            "{actual:?} != {expected:?}"
+        );
     }
 }
 
@@ -78,7 +81,10 @@ fn tree() -> RenderTree {
 
 fn hebrew_fonts() -> FontCollection {
     let mut fonts = FontCollection::with_test_fonts();
-    assert_eq!(fonts.register_font(test_fonts::HEBREW), vec![test_fonts::HEBREW_FAMILY.to_owned()]);
+    assert_eq!(
+        fonts.register_font(test_fonts::HEBREW),
+        vec![test_fonts::HEBREW_FAMILY.to_owned()]
+    );
     fonts
 }
 
@@ -111,16 +117,77 @@ fn lerp_b() -> TextStyle {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of expectations")]
 fn lerp_table_between_two_styles() {
     let (a, b) = (lerp_a(), lerp_b());
     // t, size, weight, height, red, blue, family, shadow offset, shadow
     // blur, shadow gray, wght.
     let table = [
-        (0.0, 10.0, FontWeight::W100, 1.0, 1.0, 0.0, "A", 0.0, 0.0, 0.0, 100.0),
-        (0.25, 12.5, FontWeight::W300, 1.25, 0.75, 0.25, "A", 1.0, 0.5, 0.25, 300.0),
-        (0.5, 15.0, FontWeight::W500, 1.5, 0.5, 0.5, "B", 2.0, 1.0, 0.5, 500.0),
-        (0.75, 17.5, FontWeight::W700, 1.75, 0.25, 0.75, "B", 3.0, 1.5, 0.75, 700.0),
-        (1.0, 20.0, FontWeight::W900, 2.0, 0.0, 1.0, "B", 4.0, 2.0, 1.0, 900.0),
+        (
+            0.0,
+            10.0,
+            FontWeight::W100,
+            1.0,
+            1.0,
+            0.0,
+            "A",
+            0.0,
+            0.0,
+            0.0,
+            100.0,
+        ),
+        (
+            0.25,
+            12.5,
+            FontWeight::W300,
+            1.25,
+            0.75,
+            0.25,
+            "A",
+            1.0,
+            0.5,
+            0.25,
+            300.0,
+        ),
+        (
+            0.5,
+            15.0,
+            FontWeight::W500,
+            1.5,
+            0.5,
+            0.5,
+            "B",
+            2.0,
+            1.0,
+            0.5,
+            500.0,
+        ),
+        (
+            0.75,
+            17.5,
+            FontWeight::W700,
+            1.75,
+            0.25,
+            0.75,
+            "B",
+            3.0,
+            1.5,
+            0.75,
+            700.0,
+        ),
+        (
+            1.0,
+            20.0,
+            FontWeight::W900,
+            2.0,
+            0.0,
+            1.0,
+            "B",
+            4.0,
+            2.0,
+            1.0,
+            900.0,
+        ),
     ];
     for (t, size, weight, height, red, blue, family, sx, blur, gray, wght) in table {
         let s = TextStyle::lerp(Some(&a), Some(&b), t).unwrap();
@@ -131,13 +198,27 @@ fn lerp_table_between_two_styles() {
         assert_close(s.letter_spacing.unwrap(), 1.0);
         assert_close(s.word_spacing.unwrap(), 4.0);
         let color = s.color.unwrap();
-        assert!(close(f64::from(color.r), red) && close(f64::from(color.b), blue), "{color:?}");
+        assert!(
+            close(f64::from(color.r), red) && close(f64::from(color.b), blue),
+            "{color:?}"
+        );
         assert_eq!(s.font_family.as_deref(), Some(family));
         let before = t < 0.5;
-        assert_eq!(s.decoration, if before { Some(TextDecoration::UNDERLINE) } else { None });
+        assert_eq!(
+            s.decoration,
+            if before {
+                Some(TextDecoration::UNDERLINE)
+            } else {
+                None
+            }
+        );
         assert_eq!(
             s.font_features,
-            if before { Some(vec![FontFeature::tabular_figures()]) } else { None }
+            if before {
+                Some(vec![FontFeature::tabular_figures()])
+            } else {
+                None
+            }
         );
         let shadow = s.shadows.as_deref().unwrap()[0];
         assert_close(shadow.offset.dx, sx);
@@ -163,7 +244,10 @@ fn lerp_with_a_missing_side_fades_colors_and_switches_the_rest() {
     ] {
         let s = TextStyle::lerp(None, Some(&b), t).unwrap();
         let color = s.color.unwrap();
-        assert!(close(f64::from(color.a), alpha) && close(f64::from(color.b), 1.0), "{color:?}");
+        assert!(
+            close(f64::from(color.a), alpha) && close(f64::from(color.b), 1.0),
+            "{color:?}"
+        );
         // A missing weight counts as normal (index 3 of 0..=8).
         assert_eq!(s.font_weight, Some(weight), "t = {t}");
         // Sizes are not interpolated with one side missing: they switch.
@@ -200,9 +284,15 @@ fn font_variation_lists_lerp_axis_by_axis() {
     let mid = FontVariation::lerp_list(Some(&a), Some(&b), 0.5).unwrap();
     // Shared axes interpolate; the rest switch at the midpoint, a's axes
     // listed first as in Flutter's `lerpFontVariations`.
-    assert_eq!(mid, vec![FontVariation::width(100.0), FontVariation::slant(-10.0)]);
+    assert_eq!(
+        mid,
+        vec![FontVariation::width(100.0), FontVariation::slant(-10.0)]
+    );
     let early = FontVariation::lerp_list(Some(&a), Some(&b), 0.25).unwrap();
-    assert_eq!(early, vec![FontVariation::weight(100.0), FontVariation::width(75.0)]);
+    assert_eq!(
+        early,
+        vec![FontVariation::weight(100.0), FontVariation::width(75.0)]
+    );
 }
 
 #[test]
@@ -253,10 +343,12 @@ fn apply_scales_and_shifts_set_fields_only() {
     // Unset fields stay unset (Flutter asserts instead).
     assert_eq!(s.word_spacing, None);
     // Weight steps clamp to the standard range.
-    let heavy = TextStyle::new().with_font_weight(FontWeight::W800).apply(&TextStyleApply {
-        font_weight_delta: 5,
-        ..TextStyleApply::default()
-    });
+    let heavy = TextStyle::new()
+        .with_font_weight(FontWeight::W800)
+        .apply(&TextStyleApply {
+            font_weight_delta: 5,
+            ..TextStyleApply::default()
+        });
     assert_eq!(heavy.font_weight, Some(FontWeight::W900));
     assert_eq!(base.apply(&TextStyleApply::default()), base);
 }
@@ -276,7 +368,12 @@ fn merging_a_style_that_does_not_inherit_replaces_it() {
 
 fn strut_paragraph(fonts: &mut FontCollection, size: f64, strut: StrutStyle) -> Paragraph {
     let span = TextSpan::text("Hello\nworld").styled(TextStyle::new().with_font_size(size));
-    laid_out(fonts, &span, &ParagraphStyle::new().with_strut_style(strut), f64::INFINITY)
+    laid_out(
+        fonts,
+        &span,
+        &ParagraphStyle::new().with_strut_style(strut),
+        f64::INFINITY,
+    )
 }
 
 #[test]
@@ -284,7 +381,11 @@ fn strut_sets_a_minimum_line_height() {
     let mut fonts = FontCollection::with_test_fonts();
     // 20 px at height 1.5: 30 px lines for 10 px text, the extra space split
     // evenly above and below the strut's own 27.24 px.
-    let p = strut_paragraph(&mut fonts, 10.0, StrutStyle::new().with_font_size(20.0).with_height(1.5));
+    let p = strut_paragraph(
+        &mut fonts,
+        10.0,
+        StrutStyle::new().with_font_size(20.0).with_height(1.5),
+    );
     assert_lines(&p, &[(0.0, 30.0, 22.76), (30.0, 30.0, 52.76)]);
     assert_close(p.height(), 60.0);
     // Taller text still grows the line.
@@ -299,15 +400,25 @@ fn forced_strut_fixes_every_line_height() {
         .with_font_size(10.0)
         .with_force_strut_height(true);
     let p = strut_paragraph(&mut fonts, 20.0, strut);
-    assert_lines(&p, &[(0.0, LINE_10, ASCENT_10), (LINE_10, LINE_10, LINE_10 + ASCENT_10)]);
+    assert_lines(
+        &p,
+        &[(0.0, LINE_10, ASCENT_10), (LINE_10, LINE_10, LINE_10 + ASCENT_10)],
+    );
 }
 
 #[test]
 fn strut_leading_adds_half_above_and_half_below() {
     let mut fonts = FontCollection::with_test_fonts();
-    let p = strut_paragraph(&mut fonts, 10.0, StrutStyle::new().with_font_size(10.0).with_leading(0.5));
+    let p = strut_paragraph(
+        &mut fonts,
+        10.0,
+        StrutStyle::new().with_font_size(10.0).with_leading(0.5),
+    );
     let line = LINE_10 + 5.0;
-    assert_lines(&p, &[(0.0, line, ASCENT_10 + 2.5), (line, line, line + ASCENT_10 + 2.5)]);
+    assert_lines(
+        &p,
+        &[(0.0, line, ASCENT_10 + 2.5), (line, line, line + ASCENT_10 + 2.5)],
+    );
 }
 
 // TextHeightBehavior.
@@ -399,7 +510,10 @@ fn inline_children_are_laid_out_and_placed_in_a_wrapped_paragraph() {
     assert_eq!(boxes[0].direction, TextDirection::Ltr);
     assert_eq!(
         o.child_offsets(),
-        &[Some(Offset::new(52.24, 0.0)).map(|_| boxes[0].rect.top_left()), Some(boxes[1].rect.top_left())]
+        &[
+            Some(Offset::new(52.24, 0.0)).map(|_| boxes[0].rect.top_left()),
+            Some(boxes[1].rect.top_left())
+        ]
     );
     assert_eq!(t.offset(a), Some(boxes[0].rect.top_left()));
     assert_eq!(t.offset(b), Some(boxes[1].rect.top_left()));
@@ -417,8 +531,11 @@ fn inline_children_are_laid_out_and_placed_in_a_wrapped_paragraph() {
     assert_eq!(rects, vec![boxes[0].rect, boxes[1].rect]);
     // Hits land on the child under the point, then the paragraph.
     let hit = t.hit_test(p, Offset::new(60.0, 10.0));
-    let path: Vec<RenderId> = hit.path().to_vec();
-    assert!(path.contains(&a) && path.contains(&p) && !path.contains(&b), "{path:?}");
+    let path: Vec<RenderId> = hit.path().clone();
+    assert!(
+        path.contains(&a) && path.contains(&p) && !path.contains(&b),
+        "{path:?}"
+    );
 }
 
 #[test]
@@ -478,7 +595,12 @@ fn ellipsis_width(direction: TextDirection) -> f64 {
     p.width()
 }
 
-fn fade(direction: TextDirection, soft_wrap: bool, max_lines: Option<usize>, size: Size) -> (Size, DisplayList, Gradient) {
+fn fade(
+    direction: TextDirection,
+    soft_wrap: bool,
+    max_lines: Option<usize>,
+    size: Size,
+) -> (Size, DisplayList, Gradient) {
     let mut t = tree();
     let mut config = ParagraphConfig::new(TextSpan::text(SENTENCE))
         .with_overflow(TextOverflow::Fade)
@@ -509,23 +631,40 @@ fn assert_fade_structure(list: &DisplayList, size: Size, from: Offset, to: Offse
         ops[0]
     );
     assert_eq!(ops[1], DrawOp::ClipRect(bounds));
-    let last = ops.len() - 1;
-    assert_eq!(ops[last], DrawOp::Restore);
-    let DrawOp::DrawRect { rect, paint } = &ops[last - 1] else {
-        panic!("{:?}", ops[last - 1]);
+    let end = ops.len() - 1;
+    assert_eq!(ops[end], DrawOp::Restore);
+    let DrawOp::DrawRect { rect, paint } = &ops[end - 1] else {
+        panic!("{:?}", ops[end - 1]);
     };
     assert_eq!(*rect, bounds);
     assert_eq!(paint.blend_mode, BlendMode::DstIn);
-    let Some(Shader::Gradient(Gradient::Linear { from: f, to: t, stops, .. })) = &paint.shader else {
+    let Some(Shader::Gradient(Gradient::Linear {
+        from: f,
+        to: t,
+        stops,
+        ..
+    })) = &paint.shader
+    else {
         panic!("{:?}", paint.shader);
     };
-    assert!(close(f.dx, from.dx) && close(f.dy, from.dy) && close(t.dx, to.dx) && close(t.dy, to.dy), "{f:?} {t:?}");
+    assert!(
+        close(f.dx, from.dx) && close(f.dy, from.dy) && close(t.dx, to.dx) && close(t.dy, to.dy),
+        "{f:?} {t:?}"
+    );
     assert_eq!(stops.len(), 2);
     assert_eq!(stops[0].color, Color::WHITE);
     assert_eq!(stops[1].color, Color::WHITE.with_alpha(0.0));
     // The text is drawn between the clip and the gradient, inside the layer.
-    assert!(ops[2..last - 1].iter().all(|op| matches!(op, DrawOp::DrawGlyphRun { .. } | DrawOp::Transform(_))));
-    assert!(ops[2..last - 1].iter().any(|op| matches!(op, DrawOp::DrawGlyphRun { .. })));
+    assert!(
+        ops[2..end - 1]
+            .iter()
+            .all(|op| matches!(op, DrawOp::DrawGlyphRun { .. } | DrawOp::Transform(_)))
+    );
+    assert!(
+        ops[2..end - 1]
+            .iter()
+            .any(|op| matches!(op, DrawOp::DrawGlyphRun { .. }))
+    );
 }
 
 #[test]
@@ -564,7 +703,12 @@ fn fade_shader_is_dropped_when_the_text_fits() {
     let p = t.insert(RenderParagraph::new(config));
     t.layout(p, BoxConstraints::loose(Size::new(200.0, 100.0)))
         .unwrap();
-    assert!(t.object::<RenderParagraph>(p).unwrap().overflow_shader().is_none());
+    assert!(
+        t.object::<RenderParagraph>(p)
+            .unwrap()
+            .overflow_shader()
+            .is_none()
+    );
     let list = t.paint(p).unwrap();
     assert!(!list.ops().iter().any(|op| matches!(op, DrawOp::SaveLayer { .. })));
 }
@@ -607,17 +751,38 @@ fn shadows_draw_offset_copies_under_the_text() {
 fn font_features_reach_the_shaper() {
     let mut fonts = FontCollection::with_test_fonts();
     let glyphs = |fonts: &mut FontCollection, style: TextStyle, text: &str| {
-        let p = laid_out(fonts, &TextSpan::text(text).styled(style), &ParagraphStyle::new(), f64::INFINITY);
-        (p.glyph_runs()[0].run.glyphs.iter().map(|g| g.id).collect::<Vec<_>>(), p.width())
+        let p = laid_out(
+            fonts,
+            &TextSpan::text(text).styled(style),
+            &ParagraphStyle::new(),
+            f64::INFINITY,
+        );
+        (
+            p.glyph_runs()[0]
+                .run
+                .glyphs
+                .iter()
+                .map(|g| g.id)
+                .collect::<Vec<_>>(),
+            p.width(),
+        )
     };
     // Noto Sans ligates "fi" and "ffi" by default.
     let (ligated, _) = glyphs(&mut fonts, ten(), "fi office");
     assert_eq!(ligated.len(), 6);
-    let (plain, _) = glyphs(&mut fonts, ten().with_font_features(vec![FontFeature::no_ligatures()]), "fi office");
+    let (plain, _) = glyphs(
+        &mut fonts,
+        ten().with_font_features(vec![FontFeature::no_ligatures()]),
+        "fi office",
+    );
     assert_eq!(plain.len(), 9);
     // Fractions shrink "1/2" into fraction glyphs.
     let (_, wide) = glyphs(&mut fonts, ten(), "x 1/2 0");
-    let (frac, narrow) = glyphs(&mut fonts, ten().with_font_features(vec![FontFeature::new(*b"frac", 1)]), "x 1/2 0");
+    let (frac, narrow) = glyphs(
+        &mut fonts,
+        ten().with_font_features(vec![FontFeature::new(*b"frac", 1)]),
+        "x 1/2 0",
+    );
     assert_close(wide, 31.37);
     assert!(narrow < wide - 5.0, "{narrow}");
     assert_ne!(frac[2], 20);
@@ -631,8 +796,14 @@ fn font_variation_changes_relayout_the_text() {
     let varied = TextSpan::text("abc").styled(ten().with_font_variations(vec![FontVariation::weight(700.0)]));
     // The static Noto Sans has no axes, so nothing visible changes, but the
     // settings take part in layout.
-    assert_eq!(p.content_change(&varied, &TextStyle::new(), 1.0), ContentChange::Layout);
-    assert_eq!(p.content_change(&span, &TextStyle::new(), 1.0), ContentChange::None);
+    assert_eq!(
+        p.content_change(&varied, &TextStyle::new(), 1.0),
+        ContentChange::Layout
+    );
+    assert_eq!(
+        p.content_change(&span, &TextStyle::new(), 1.0),
+        ContentChange::None
+    );
 }
 
 #[test]
@@ -649,8 +820,14 @@ fn fallback_families_shape_characters_the_main_family_lacks() {
     let p = laid_out(&mut fonts, &text, &ParagraphStyle::new(), f64::INFINITY);
     let runs = p.glyph_runs();
     assert_eq!(runs.len(), 2);
-    assert_eq!(runs[0].run.glyphs.iter().map(|g| g.id).collect::<Vec<_>>(), vec![68, 69, 3]);
-    assert_eq!(runs[1].run.glyphs.iter().map(|g| g.id).collect::<Vec<_>>(), vec![23, 124, 55, 96]);
+    assert_eq!(
+        runs[0].run.glyphs.iter().map(|g| g.id).collect::<Vec<_>>(),
+        vec![68, 69, 3]
+    );
+    assert_eq!(
+        runs[1].run.glyphs.iter().map(|g| g.id).collect::<Vec<_>>(),
+        vec![23, 124, 55, 96]
+    );
     assert_ne!(runs[0].run.font.id(), runs[1].run.font.id());
     assert_close(runs[1].origin.dx, 14.36);
     // A style's own fallback list works the same way.
@@ -661,7 +838,11 @@ fn fallback_families_shape_characters_the_main_family_lacks() {
             .with_font_family_fallback([test_fonts::FAMILY]),
     );
     let p = laid_out(&mut fonts, &span, &ParagraphStyle::new(), f64::INFINITY);
-    assert!(p.glyph_runs().iter().all(|r| r.run.glyphs.iter().all(|g| g.id != 0)));
+    assert!(
+        p.glyph_runs()
+            .iter()
+            .all(|r| r.run.glyphs.iter().all(|g| g.id != 0))
+    );
 }
 
 // Width basis and justification.
@@ -739,7 +920,10 @@ fn empty_line_box_in_rtl_sits_at_the_right_edge() {
     let p = laid_out(&mut fonts, &span, &style, 100.0);
     let boxes = p.text_boxes_for_range(3, 4);
     assert_eq!(boxes.len(), 1);
-    assert_rect(boxes[0].rect, (100.0 - LINE_10 * 0.25, LINE_10, 100.0, 2.0 * LINE_10));
+    assert_rect(
+        boxes[0].rect,
+        (100.0 - LINE_10 * 0.25, LINE_10, 100.0, 2.0 * LINE_10),
+    );
     assert_eq!(boxes[0].direction, TextDirection::Rtl);
 }
 
@@ -869,7 +1053,13 @@ fn editable(t: &mut RenderTree, config: EditableConfig, width: f64) -> RenderId 
 }
 
 fn width_of(fonts: &mut FontCollection, text: &str) -> f64 {
-    laid_out(fonts, &TextSpan::text(text), &ParagraphStyle::new(), f64::INFINITY).width()
+    laid_out(
+        fonts,
+        &TextSpan::text(text),
+        &ParagraphStyle::new(),
+        f64::INFINITY,
+    )
+    .width()
 }
 
 #[test]
@@ -880,13 +1070,22 @@ fn selection_endpoints_sit_under_the_first_and_last_boxes() {
     let hello = width_of(&mut FontCollection::with_test_fonts(), "Hello");
     let points = r.endpoints_for_selection(TextSelection::new(0, 5));
     assert_eq!(points.len(), 2);
-    assert!(close(points[0].point.dx, 0.0) && close(points[0].point.dy, LINE_14), "{points:?}");
-    assert!(close(points[1].point.dx, hello) && close(points[1].point.dy, LINE_14), "{points:?}");
+    assert!(
+        close(points[0].point.dx, 0.0) && close(points[0].point.dy, LINE_14),
+        "{points:?}"
+    );
+    assert!(
+        close(points[1].point.dx, hello) && close(points[1].point.dy, LINE_14),
+        "{points:?}"
+    );
     assert_eq!(points[0].direction, Some(TextDirection::Ltr));
     // A caret: one point a preferred line height below the caret's top.
     let points = r.endpoints_for_selection(TextSelection::collapsed(5));
     assert_eq!(points.len(), 1);
-    assert!(close(points[0].point.dx, hello) && close(points[0].point.dy, LINE_14), "{points:?}");
+    assert!(
+        close(points[0].point.dx, hello) && close(points[0].point.dy, LINE_14),
+        "{points:?}"
+    );
     assert_eq!(points[0].direction, None);
     assert!(r.selection_endpoints().is_empty());
 }
@@ -902,7 +1101,9 @@ fn selection_endpoints_across_lines() {
     // "quick" starts at the width of "The " on line 0; the selection ends
     // after "brown" on line 1.
     assert!(close(points[0].point.dx, width_of(&mut fonts, "The ")) && close(points[0].point.dy, LINE_14));
-    assert!(close(points[1].point.dx, width_of(&mut fonts, "brown")) && close(points[1].point.dy, 2.0 * LINE_14));
+    assert!(
+        close(points[1].point.dx, width_of(&mut fonts, "brown")) && close(points[1].point.dy, 2.0 * LINE_14)
+    );
 }
 
 #[test]
@@ -947,13 +1148,22 @@ fn x_at(p: &Paragraph, offset: usize) -> f64 {
 #[test]
 fn gesture_helpers_on_the_editor() {
     let mut fonts = FontCollection::with_test_fonts();
-    let p = laid_out(&mut fonts, &TextSpan::text("The quick brown fox"), &ParagraphStyle::new(), f64::INFINITY);
+    let p = laid_out(
+        &mut fonts,
+        &TextSpan::text("The quick brown fox"),
+        &ParagraphStyle::new(),
+        f64::INFINITY,
+    );
     let y = LINE_14 / 2.0;
     let mut e = TextEditor::new("The quick brown fox");
     // A tap and a drag.
     e.select_position_at(&p, Offset::new(x_at(&p, 4) + 1.0, y), None);
     assert_eq!(e.selection(), TextSelection::collapsed(4));
-    e.select_position_at(&p, Offset::new(x_at(&p, 4) + 1.0, y), Some(Offset::new(x_at(&p, 15) - 1.0, y)));
+    e.select_position_at(
+        &p,
+        Offset::new(x_at(&p, 4) + 1.0, y),
+        Some(Offset::new(x_at(&p, 15) - 1.0, y)),
+    );
     assert_eq!((e.selection().base, e.selection().extent), (4, 15));
     // Word edges: the nearer edge of the word under the point.
     e.select_word_edge(&p, Offset::new(x_at(&p, 4) + 1.0, y));
@@ -982,17 +1192,31 @@ fn gesture_helpers_on_the_render_editable() {
     let id = editable(&mut t, EditableConfig::new("The quick brown fox"), 300.0);
     let r = t.object::<RenderEditable>(id).unwrap();
     let mut fonts = FontCollection::with_test_fonts();
-    let p = laid_out(&mut fonts, &TextSpan::text("The quick brown fox"), &ParagraphStyle::new(), f64::INFINITY);
+    let p = laid_out(
+        &mut fonts,
+        &TextSpan::text("The quick brown fox"),
+        &ParagraphStyle::new(),
+        f64::INFINITY,
+    );
     let y = LINE_14 / 2.0;
     let in_quick = Offset::new(x_at(&p, 6), y);
     let in_fox = Offset::new(x_at(&p, 17), y);
-    assert_eq!(r.select_words_in_range(in_quick, Some(in_fox)), TextSelection::new(4, 19));
+    assert_eq!(
+        r.select_words_in_range(in_quick, Some(in_fox)),
+        TextSelection::new(4, 19)
+    );
     assert_eq!(r.select_position_at(in_quick, None).extent, 6);
-    assert_eq!(r.select_word_edge(Offset::new(x_at(&p, 4) + 1.0, y)), TextSelection::collapsed(4));
+    assert_eq!(
+        r.select_word_edge(Offset::new(x_at(&p, 4) + 1.0, y)),
+        TextSelection::collapsed(4)
+    );
     // Obscured text selects all of it.
     let mut t = tree();
     let config = EditableConfig::new("secret words").with_obscure_text(true);
     let id = editable(&mut t, config, 300.0);
     let r = t.object::<RenderEditable>(id).unwrap();
-    assert_eq!(r.select_words_in_range(Offset::new(5.0, y), None), TextSelection::new(0, 12));
+    assert_eq!(
+        r.select_words_in_range(Offset::new(5.0, y), None),
+        TextSelection::new(0, 12)
+    );
 }

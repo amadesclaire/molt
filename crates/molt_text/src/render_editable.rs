@@ -891,13 +891,20 @@ impl RenderEditable {
         let boxes = if selection.is_collapsed() {
             Vec::new()
         } else {
-            self.paragraph
-                .text_boxes_for_range(self.to_display(selection.start()), self.to_display(selection.end()))
+            self.paragraph.text_boxes_for_range(
+                self.to_display(selection.start()),
+                self.to_display(selection.end()),
+            )
         };
         let (Some(first), Some(last)) = (boxes.first(), boxes.last()) else {
-            let caret = self.paragraph.caret_rect(self.position_to_display(selection.extent_position()));
+            let caret = self
+                .paragraph
+                .caret_rect(self.position_to_display(selection.extent_position()));
             let point = Offset::new(caret.left, caret.top + self.preferred_line_height) + paint_offset;
-            return vec![TextSelectionPoint { point, direction: None }];
+            return vec![TextSelectionPoint {
+                point,
+                direction: None,
+            }];
         };
         let width = self.paragraph.width();
         let edge = |b: &TextBox, start: bool| {
@@ -920,7 +927,9 @@ impl RenderEditable {
     /// [`endpoints_for_selection`](Self::endpoints_for_selection) for the
     /// current selection; empty without one.
     pub fn selection_endpoints(&self) -> Vec<TextSelectionPoint> {
-        self.selection.map(|s| self.endpoints_for_selection(s)).unwrap_or_default()
+        self.selection
+            .map(|s| self.endpoints_for_selection(s))
+            .unwrap_or_default()
     }
 
     // Gestures. Points are in this box's coordinates; the results are for
