@@ -306,6 +306,7 @@ impl ThemeData {
             switch_theme: SwitchThemeData::default(),
             slider_theme: SliderThemeData::default(),
             progress_indicator_theme: ProgressIndicatorThemeData::default(),
+            input_decoration_theme: crate::input_decorator::InputDecorationTheme::default(),
         }
     }
 
@@ -333,6 +334,7 @@ impl ThemeData {
             switch_theme: self.switch_theme,
             slider_theme: self.slider_theme,
             progress_indicator_theme: self.progress_indicator_theme,
+            input_decoration_theme: self.input_decoration_theme,
             material_tap_target_size: self.material_tap_target_size,
             ..base
         }

@@ -17,6 +17,7 @@ mod icon_button;
 mod icon_theme;
 mod icons;
 mod ink;
+mod input_decorator;
 mod input_padding;
 mod list_tile;
 mod material;
@@ -54,6 +55,10 @@ pub use ink::{
     HIGHLIGHT_FADE_DURATION, HOVER_FADE_DURATION, InkPainter, InkWell, InkWellState, RIPPLE_CANCEL_DURATION,
     RIPPLE_FADE_IN_DURATION, RIPPLE_FADE_OUT_DURATION, RIPPLE_RADIUS_DURATION, RipplePaint,
     UNCONFIRMED_RIPPLE_DURATION,
+};
+pub use input_decorator::{
+    FloatingLabelBehavior, InputBorder, InputDecoration, InputDecorationTheme, InputDecorator,
+    InputDecoratorState, RenderInputDecorator,
 };
 pub use input_padding::{InputPadding, RenderInputPadding};
 pub use list_tile::{

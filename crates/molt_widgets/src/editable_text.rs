@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use molt_core::{Color, Size};
 use molt_render::RenderId;
-use molt_semantics::{SemanticsAction, SemanticsProperties};
+use molt_render::objects::proxy;
+use molt_semantics::{ActionArgs, SemanticsAction, SemanticsProperties};
 use molt_text::{
     EditableConfig, LengthLimitingTextInputFormatter, RenderEditable, RenderEditableChange, TextAlign,
     TextDirection, TextEditingValue, TextEditor, TextInputFormatter, TextSelection, TextStyle,
@@ -1040,8 +1041,12 @@ fn semantics_properties(
                     actions.insert(SemanticsAction::Cut);
                 }
             }
+            if widget.enable_interactive_selection {
+                actions.insert(SemanticsAction::SetSelection);
+            }
             if !widget.read_only {
                 actions.insert(SemanticsAction::Paste);
+                actions.insert(SemanticsAction::SetText);
             }
         }
     }
@@ -1094,25 +1099,54 @@ fn semantics_handlers(handle: StateHandle<EditableTextState>) -> SemanticsHandle
         SemanticsAction::Paste,
         Rc::new(move |cx: &mut EventCx<'_>| crate::text_editing_intents::paste(cx, handle)),
     );
+    handlers.push_with_args(
+        SemanticsAction::SetSelection,
+        Rc::new(move |cx: &mut EventCx<'_>, args: &ActionArgs| {
+            if let ActionArgs::SetSelection(s) = args {
+                let selection = TextSelection::new(s.base, s.extent);
+                edit(cx, handle, Some(SelectionChangedCause::Keyboard), false, |e| {
+                    e.editor.set_selection(selection);
+                });
+            }
+        }),
+    );
+    handlers.push_with_args(
+        SemanticsAction::SetText,
+        Rc::new(move |cx: &mut EventCx<'_>, args: &ActionArgs| {
+            if let ActionArgs::SetText(text) = args {
+                let text = text.clone();
+                edit(cx, handle, None, true, |e| {
+                    let all = TextSelection::new(0, e.editor.value.text.len());
+                    e.editor.set_selection(all);
+                    e.editor.insert_text(&text);
+                });
+            }
+        }),
+    );
     handlers
 }
 
-/// The semantics node of a field: a text field with its value, and the
-/// actions it supports, routed to the field.
+/// The semantics node of a field: a text field with its value, its
+/// selection while focused, and the actions it supports, routed to the
+/// field.
 struct EditableSemantics {
     properties: SemanticsProperties,
+    text_selection: Option<molt_semantics::TextSelection>,
     handle: StateHandle<EditableTextState>,
     child: Widget,
 }
 
 impl EditableSemantics {
-    fn render(&self) -> molt_render::RenderSemanticsAnnotations {
-        molt_render::RenderSemanticsAnnotations::new(self.properties.clone()).with_container(true)
+    fn render(&self) -> RenderEditableSemantics {
+        RenderEditableSemantics {
+            properties: self.properties.clone(),
+            text_selection: self.text_selection,
+        }
     }
 }
 
 impl RenderObjectWidget for EditableSemantics {
-    type Render = molt_render::RenderSemanticsAnnotations;
+    type Render = RenderEditableSemantics;
 
     fn create_render_object(&self, cx: &mut BuildCx<'_>) -> Self::Render {
         let element = cx.element();
@@ -1131,6 +1165,65 @@ impl RenderObjectWidget for EditableSemantics {
 
     fn children(&self) -> Children<'_> {
         Children::One(&self.child)
+    }
+}
+
+/// A field's semantics node: a pass-through box like
+/// [`RenderSemanticsAnnotations`](molt_render::RenderSemanticsAnnotations)
+/// with its own node, that also reports the text selection
+/// ([`SemanticsProperties`] has no field for it; Flutter's
+/// `RenderEditable` sets `config.textSelection` itself).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RenderEditableSemantics {
+    properties: SemanticsProperties,
+    text_selection: Option<molt_semantics::TextSelection>,
+}
+
+impl molt_render::RenderObject for RenderEditableSemantics {
+    fn perform_layout(&mut self, ctx: &mut molt_render::LayoutCtx<'_>, constraints: molt_core::BoxConstraints) -> Size {
+        proxy::proxy_layout(ctx, constraints)
+    }
+
+    fn compute_min_intrinsic_width(&self, ctx: &mut molt_render::IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_min_intrinsic_width(ctx, height)
+    }
+
+    fn compute_max_intrinsic_width(&self, ctx: &mut molt_render::IntrinsicCtx<'_>, height: f64) -> f64 {
+        proxy::proxy_max_intrinsic_width(ctx, height)
+    }
+
+    fn compute_min_intrinsic_height(&self, ctx: &mut molt_render::IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_min_intrinsic_height(ctx, width)
+    }
+
+    fn compute_max_intrinsic_height(&self, ctx: &mut molt_render::IntrinsicCtx<'_>, width: f64) -> f64 {
+        proxy::proxy_max_intrinsic_height(ctx, width)
+    }
+
+    fn compute_dry_layout(
+        &self,
+        ctx: &mut molt_render::IntrinsicCtx<'_>,
+        constraints: molt_core::BoxConstraints,
+    ) -> Size {
+        proxy::proxy_dry_layout(ctx, constraints)
+    }
+
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &molt_render::BaselineCtx<'_>,
+        baseline: molt_render::TextBaseline,
+    ) -> Option<f64> {
+        proxy::proxy_baseline(ctx, baseline)
+    }
+
+    fn describe_semantics_configuration(&self, config: &mut molt_semantics::SemanticsConfiguration) {
+        config.is_semantic_boundary = true;
+        self.properties.apply_to(config);
+        config.text_selection = self.text_selection;
+    }
+
+    fn debug_name(&self) -> &'static str {
+        "RenderEditableSemantics"
     }
 }
 
