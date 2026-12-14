@@ -385,11 +385,12 @@ impl BuildOwner {
         result
             .entries
             .iter()
-            .filter_map(|entry| {
+            .enumerate()
+            .filter_map(|(index, entry)| {
                 let element = target_element(&self.render, entry)?;
                 Some(PathEntry {
                     element,
-                    transform: hit_entry_transform(&self.render, entry, position),
+                    transform: hit_entry_transform(&result, index, position),
                 })
             })
             .collect()

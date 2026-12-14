@@ -39,6 +39,7 @@ mod state;
 mod table;
 mod text;
 mod text_input;
+mod ticker_deadlines;
 mod widgets;
 
 /// A shared call log. Tests may use `Rc<RefCell<..>>`; the framework does

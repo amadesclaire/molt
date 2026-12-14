@@ -10,15 +10,16 @@ use std::time::Duration;
 use common::{Drawn, drawn, same_color};
 use molt_core::{Offset, Rect};
 use molt_material::{
-    BOTTOM_APP_BAR_HEIGHT, BottomAppBar, ColorScheme, DefaultTabController, ExpansionTile, ExpansionTileState,
-    FlexibleSpaceBar, Icon, Icons, MaterialApp, NavigationDrawer, NavigationDrawerDestination, NavigationRail,
-    NavigationRailDestination, NavigationRailLabelType, Scaffold, SliverAppBar, Tab, TabBar, TabBarView,
-    TabController, flexible_space_t, flexible_space_values, sliver_app_bar_state,
+    BOTTOM_APP_BAR_HEIGHT, BottomAppBar, ColorScheme, DefaultTabController, ExpansionTile,
+    ExpansionTileState, FlexibleSpaceBar, Icon, Icons, MaterialApp, NavigationDrawer,
+    NavigationDrawerDestination, NavigationRail, NavigationRailDestination, NavigationRailLabelType,
+    Scaffold, SliverAppBar, Tab, TabBar, TabBarView, TabController, flexible_space_t, flexible_space_values,
+    sliver_app_bar_state,
 };
 use molt_widgets::testing::WidgetTester;
 use molt_widgets::{
-    Column, CustomScrollView, Expanded, IntoWidget, Row, ScrollController, SizedBox, SliverToBoxAdapter, Text,
-    Widget,
+    Column, CustomScrollView, Expanded, IntoWidget, Row, ScrollController, SizedBox, SliverToBoxAdapter,
+    Text, Widget,
 };
 
 fn rect_of<W: 'static>(t: &WidgetTester, index: usize) -> Rect {
@@ -88,7 +89,9 @@ fn primary_tab_bar_layout() {
     let (indicator, radius) = ops
         .iter()
         .find_map(|d| match d {
-            Drawn::RRect(r, p) if same_color(p.color, s.primary) => Some((r.rect, (r.top_left.x, r.bottom_left.x))),
+            Drawn::RRect(r, p) if same_color(p.color, s.primary) => {
+                Some((r.rect, (r.top_left.x, r.bottom_left.x)))
+            }
             _ => None,
         })
         .unwrap();
@@ -117,7 +120,10 @@ fn tapping_a_tab_animates_the_indicator_and_the_page() {
     t.pump_and_settle().unwrap();
     assert_eq!(c.value(&t), 2.0);
     assert!(!c.is_index_changing(&t));
-    assert_eq!(primary_indicator(&t), Rect::from_ltrb(three.left, 45.0, three.right, 48.0));
+    assert_eq!(
+        primary_indicator(&t),
+        Rect::from_ltrb(three.left, 45.0, three.right, 48.0)
+    );
     // The view went to the third page.
     assert_eq!(text_rect(&t, "Page 3").left, 0.0);
     assert!(one.left < three.left);
@@ -139,7 +145,10 @@ fn swiping_the_view_drags_the_indicator() {
     // from the first label to the second.
     let value = c.value(&t);
     let page_left = text_rect(&t, "Page 2").left;
-    assert!((value - (1.0 - page_left / 800.0)).abs() < 1e-9, "{value} {page_left}");
+    assert!(
+        (value - (1.0 - page_left / 800.0)).abs() < 1e-9,
+        "{value} {page_left}"
+    );
     assert!(value > 0.3 && value < 0.6, "{value}");
     let indicator = primary_indicator(&t);
     assert!((indicator.left - (one.left + (two.left - one.left) * value)).abs() < 1e-9);
@@ -157,7 +166,8 @@ fn swiping_the_view_drags_the_indicator() {
 fn scrollable_secondary_tabs_start_52_in() {
     let s = ColorScheme::light();
     let mut t = WidgetTester::new();
-    t.pump_widget(tabs_app(TabBar::secondary(three_tabs()).scrollable(true))).unwrap();
+    t.pump_widget(tabs_app(TabBar::secondary(three_tabs()).scrollable(true)))
+        .unwrap();
     let one = text_rect(&t, "One");
     let two = text_rect(&t, "Two");
     // Each tab is its label plus 16 on each side, the first 52 in.
@@ -178,7 +188,12 @@ fn scrollable_secondary_tabs_start_52_in() {
 fn icon_and_text_tabs_are_72_tall() {
     assert_eq!(Tab::text("A").effective_height(), 46.0);
     assert_eq!(Tab::icon(Icon::new(Icons::add())).effective_height(), 46.0);
-    assert_eq!(Tab::text("A").with_icon(Icon::new(Icons::add())).effective_height(), 72.0);
+    assert_eq!(
+        Tab::text("A")
+            .with_icon(Icon::new(Icons::add()))
+            .effective_height(),
+        72.0
+    );
     assert_eq!(
         TabBar::new([Tab::text("A").with_icon(Icon::new(Icons::add()))]).preferred_height(),
         74.0
@@ -229,7 +244,10 @@ fn pinned_sliver_app_bar_collapses_to_the_toolbar() {
     t.pump_widget(sliver_app(big_bar().pinned(true), scroll)).unwrap();
     assert_eq!(big_bar().pinned(true).extents(0.0), (64.0, 200.0));
     // Expanded: 200 tall on the surface; the title sits 72 in and 16 up.
-    assert_eq!(rect_of::<FlexibleSpaceBar>(&t, 0), Rect::from_ltwh(0.0, 0.0, 800.0, 200.0));
+    assert_eq!(
+        rect_of::<FlexibleSpaceBar>(&t, 0),
+        Rect::from_ltwh(0.0, 0.0, 800.0, 200.0)
+    );
     let (fill, color) = bar_fill(&t);
     assert_eq!(fill, Rect::from_ltwh(0.0, 0.0, 800.0, 200.0));
     assert!(same_color(color, s.surface));
@@ -239,12 +257,18 @@ fn pinned_sliver_app_bar_collapses_to_the_toolbar() {
     // Half way.
     scroll.jump_to(&mut t, 68.0);
     t.pump().unwrap();
-    assert_eq!(rect_of::<FlexibleSpaceBar>(&t, 0), Rect::from_ltwh(0.0, 0.0, 800.0, 132.0));
+    assert_eq!(
+        rect_of::<FlexibleSpaceBar>(&t, 0),
+        Rect::from_ltwh(0.0, 0.0, 800.0, 132.0)
+    );
     // Collapsed: the 64 toolbar stays, on the surface container once
     // content is under it.
     scroll.jump_to(&mut t, 500.0);
     t.pump().unwrap();
-    assert_eq!(rect_of::<FlexibleSpaceBar>(&t, 0), Rect::from_ltwh(0.0, 0.0, 800.0, 64.0));
+    assert_eq!(
+        rect_of::<FlexibleSpaceBar>(&t, 0),
+        Rect::from_ltwh(0.0, 0.0, 800.0, 64.0)
+    );
     let (fill, color) = bar_fill(&t);
     assert_eq!(fill, Rect::from_ltwh(0.0, 0.0, 800.0, 64.0));
     assert!(same_color(color, s.surface_container));
@@ -331,10 +355,17 @@ fn indicator_rect(t: &WidgetTester) -> Rect {
 #[test]
 fn navigation_rail_without_labels() {
     let mut t = WidgetTester::new();
-    t.pump_widget(rail_app(NavigationRail::new(destinations()).selected_index(1))).unwrap();
-    assert_eq!(rect_of::<NavigationRail>(&t, 0), Rect::from_ltwh(0.0, 0.0, 80.0, 600.0));
+    t.pump_widget(rail_app(NavigationRail::new(destinations()).selected_index(1)))
+        .unwrap();
+    assert_eq!(
+        rect_of::<NavigationRail>(&t, 0),
+        Rect::from_ltwh(0.0, 0.0, 80.0, 600.0)
+    );
     // 56 tall destinations after 8 at the top; the 56 x 32 pill centered.
-    assert_eq!(indicator_rect(&t), Rect::from_ltwh(12.0, 8.0 + 56.0 + 12.0, 56.0, 32.0));
+    assert_eq!(
+        indicator_rect(&t),
+        Rect::from_ltwh(12.0, 8.0 + 56.0 + 12.0, 56.0, 32.0)
+    );
     assert!(t.find_text("Search").is_empty());
 }
 
@@ -362,7 +393,12 @@ fn navigation_rail_with_all_labels_selects_on_tap() {
 #[test]
 fn extended_navigation_rail_is_256_wide() {
     let mut t = WidgetTester::new();
-    t.pump_widget(rail_app(NavigationRail::new(destinations()).selected_index(0).extended(true))).unwrap();
+    t.pump_widget(rail_app(
+        NavigationRail::new(destinations())
+            .selected_index(0)
+            .extended(true),
+    ))
+    .unwrap();
     assert_eq!(rect_of::<NavigationRail>(&t, 0).width(), 256.0);
     assert_eq!(text_rect(&t, "Home").left, 80.0);
 }
@@ -373,11 +409,9 @@ fn extended_navigation_rail_is_256_wide() {
 #[test]
 fn expansion_tile_reveals_its_children() {
     let mut t = WidgetTester::new();
-    t.pump_widget(MaterialApp::new(Scaffold::new().body(Column::new([ExpansionTile::new(
-        Text::new("More"),
-        [SizedBox::new(800.0, 100.0).into_widget()],
-    )
-    .into_widget()]))))
+    t.pump_widget(MaterialApp::new(Scaffold::new().body(Column::new([
+        ExpansionTile::new(Text::new("More"), [SizedBox::new(800.0, 100.0).into_widget()]).into_widget(),
+    ]))))
     .unwrap();
     let tile = t.find_by_type::<ExpansionTile>()[0];
     assert_eq!(t.rect(tile).unwrap().height(), 56.0);
@@ -435,11 +469,16 @@ fn bottom_app_bar_is_80_tall() {
     t.pump_widget(MaterialApp::new(
         Scaffold::new()
             .body(SizedBox::expand())
-            .bottom_navigation_bar(BottomAppBar::new(Row::new([Icon::new(Icons::menu()).into_widget()]))),
+            .bottom_navigation_bar(BottomAppBar::new(Row::new([
+                Icon::new(Icons::menu()).into_widget()
+            ]))),
     ))
     .unwrap();
     assert_eq!(BOTTOM_APP_BAR_HEIGHT, 80.0);
-    assert_eq!(rect_of::<BottomAppBar>(&t, 0), Rect::from_ltwh(0.0, 520.0, 800.0, 80.0));
+    assert_eq!(
+        rect_of::<BottomAppBar>(&t, 0),
+        Rect::from_ltwh(0.0, 520.0, 800.0, 80.0)
+    );
     // Padded 16 at the start and 12 top and bottom.
     let icon = rect_of::<Icon>(&t, 0);
     assert_eq!(icon.left, 16.0);

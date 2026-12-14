@@ -11,8 +11,8 @@ use molt_core::{Alignment, BoxConstraints, Color, CrossAxisAlignment, EdgeInsets
 use molt_widgets::{
     Align, BuildCx, Column, ConstrainedBox, CustomSingleChildLayout, DefaultTextStyle, Directionality,
     EventCx, IntoWidget, IntrinsicWidth, MediaQuery, ModalRoute, Navigator, NavigatorHandle, Opacity,
-    OwnerContext, Padding, PopupMenuLayout, RelativeRect, Route, RouteId, RouteResultCallback,
-    RouteSettings, Row, SingleChildScrollView, SizedBox, StatelessWidget, ValueCallback, Widget,
+    OwnerContext, Padding, PopupMenuLayout, RelativeRect, Route, RouteId, RouteResultCallback, RouteSettings,
+    Row, SingleChildScrollView, SizedBox, StatelessWidget, ValueCallback, Widget,
 };
 
 use crate::divider::Divider;
@@ -291,7 +291,13 @@ impl<T: Clone + PartialEq + 'static> Route for PopupMenuRoute<T> {
             .into_widget()
     }
 
-    fn build_transitions(&self, _cx: &mut BuildCx<'_>, _animation: f64, _secondary: f64, child: Widget) -> Widget {
+    fn build_transitions(
+        &self,
+        _cx: &mut BuildCx<'_>,
+        _animation: f64,
+        _secondary: f64,
+        child: Widget,
+    ) -> Widget {
         child
     }
 }
@@ -311,7 +317,12 @@ impl<T> fmt::Debug for PopupMenu<T> {
 }
 
 impl<T: Clone + PartialEq + 'static> PopupMenu<T> {
-    fn item(cx: &mut BuildCx<'_>, item: &PopupMenuItem<T>, navigator: Option<NavigatorHandle>, autofocus: bool) -> Widget {
+    fn item(
+        cx: &mut BuildCx<'_>,
+        item: &PopupMenuItem<T>,
+        navigator: Option<NavigatorHandle>,
+        autofocus: bool,
+    ) -> Widget {
         let theme = Theme::of(cx);
         let scheme = &theme.color_scheme;
         let color = if item.enabled {
@@ -339,12 +350,22 @@ impl<T: Clone + PartialEq + 'static> PopupMenu<T> {
             ])
             .into_widget();
         }
-        let body = ConstrainedBox::new(BoxConstraints::new(0.0, f64::INFINITY, item.height, f64::INFINITY)).child(
+        let body = ConstrainedBox::new(BoxConstraints::new(
+            0.0,
+            f64::INFINITY,
+            item.height,
+            f64::INFINITY,
+        ))
+        .child(
             Padding::new(
                 item.padding
                     .unwrap_or(EdgeInsets::symmetric(MENU_HORIZONTAL_PADDING, 0.0)),
             )
-            .child(Align::new(Alignment::CENTER_LEFT).factors(Some(1.0), None).child(content)),
+            .child(
+                Align::new(Alignment::CENTER_LEFT)
+                    .factors(Some(1.0), None)
+                    .child(content),
+            ),
         );
         let mut ink = InkWell::new().child(body).autofocus(autofocus);
         if item.enabled {
@@ -382,21 +403,26 @@ impl<T: Clone + PartialEq + 'static> StatelessWidget for PopupMenu<T> {
                     .into_widget(),
             );
         }
-        let list = ConstrainedBox::new(BoxConstraints::new(MENU_MIN_WIDTH, MENU_MAX_WIDTH, 0.0, f64::INFINITY))
-            .child(IntrinsicWidth {
-                step_width: Some(MENU_WIDTH_STEP),
-                step_height: None,
-                child: Some(
-                    SingleChildScrollView::new(
-                        Padding::new(EdgeInsets::symmetric(0.0, molt_widgets::MENU_VERTICAL_PADDING)).child(
-                            Column::new(children)
-                                .main_axis_size(MainAxisSize::Min)
-                                .cross_axis_alignment(CrossAxisAlignment::Stretch),
-                        ),
-                    )
-                    .into_widget(),
-                ),
-            });
+        let list = ConstrainedBox::new(BoxConstraints::new(
+            MENU_MIN_WIDTH,
+            MENU_MAX_WIDTH,
+            0.0,
+            f64::INFINITY,
+        ))
+        .child(IntrinsicWidth {
+            step_width: Some(MENU_WIDTH_STEP),
+            step_height: None,
+            child: Some(
+                SingleChildScrollView::new(
+                    Padding::new(EdgeInsets::symmetric(0.0, molt_widgets::MENU_VERTICAL_PADDING)).child(
+                        Column::new(children)
+                            .main_axis_size(MainAxisSize::Min)
+                            .cross_axis_alignment(CrossAxisAlignment::Stretch),
+                    ),
+                )
+                .into_widget(),
+            ),
+        });
         Opacity::new(opacity)
             .child(
                 Material::new()
@@ -432,7 +458,11 @@ pub fn show_menu<T: Clone + PartialEq + 'static>(
 }
 
 /// The rectangle of `element` relative to the overlay of `navigator`.
-pub fn relative_rect_in_overlay(cx: &EventCx<'_>, navigator: NavigatorHandle, element: molt_widgets::ElementId) -> Option<RelativeRect> {
+pub fn relative_rect_in_overlay(
+    cx: &EventCx<'_>,
+    navigator: NavigatorHandle,
+    element: molt_widgets::ElementId,
+) -> Option<RelativeRect> {
     let owner = cx.owner();
     let tree = owner.render_tree();
     let button = tree.global_rect(owner.render_object_of(element)?)?;
@@ -576,21 +606,29 @@ impl<T: Clone + PartialEq + 'static> PopupMenuButton<T> {
         }
         let on_selected = self.on_selected.clone();
         let on_canceled = self.on_canceled.clone();
-        let on_result: RouteResultCallback = Rc::new(move |cx: &mut EventCx<'_>, value: Option<Rc<dyn Any>>| {
-            match value.as_ref().and_then(|v| v.downcast_ref::<T>()) {
-                Some(v) => {
-                    if let Some(f) = &on_selected {
-                        f(cx, v.clone());
+        let on_result: RouteResultCallback =
+            Rc::new(move |cx: &mut EventCx<'_>, value: Option<Rc<dyn Any>>| {
+                match value.as_ref().and_then(|v| v.downcast_ref::<T>()) {
+                    Some(v) => {
+                        if let Some(f) = &on_selected {
+                            f(cx, v.clone());
+                        }
+                    }
+                    None => {
+                        if let Some(f) = &on_canceled {
+                            f(cx);
+                        }
                     }
                 }
-                None => {
-                    if let Some(f) = &on_canceled {
-                        f(cx);
-                    }
-                }
-            }
-        });
-        show_menu(cx, navigator, position, items, self.initial_value.clone(), Some(on_result));
+            });
+        show_menu(
+            cx,
+            navigator,
+            position,
+            items,
+            self.initial_value.clone(),
+            Some(on_result),
+        );
     }
 }
 

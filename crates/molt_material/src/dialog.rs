@@ -247,7 +247,11 @@ impl AlertDialog {
             EdgeInsets::ltrb(24.0, top, 24.0, bottom)
         });
         let content = self.content_padding.unwrap_or_else(|| {
-            let top = if has_title || self.icon.is_some() { 16.0 } else { 24.0 };
+            let top = if has_title || self.icon.is_some() {
+                16.0
+            } else {
+                24.0
+            };
             EdgeInsets::ltrb(24.0, top, 24.0, 24.0)
         });
         let actions = self
@@ -277,10 +281,13 @@ impl StatelessWidget for AlertDialog {
             );
         }
         if let Some(title) = &self.title {
-            let style = dt
-                .title_text_style
-                .clone()
-                .unwrap_or_else(|| theme.text_theme.headline_small.clone().with_color(scheme.on_surface));
+            let style = dt.title_text_style.clone().unwrap_or_else(|| {
+                theme
+                    .text_theme
+                    .headline_small
+                    .clone()
+                    .with_color(scheme.on_surface)
+            });
             let (alignment, text_align) = if centered {
                 (Alignment::CENTER, TextAlign::Center)
             } else {
@@ -303,10 +310,8 @@ impl StatelessWidget for AlertDialog {
                     .with_color(scheme.on_surface_variant)
             });
             children.push(
-                Flexible::new(
-                    Padding::new(content_pad).child(DefaultTextStyle::new(style, content.clone())),
-                )
-                .into_widget(),
+                Flexible::new(Padding::new(content_pad).child(DefaultTextStyle::new(style, content.clone())))
+                    .into_widget(),
             );
         }
         if !self.actions.is_empty() {
@@ -375,7 +380,11 @@ impl StatelessWidget for SimpleDialog {
         let scheme = &theme.color_scheme;
         let mut children = Vec::new();
         if let Some(title) = &self.title {
-            let style = theme.text_theme.headline_small.clone().with_color(scheme.on_surface);
+            let style = theme
+                .text_theme
+                .headline_small
+                .clone()
+                .with_color(scheme.on_surface);
             children.push(
                 Padding::new(
                     self.title_padding
@@ -392,15 +401,13 @@ impl StatelessWidget for SimpleDialog {
             16.0,
         ));
         children.push(
-            Flexible::new(
-                SingleChildScrollView::new(
-                    Padding::new(content_padding).child(
-                        Column::new(self.children.clone())
-                            .main_axis_size(MainAxisSize::Min)
-                            .cross_axis_alignment(CrossAxisAlignment::Stretch),
-                    ),
+            Flexible::new(SingleChildScrollView::new(
+                Padding::new(content_padding).child(
+                    Column::new(self.children.clone())
+                        .main_axis_size(MainAxisSize::Min)
+                        .cross_axis_alignment(CrossAxisAlignment::Stretch),
                 ),
-            )
+            ))
             .into_widget(),
         );
         Dialog::new()
@@ -575,7 +582,13 @@ impl Route for DialogRoute {
         }
     }
 
-    fn build_transitions(&self, _cx: &mut BuildCx<'_>, animation: f64, _secondary: f64, child: Widget) -> Widget {
+    fn build_transitions(
+        &self,
+        _cx: &mut BuildCx<'_>,
+        animation: f64,
+        _secondary: f64,
+        child: Widget,
+    ) -> Widget {
         let (scale, opacity) = dialog_transition_values(animation);
         FadeTransition::new(opacity)
             .child(ScaleTransition::new(scale).child(child))

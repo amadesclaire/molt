@@ -13,8 +13,8 @@ use molt_render::{HitTestCtx, IntrinsicCtx, LayoutCtx, PaintCtx, RenderObject};
 use molt_widgets::{
     Align, BuildCx, Children, Column, DefaultTextStyle, ElementId, EventCx, IgnorePointer, InheritedWidget,
     IntoWidget, NotificationListener, OwnerContext, PageController, PageView, RenderMut, RenderObjectWidget,
-    ScrollNotification, SingleChildScrollView, SizedBox, State, StateHandle, StatefulWidget, Text, ValueCallback,
-    Widget,
+    ScrollNotification, SingleChildScrollView, SizedBox, State, StateHandle, StatefulWidget, Text,
+    ValueCallback, Widget,
 };
 
 use crate::icon_theme::{IconTheme, IconThemeData};
@@ -158,7 +158,9 @@ impl TabController {
     /// Whether an [`animate_to`](Self::animate_to) runs. Flutter's
     /// `indexIsChanging`.
     pub fn is_index_changing(&self, cx: &impl OwnerContext) -> bool {
-        self.state.read(cx, TabControllerState::is_changing).unwrap_or(false)
+        self.state
+            .read(cx, TabControllerState::is_changing)
+            .unwrap_or(false)
     }
 
     /// Selects `index`, moving the indicator over 300 ms (ease).
@@ -356,13 +358,11 @@ impl Tab {
             .clone()
             .or_else(|| self.text.clone().map(|t| Text::new(t).into_widget()));
         match (&self.icon, text) {
-            (Some(icon), Some(text)) => Column::new([
-                icon.clone(),
-                SizedBox::new(0.0, 10.0).into_widget(),
-                text,
-            ])
-            .main_axis_size(MainAxisSize::Min)
-            .into_widget(),
+            (Some(icon), Some(text)) => {
+                Column::new([icon.clone(), SizedBox::new(0.0, 10.0).into_widget(), text])
+                    .main_axis_size(MainAxisSize::Min)
+                    .into_widget()
+            }
             (Some(icon), None) => icon.clone(),
             (None, Some(text)) => text,
             (None, None) => SizedBox::shrink().into_widget(),
@@ -528,7 +528,10 @@ impl molt_widgets::StatelessWidget for TabBar {
                 value,
                 scrollable: self.is_scrollable,
                 label_indicator: self.primary,
-                indicator_color: self.indicator_color.or(tt.indicator_color).unwrap_or(scheme.primary),
+                indicator_color: self
+                    .indicator_color
+                    .or(tt.indicator_color)
+                    .unwrap_or(scheme.primary),
                 indicator_weight: if self.primary { 3.0 } else { 2.0 },
                 divider_color: self
                     .divider_color
@@ -616,7 +619,11 @@ impl RenderTabBar {
         };
         let last = rects.len().checked_sub(1)?;
         let value = self.config.value.clamp(0.0, f64::MAX);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped, small")]
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "clamped, small"
+        )]
         let lo = (value.floor() as usize).min(last);
         let hi = (lo + 1).min(last);
         #[allow(clippy::cast_precision_loss, reason = "tab counts are small")]
@@ -624,7 +631,12 @@ impl RenderTabBar {
         let (a, b) = (rects[lo], rects[hi]);
         let left = a.left + (b.left - a.left) * t;
         let right = a.right + (b.right - a.right) * t;
-        Some(Rect::from_ltrb(left, height - self.config.indicator_weight, right, height))
+        Some(Rect::from_ltrb(
+            left,
+            height - self.config.indicator_weight,
+            right,
+            height,
+        ))
     }
 
     fn label_widths(&self, ctx: &mut IntrinsicCtx<'_>) -> Vec<f64> {
@@ -654,13 +666,25 @@ impl RenderObject for RenderTabBar {
             (w - 2.0 * TAB_LABEL_PADDING).max(0.0)
         };
         let label_sizes: Vec<Size> = (0..n)
-            .map(|i| ctx.layout_child(children[n + i], BoxConstraints::new(0.0, label_max, 0.0, tab_height)))
+            .map(|i| {
+                ctx.layout_child(
+                    children[n + i],
+                    BoxConstraints::new(0.0, label_max, 0.0, tab_height),
+                )
+            })
             .collect();
         let widths: Vec<f64> = if self.config.scrollable {
-            label_sizes.iter().map(|s| s.width + 2.0 * TAB_LABEL_PADDING).collect()
+            label_sizes
+                .iter()
+                .map(|s| s.width + 2.0 * TAB_LABEL_PADDING)
+                .collect()
         } else {
             #[allow(clippy::cast_precision_loss, reason = "tab counts are small")]
-            let w = if n == 0 { 0.0 } else { constraints.max_width / n as f64 };
+            let w = if n == 0 {
+                0.0
+            } else {
+                constraints.max_width / n as f64
+            };
             vec![w; n]
         };
         let start = if self.config.scrollable {
@@ -875,7 +899,11 @@ impl State<TabBarView> for TabBarViewState {
                     c.set_offset(cx, page - index);
                 }
                 ScrollNotification::ScrollEnd { .. } => {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "page >= 0")]
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "page >= 0"
+                    )]
                     let settled = page.round().max(0.0) as usize;
                     c.set_index(cx, settled);
                 }

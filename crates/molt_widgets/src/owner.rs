@@ -25,7 +25,6 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use molt_core::tree::Tree;
 use molt_core::{BoxConstraints, Offset, Size};
@@ -68,9 +67,9 @@ pub struct BuildOwner {
     build_count: u64,
     /// The root render object and constraints of the last layout.
     last_layout: Option<(RenderId, BoxConstraints)>,
-    /// States with an active ticker, mapped to the frame timestamp of their
-    /// first tick (`None` until that frame).
-    pub(crate) tickers: HashMap<ElementId, Option<Duration>>,
+    /// States with an active ticker, with the frame timestamp of their
+    /// first tick and the deadline they asked for after their last tick.
+    pub(crate) tickers: HashMap<ElementId, crate::ticker::TickerEntry>,
     /// Pointer input: gestures, listeners, the mouse tracker.
     pub(crate) input: InputState,
     /// Keyboard focus and held keys.

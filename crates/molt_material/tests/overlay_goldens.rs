@@ -9,16 +9,16 @@ use std::time::Duration;
 use molt_core::{Affine, EdgeInsets, Offset, Size};
 use molt_harness::{assert_golden, render_scene_to_rgba};
 use molt_material::{
-    AlertDialog, AppBar, DefaultTabController, FlexibleSpaceBar, FloatingActionButton, Icon, IconButton, Icons,
-    ListTile, MaterialApp, ModalBottomSheetRoute, NavigationDrawer, NavigationDrawerDestination, NavigationRail,
-    NavigationRailDestination, NavigationRailLabelType, PopupMenuButton, PopupMenuDivider, PopupMenuEntry,
-    PopupMenuItem, Scaffold, ScaffoldMessenger, SliverAppBar, SnackBar, SnackBarAction, Tab, TabBar, TabBarView,
-    TextButton, ThemeData, Tooltip, show_dialog,
+    AlertDialog, AppBar, DefaultTabController, FlexibleSpaceBar, FloatingActionButton, Icon, IconButton,
+    Icons, ListTile, MaterialApp, ModalBottomSheetRoute, NavigationDrawer, NavigationDrawerDestination,
+    NavigationRail, NavigationRailDestination, NavigationRailLabelType, PopupMenuButton, PopupMenuDivider,
+    PopupMenuEntry, PopupMenuItem, Scaffold, ScaffoldMessenger, SliverAppBar, SnackBar, SnackBarAction, Tab,
+    TabBar, TabBarView, TextButton, ThemeData, Tooltip, show_dialog,
 };
 use molt_widgets::testing::WidgetTester;
 use molt_widgets::{
-    Center, Column, CustomScrollView, Expanded, IntoWidget, Navigator, Padding, Row, ScrollController, SizedBox,
-    SliverToBoxAdapter, Text, Widget,
+    Center, Column, CustomScrollView, Expanded, IntoWidget, Navigator, Padding, Row, ScrollController,
+    SizedBox, SliverToBoxAdapter, Text, Widget,
 };
 
 /// Pumps `home` in a `MaterialApp` with `theme` at `width` x `height`,
@@ -64,8 +64,12 @@ fn open_dialog(t: &mut WidgetTester) {
                 .title(Text::new("Delete draft?"))
                 .content(Text::new("The draft will be removed from this device."))
                 .actions([
-                    TextButton::new(Text::new("Cancel")).on_pressed(|_| {}).into_widget(),
-                    TextButton::new(Text::new("Delete")).on_pressed(|_| {}).into_widget(),
+                    TextButton::new(Text::new("Cancel"))
+                        .on_pressed(|_| {})
+                        .into_widget(),
+                    TextButton::new(Text::new("Delete"))
+                        .on_pressed(|_| {})
+                        .into_widget(),
                 ])
                 .into_widget()
         },
@@ -213,8 +217,12 @@ fn tabs_page() -> Widget {
             ])
             .into_widget(),
             SizedBox::new(0.0, 16.0).into_widget(),
-            TabBar::secondary([Tab::text("Overview"), Tab::text("Specifications"), Tab::text("Reviews")])
-                .into_widget(),
+            TabBar::secondary([
+                Tab::text("Overview"),
+                Tab::text("Specifications"),
+                Tab::text("Reviews"),
+            ])
+            .into_widget(),
             Expanded::new(TabBarView::new([
                 body_text(),
                 Text::new("Second").into_widget(),
@@ -241,7 +249,11 @@ fn sliver_page() -> Widget {
                     .into_widget(),
                 SliverToBoxAdapter::new(Column::new(
                     (1..=20)
-                        .map(|i| ListTile::new().title(Text::new(format!("Item {i}"))).into_widget())
+                        .map(|i| {
+                            ListTile::new()
+                                .title(Text::new(format!("Item {i}")))
+                                .into_widget()
+                        })
                         .collect::<Vec<_>>(),
                 ))
                 .into_widget(),
@@ -302,12 +314,60 @@ macro_rules! golden_pair {
     };
 }
 
-golden_pair!(alert_dialog_light, alert_dialog_dark, "alert_dialog", 400, 400, dialog_page(), open_dialog);
-golden_pair!(snack_bar_fab_light, snack_bar_fab_dark, "snack_bar_fab", 400, 320, snack_page(), show_snack);
-golden_pair!(popup_menu_light, popup_menu_dark, "popup_menu", 360, 320, menu_page(), open_menu);
-golden_pair!(tooltip_light, tooltip_dark, "tooltip", 300, 160, tooltip_page(), long_press_center);
-golden_pair!(drawer_light, drawer_dark, "drawer", 420, 360, drawer_page(), open_drawer);
-golden_pair!(bottom_sheet_light, bottom_sheet_dark, "bottom_sheet", 400, 420, sheet_page(), open_sheet);
+golden_pair!(
+    alert_dialog_light,
+    alert_dialog_dark,
+    "alert_dialog",
+    400,
+    400,
+    dialog_page(),
+    open_dialog
+);
+golden_pair!(
+    snack_bar_fab_light,
+    snack_bar_fab_dark,
+    "snack_bar_fab",
+    400,
+    320,
+    snack_page(),
+    show_snack
+);
+golden_pair!(
+    popup_menu_light,
+    popup_menu_dark,
+    "popup_menu",
+    360,
+    320,
+    menu_page(),
+    open_menu
+);
+golden_pair!(
+    tooltip_light,
+    tooltip_dark,
+    "tooltip",
+    300,
+    160,
+    tooltip_page(),
+    long_press_center
+);
+golden_pair!(
+    drawer_light,
+    drawer_dark,
+    "drawer",
+    420,
+    360,
+    drawer_page(),
+    open_drawer
+);
+golden_pair!(
+    bottom_sheet_light,
+    bottom_sheet_dark,
+    "bottom_sheet",
+    400,
+    420,
+    sheet_page(),
+    open_sheet
+);
 golden_pair!(tabs_light, tabs_dark, "tabs", 420, 220, tabs_page(), nothing);
 golden_pair!(
     sliver_app_bar_expanded_light,
@@ -327,4 +387,12 @@ golden_pair!(
     sliver_page(),
     collapse_sliver
 );
-golden_pair!(navigation_rail_light, navigation_rail_dark, "navigation_rail", 400, 360, rail_page(), nothing);
+golden_pair!(
+    navigation_rail_light,
+    navigation_rail_dark,
+    "navigation_rail",
+    400,
+    360,
+    rail_page(),
+    nothing
+);

@@ -653,7 +653,11 @@ fn intrinsic_width<T: Clone + PartialEq + 'static>(widget: &DropdownMenu<T>, fie
         );
     }
     IntrinsicWidth::new()
-        .child(Column::new(children).cross_axis_alignment(CrossAxisAlignment::Stretch))
+        .child(
+            Column::new(children)
+                .main_axis_size(molt_core::MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch),
+        )
         .into_widget()
 }
 

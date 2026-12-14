@@ -265,10 +265,13 @@ impl StatelessWidget for SnackBar {
         let behavior = self.effective_behavior(st);
         let floating = behavior == SnackBarBehavior::Floating;
         let direction = Directionality::maybe_of(cx).unwrap_or(TextDirection::Ltr);
-        let content_style = st
-            .content_text_style
-            .clone()
-            .unwrap_or_else(|| theme.text_theme.body_medium.clone().with_color(scheme.on_inverse_surface));
+        let content_style = st.content_text_style.clone().unwrap_or_else(|| {
+            theme
+                .text_theme
+                .body_medium
+                .clone()
+                .with_color(scheme.on_inverse_surface)
+        });
         let mut row = vec![
             Expanded::new(
                 Padding::new(EdgeInsets::symmetric(0.0, SNACK_BAR_VERTICAL_PADDING))
@@ -334,10 +337,11 @@ impl StatelessWidget for SnackBar {
             TextDirection::Rtl => (end, 16.0),
         };
         let body = Padding::new(EdgeInsets::ltrb(start_pad, 0.0, end_pad, 0.0)).child(Row::new(row));
-        let shape = self
-            .shape
-            .or(st.shape)
-            .unwrap_or(if floating { MaterialShape::rounded(4.0) } else { MaterialShape::Rectangle });
+        let shape = self.shape.or(st.shape).unwrap_or(if floating {
+            MaterialShape::rounded(4.0)
+        } else {
+            MaterialShape::Rectangle
+        });
         let mut snack = Material::new()
             .color(
                 self.background_color
@@ -356,11 +360,9 @@ impl StatelessWidget for SnackBar {
                 .unwrap_or(SNACK_BAR_FLOATING_MARGIN);
             snack = match self.width.or(st.width) {
                 Some(width) => Padding::new(EdgeInsets::ltrb(0.0, margin.top, 0.0, margin.bottom))
-                    .child(
-                        Align::new(Alignment::CENTER).child(
-                            ConstrainedBox::new(BoxConstraints::tight_for(Some(width), None)).child(snack),
-                        ),
-                    )
+                    .child(Align::new(Alignment::CENTER).child(
+                        ConstrainedBox::new(BoxConstraints::tight_for(Some(width), None)).child(snack),
+                    ))
                     .into_widget(),
                 None => Padding::new(margin).child(snack).into_widget(),
             };

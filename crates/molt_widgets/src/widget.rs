@@ -206,6 +206,27 @@ pub trait State<W>: 'static {
     /// Ticks run in tree order, before the frame's build phase.
     fn on_tick(&mut self, _widget: &W, _cx: &mut BuildCx<'_>, _elapsed: Duration) {}
 
+    /// How long after the tick at `elapsed` this state next needs a tick,
+    /// read by the framework right after every [`on_tick`](Self::on_tick)
+    /// while the ticker still runs. `elapsed` is the value that `on_tick`
+    /// just got.
+    ///
+    /// `None`, the default, means "every frame", which is what animations
+    /// need. A state that only changes at known moments (a caret blink, a
+    /// clock showing seconds) returns the delay to the next moment, so
+    /// [`BuildOwner::next_ticker_deadline`](crate::BuildOwner::next_ticker_deadline)
+    /// lets a shell sleep until then instead of drawing every frame.
+    ///
+    /// This is a hint, not a promise: `on_tick` is still called on every
+    /// frame that runs while the ticker is active, also before the
+    /// deadline (because something else asked for a frame), so it must
+    /// compute its value from `elapsed` and do nothing when nothing
+    /// changed. Flutter has no counterpart; its tickers always ask for the
+    /// next frame.
+    fn next_tick_after(&self, _elapsed: Duration) -> Option<Duration> {
+        None
+    }
+
     /// Called after `init_state`, and before the next `build` whenever an
     /// inherited widget this state depends on changes.
     fn did_change_dependencies(&mut self, _cx: &mut BuildCx<'_>) {}
@@ -662,6 +683,7 @@ pub(crate) trait AnyState {
     fn init_state(&mut self, widget: &dyn Any, cx: &mut BuildCx<'_>);
     fn did_update_widget(&mut self, old: &dyn Any, new: &dyn Any, cx: &mut BuildCx<'_>);
     fn on_tick(&mut self, widget: &dyn Any, cx: &mut BuildCx<'_>, elapsed: Duration);
+    fn next_tick_after(&self, elapsed: Duration) -> Option<Duration>;
     fn did_change_dependencies(&mut self, cx: &mut BuildCx<'_>);
     fn build(&mut self, widget: &dyn Any, cx: &mut BuildCx<'_>) -> Option<Widget>;
     fn deactivate(&mut self);
@@ -700,6 +722,10 @@ impl<W: 'static, S: State<W>> AnyState for StateBox<W, S> {
         if let Some(widget) = widget.downcast_ref::<W>() {
             self.state.on_tick(widget, cx, elapsed);
         }
+    }
+
+    fn next_tick_after(&self, elapsed: Duration) -> Option<Duration> {
+        self.state.next_tick_after(elapsed)
     }
 
     fn did_change_dependencies(&mut self, cx: &mut BuildCx<'_>) {

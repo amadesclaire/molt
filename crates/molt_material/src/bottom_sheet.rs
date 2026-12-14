@@ -5,7 +5,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
 
-use molt_animation::{AnimationController, Curve, Cubic, curves};
+use molt_animation::{AnimationController, Cubic, Curve, curves};
 use molt_core::{Alignment, BorderRadius, BoxConstraints, Color, EdgeInsets, Offset, Radius, Size};
 use molt_widgets::{
     Align, BuildCx, CustomSingleChildLayout, DragEndDetails, DragUpdateDetails, EventCx, GestureDetector,
@@ -109,9 +109,13 @@ impl StatelessWidget for BottomSheet {
         let bt = &theme.bottom_sheet_theme;
         let scheme = &theme.color_scheme;
         let top = Radius::circular(28.0);
-        let shape = self.shape.or(bt.shape).unwrap_or(MaterialShape::RoundedRectangle(
-            BorderRadius::vertical(top, Radius::ZERO),
-        ));
+        let shape =
+            self.shape
+                .or(bt.shape)
+                .unwrap_or(MaterialShape::RoundedRectangle(BorderRadius::vertical(
+                    top,
+                    Radius::ZERO,
+                )));
         let content = if self.show_drag_handle.or(bt.show_drag_handle).unwrap_or(false) {
             let handle = SizedBox::new(DRAG_HANDLE_AREA, DRAG_HANDLE_AREA).child(
                 Align::new(Alignment::CENTER).child(
@@ -310,17 +314,15 @@ impl State<ModalSheetPage> for ModalSheetState {
                 .child(sheet)
                 .into_widget();
         }
-        let layout = CustomSingleChildLayout::new(
-            ModalBottomSheetLayout {
-                progress,
-                drag: self.drag,
-                is_scroll_controlled: route.is_scroll_controlled,
-                max_width: theme
-                    .bottom_sheet_theme
-                    .max_width
-                    .unwrap_or(BOTTOM_SHEET_MAX_WIDTH),
-            },
-        )
+        let layout = CustomSingleChildLayout::new(ModalBottomSheetLayout {
+            progress,
+            drag: self.drag,
+            is_scroll_controlled: route.is_scroll_controlled,
+            max_width: theme
+                .bottom_sheet_theme
+                .max_width
+                .unwrap_or(BOTTOM_SHEET_MAX_WIDTH),
+        })
         .child(sheet);
         if route.use_safe_area {
             let mut safe = SafeArea::new(layout);
@@ -468,7 +470,13 @@ impl Route for ModalBottomSheetRoute {
         ModalSheetPage { route: self.clone() }.into_widget()
     }
 
-    fn build_transitions(&self, _cx: &mut BuildCx<'_>, _animation: f64, _secondary: f64, child: Widget) -> Widget {
+    fn build_transitions(
+        &self,
+        _cx: &mut BuildCx<'_>,
+        _animation: f64,
+        _secondary: f64,
+        child: Widget,
+    ) -> Widget {
         child
     }
 }

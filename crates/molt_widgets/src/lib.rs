@@ -22,7 +22,10 @@
 //! plain field and drives it from [`State::on_tick`] while its ticker runs
 //! ([`BuildCx::start_ticker`]). A shell calls [`BuildOwner::begin_frame`]
 //! before each [`BuildOwner::pump`] and keeps scheduling frames while
-//! [`BuildOwner::has_active_tickers`]. [`ImplicitlyAnimatedWidget`],
+//! [`BuildOwner::has_active_tickers`], or sleeps until
+//! [`BuildOwner::next_ticker_deadline`] when every running ticker only
+//! needs a frame at a known time (the caret blink does this,
+//! [`State::next_tick_after`]). [`ImplicitlyAnimatedWidget`],
 //! [`TweenAnimationBuilder`] and the `Animated*` widgets build on that; the
 //! `*Transition` widgets show a value the parent passes in.
 //!

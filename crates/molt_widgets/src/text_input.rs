@@ -436,7 +436,7 @@ impl BuildOwner {
             .render
             .object::<RenderEditable>(id)
             .and_then(RenderEditable::caret_rect)
-            .map(|rect| crate::geometry::local_to_global(&self.render, id, false).transform_rect_bbox(rect));
+            .map(|rect| crate::geometry::local_to_global(&self.render, id).transform_rect_bbox(rect));
         if let Some(input) = self.render.service_mut::<TextInput>() {
             input.state.cursor_area = area;
         }

@@ -11,9 +11,9 @@ use molt_core::{Alignment, BorderRadius, Color, EdgeInsets, EdgeInsetsDirectiona
 use molt_widgets::{
     Actions, Align, BuildCx, Callback, ColoredBox, ConstrainedBox, CustomMultiChildLayout, DefaultTextStyle,
     Directionality, DismissIntent, DragEndDetails, DragUpdateDetails, EventCx, FocusHandle, FocusScope,
-    GestureDetector, GlobalKey, HitTestBehavior, ValueCallback, InheritedWidget, IntoWidget, Key, LayoutId, ListView,
+    GestureDetector, GlobalKey, HitTestBehavior, InheritedWidget, IntoWidget, Key, LayoutId, ListView,
     MediaQuery, ModalRoute, OwnerContext, PaddingDirectional, PopScope, RepaintBoundary, Row, SizedBox,
-    Stack, State, StateHandle, StatefulWidget, Widget,
+    Stack, State, StateHandle, StatefulWidget, ValueCallback, Widget,
 };
 
 use crate::banner::BannerPresentationScope;
@@ -303,7 +303,8 @@ impl NavigationDrawer {
         };
         let row = PaddingDirectional::new(EdgeInsetsDirectional::from_steb(16.0, 0.0, 24.0, 0.0)).child(
             Row::new([
-                IconTheme::merge(IconThemeData::new().with_color(icon_color).with_size(24.0), icon).into_widget(),
+                IconTheme::merge(IconThemeData::new().with_color(icon_color).with_size(24.0), icon)
+                    .into_widget(),
                 SizedBox::new(12.0, 0.0).into_widget(),
                 DefaultTextStyle::new(
                     theme.text_theme.label_large.clone().with_color(label_color),
@@ -566,7 +567,10 @@ impl Scaffold {
     }
 
     /// The nearest scaffold at or above `element`. For callbacks and tests.
-    pub fn of_element(owner: &molt_widgets::BuildOwner, element: molt_widgets::ElementId) -> Option<ScaffoldHandle> {
+    pub fn of_element(
+        owner: &molt_widgets::BuildOwner,
+        element: molt_widgets::ElementId,
+    ) -> Option<ScaffoldHandle> {
         let mut current = Some(element);
         while let Some(e) = current {
             if owner.widget(e).is_some_and(Widget::is::<Scaffold>) {
@@ -709,6 +713,25 @@ fn persistent_footer(cx: &mut BuildCx<'_>, widget: &Scaffold) -> Widget {
     .into_widget()
 }
 
+/// The scrim's color with the drawer `t` of the way open.
+fn scrim_at(widget: &Scaffold, theme: &crate::theme::ThemeData, t: f64) -> Color {
+    let scrim_color = widget
+        .drawer_scrim_color
+        .or(theme.drawer_theme.scrim_color)
+        .unwrap_or(DRAWER_SCRIM_COLOR);
+    #[allow(clippy::cast_possible_truncation)]
+    Color::lerp(Color::TRANSPARENT, scrim_color, t as f32)
+}
+
+/// The strip along the edge that opens a closed drawer by dragging.
+fn edge_strip(detector: GestureDetector, edge_align: Alignment, width: f64) -> Widget {
+    detector
+        .child(Stack::new([Align::new(edge_align)
+            .child(SizedBox::new(width, f64::INFINITY).child(ColoredBox::new(Color::TRANSPARENT)))
+            .into_widget()]))
+        .into_widget()
+}
+
 /// A drawer, its scrim and its drag handling: Flutter's
 /// `DrawerController`. Closed, only the edge strip that opens it by
 /// dragging is there.
@@ -758,7 +781,11 @@ fn drawer_layer(
         state_handle.set_state(cx, |s| s.drag_end(alignment, 0.0, left, DRAWER_WIDTH));
         state_handle.start_ticker(cx);
     };
-    let edge_align = if left { Alignment::CENTER_LEFT } else { Alignment::CENTER_RIGHT };
+    let edge_align = if left {
+        Alignment::CENTER_LEFT
+    } else {
+        Alignment::CENTER_RIGHT
+    };
     let detector = GestureDetector::new()
         .behavior(HitTestBehavior::DeferToChild)
         .on_horizontal_drag_update(update)
@@ -769,13 +796,13 @@ fn drawer_layer(
         if !enabled {
             return SizedBox::shrink().into_widget();
         }
-        let padding = media.as_ref().map_or(0.0, |m| if left { m.padding.left } else { m.padding.right });
-        let strip = widget.drawer_edge_drag_width.unwrap_or(DRAWER_EDGE_DRAG_WIDTH + padding);
-        return detector
-            .child(Stack::new([Align::new(edge_align)
-                .child(SizedBox::new(strip, f64::INFINITY).child(ColoredBox::new(Color::TRANSPARENT)))
-                .into_widget()]))
-            .into_widget();
+        let padding = media
+            .as_ref()
+            .map_or(0.0, |m| if left { m.padding.left } else { m.padding.right });
+        let strip = widget
+            .drawer_edge_drag_width
+            .unwrap_or(DRAWER_EDGE_DRAG_WIDTH + padding);
+        return edge_strip(detector, edge_align, strip);
     }
     let focus = side.focus;
     if let Some(focus) = focus
@@ -784,12 +811,7 @@ fn drawer_layer(
         side.focus_requested = true;
         cx.add_post_build_callback(move |cx| focus.request_focus(cx));
     }
-    let scrim_color = widget
-        .drawer_scrim_color
-        .or(theme.drawer_theme.scrim_color)
-        .unwrap_or(DRAWER_SCRIM_COLOR);
-    #[allow(clippy::cast_possible_truncation)]
-    let scrim = Color::lerp(Color::TRANSPARENT, scrim_color, t as f32);
+    let scrim = scrim_at(widget, &theme, t);
     let close: Callback = Rc::new(move |cx: &mut EventCx<'_>| handle.set_open(cx, alignment, false));
     let close_tap = Rc::clone(&close);
     let mut scope = FocusScope::new(DrawerSideScope {
@@ -801,9 +823,13 @@ fn drawer_layer(
     }
     let panel = Actions::new(scope).on::<DismissIntent>(move |cx, _| close(cx));
     let sliding_panel = Align::new(edge_align).child(
-        Align::new(if left { Alignment::CENTER_RIGHT } else { Alignment::CENTER_LEFT })
-            .factors(Some(t), None)
-            .child(RepaintBoundary::new(panel)),
+        Align::new(if left {
+            Alignment::CENTER_RIGHT
+        } else {
+            Alignment::CENTER_LEFT
+        })
+        .factors(Some(t), None)
+        .child(RepaintBoundary::new(panel)),
     );
     detector
         .child(Stack::new([
@@ -872,4 +898,3 @@ pub(crate) fn implied_end_action(cx: &mut BuildCx<'_>) -> Option<Widget> {
     let scope = cx.depend_on::<ScaffoldScope>()?;
     scope.has_end_drawer.then(|| drawer_button(scope.handle, true))
 }
-

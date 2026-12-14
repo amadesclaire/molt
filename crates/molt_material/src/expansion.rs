@@ -7,7 +7,8 @@ use std::time::Duration;
 use molt_animation::{AnimationController, Curve, curves};
 use molt_core::{Affine, Alignment, CrossAxisAlignment, MainAxisSize, Offset};
 use molt_widgets::{
-    Align, BuildCx, ClipRect, Column, EventCx, IntoWidget, State, StatefulWidget, Transform, ValueCallback, Widget,
+    Align, BuildCx, ClipRect, Column, EventCx, IntoWidget, State, StatefulWidget, Transform, ValueCallback,
+    Widget,
 };
 
 use crate::icons::{Icon, Icons};
@@ -113,8 +114,11 @@ impl StatefulWidget for ExpansionTile {
     fn create_state(&self) -> ExpansionTileState {
         ExpansionTileState {
             expanded: self.initially_expanded,
-            controller: AnimationController::new(EXPANSION_DURATION)
-                .with_value(if self.initially_expanded { 1.0 } else { 0.0 }),
+            controller: AnimationController::new(EXPANSION_DURATION).with_value(if self.initially_expanded {
+                1.0
+            } else {
+                0.0
+            }),
         }
     }
 }
@@ -139,22 +143,25 @@ impl State<ExpansionTile> for ExpansionTileState {
             * Affine::rotate(std::f64::consts::PI * t)
             * Affine::translate(Offset::new(-12.0, -12.0));
         let chevron = Transform::new(turn).child(Icon::new(Icons::chevron_down()));
-        let mut tile = ListTile::new().title(widget.title.clone()).trailing(chevron).on_tap(move |cx| {
-            let mut now = false;
-            handle.set_state(cx, |s| {
-                s.expanded = !s.expanded;
-                now = s.expanded;
-                if now {
-                    s.controller.forward(None);
-                } else {
-                    s.controller.reverse(None);
+        let mut tile = ListTile::new()
+            .title(widget.title.clone())
+            .trailing(chevron)
+            .on_tap(move |cx| {
+                let mut now = false;
+                handle.set_state(cx, |s| {
+                    s.expanded = !s.expanded;
+                    now = s.expanded;
+                    if now {
+                        s.controller.forward(None);
+                    } else {
+                        s.controller.reverse(None);
+                    }
+                });
+                handle.start_ticker(cx);
+                if let Some(f) = &on_changed {
+                    f(cx, now);
                 }
             });
-            handle.start_ticker(cx);
-            if let Some(f) = &on_changed {
-                f(cx, now);
-            }
-        });
         if let Some(subtitle) = &widget.subtitle {
             tile = tile.subtitle(subtitle.clone());
         }

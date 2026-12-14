@@ -174,7 +174,11 @@ impl ScaffoldMessengerState {
         self.snack_controller.value()
     }
 
-    fn show_snack_bar(&mut self, snack_bar: SnackBar, on_closed: Option<SnackBarClosedCallback>) -> MessageId {
+    fn show_snack_bar(
+        &mut self,
+        snack_bar: SnackBar,
+        on_closed: Option<SnackBarClosedCallback>,
+    ) -> MessageId {
         let id = MessageId::next();
         self.snack_bars.push_back(QueuedSnackBar {
             id,
@@ -189,7 +193,10 @@ impl ScaffoldMessengerState {
 
     /// Starts hiding the current snack bar. Returns the callback to call
     /// at once when it was not visible and was removed instead.
-    fn hide_snack_bar(&mut self, reason: SnackBarClosedReason) -> Option<(SnackBarClosedCallback, SnackBarClosedReason)> {
+    fn hide_snack_bar(
+        &mut self,
+        reason: SnackBarClosedReason,
+    ) -> Option<(SnackBarClosedCallback, SnackBarClosedReason)> {
         self.snack_bars.front()?;
         if self.snack_hide_reason.is_some() {
             return None;
@@ -204,7 +211,10 @@ impl ScaffoldMessengerState {
     }
 
     /// Removes the current snack bar at once and starts the next one.
-    fn remove_snack_bar(&mut self, reason: SnackBarClosedReason) -> Option<(SnackBarClosedCallback, SnackBarClosedReason)> {
+    fn remove_snack_bar(
+        &mut self,
+        reason: SnackBarClosedReason,
+    ) -> Option<(SnackBarClosedCallback, SnackBarClosedReason)> {
         let removed = self.snack_bars.pop_front()?;
         self.snack_hide_reason = None;
         self.snack_shown_at = None;
@@ -270,7 +280,10 @@ impl State<ScaffoldMessenger> for ScaffoldMessengerState {
             && self.snack_controller.is_completed()
         {
             let shown_at = *self.snack_shown_at.get_or_insert(elapsed);
-            let duration = self.snack_bars.front().map_or(Duration::ZERO, |s| s.snack_bar.duration);
+            let duration = self
+                .snack_bars
+                .front()
+                .map_or(Duration::ZERO, |s| s.snack_bar.duration);
             if elapsed.saturating_sub(shown_at) >= duration {
                 closed = self.hide_snack_bar(SnackBarClosedReason::Timeout);
                 // Start the reverse run on this frame.
@@ -370,11 +383,17 @@ impl ScaffoldMessengerHandle {
         StateHandle::new(self.element)
     }
 
-    fn update<R>(self, cx: &mut impl OwnerContext, f: impl FnOnce(&mut ScaffoldMessengerState) -> R) -> Option<R> {
+    fn update<R>(
+        self,
+        cx: &mut impl OwnerContext,
+        f: impl FnOnce(&mut ScaffoldMessengerState) -> R,
+    ) -> Option<R> {
         let mut out = None;
         let state = self.state();
         state.set_state(cx, |s| out = Some(f(s)));
-        let needs_ticks = state.read(cx, ScaffoldMessengerState::needs_ticks).unwrap_or(false);
+        let needs_ticks = state
+            .read(cx, ScaffoldMessengerState::needs_ticks)
+            .unwrap_or(false);
         if needs_ticks {
             state.start_ticker(cx);
         }
@@ -430,7 +449,9 @@ impl ScaffoldMessengerHandle {
 
     /// The id of the snack bar showing, if any.
     pub fn current_snack_bar(&self, cx: &impl OwnerContext) -> Option<MessageId> {
-        self.state().read(cx, |s| s.snack_bars.front().map(|q| q.id)).flatten()
+        self.state()
+            .read(cx, |s| s.snack_bars.front().map(|q| q.id))
+            .flatten()
     }
 
     /// The ids of the snack bars showing and waiting, current first.
@@ -448,7 +469,11 @@ impl ScaffoldMessengerHandle {
     }
 
     /// Queues `banner`. Flutter's `showMaterialBanner`.
-    pub fn show_material_banner(&self, cx: &mut impl OwnerContext, banner: MaterialBanner) -> Option<MessageId> {
+    pub fn show_material_banner(
+        &self,
+        cx: &mut impl OwnerContext,
+        banner: MaterialBanner,
+    ) -> Option<MessageId> {
         self.update(cx, |s| s.show_banner(banner))
     }
 
@@ -475,6 +500,8 @@ impl ScaffoldMessengerHandle {
 
     /// The id of the banner showing, if any.
     pub fn current_material_banner(&self, cx: &impl OwnerContext) -> Option<MessageId> {
-        self.state().read(cx, |s| s.banners.front().map(|q| q.id)).flatten()
+        self.state()
+            .read(cx, |s| s.banners.front().map(|q| q.id))
+            .flatten()
     }
 }

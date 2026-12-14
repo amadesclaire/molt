@@ -210,10 +210,12 @@ impl NavigationRail {
                     )),
                 ),
             );
-        let label =
-            DefaultTextStyle::new(theme.text_theme.label_medium.clone().with_color(label_color), d.label.clone())
-                .max_lines(1)
-                .soft_wrap(false);
+        let label = DefaultTextStyle::new(
+            theme.text_theme.label_medium.clone().with_color(label_color),
+            d.label.clone(),
+        )
+        .max_lines(1)
+        .soft_wrap(false);
         let show_label = match self.label_type {
             NavigationRailLabelType::None => false,
             NavigationRailLabelType::Selected => selected,
@@ -250,10 +252,15 @@ impl NavigationRail {
         };
         let on_selected = self.on_destination_selected.clone();
         let mut ink = InkWell::new().child(
-            ConstrainedBox::new(BoxConstraints::new(width, width, 0.0, f64::INFINITY))
-                .child(Align::new(if self.extended { Alignment::CENTER_LEFT } else { Alignment::CENTER })
-                    .factors(None, Some(1.0))
-                    .child(content)),
+            ConstrainedBox::new(BoxConstraints::new(width, width, 0.0, f64::INFINITY)).child(
+                Align::new(if self.extended {
+                    Alignment::CENTER_LEFT
+                } else {
+                    Alignment::CENTER
+                })
+                .factors(None, Some(1.0))
+                .child(content),
+            ),
         );
         if let Some(f) = on_selected {
             ink = ink.on_tap(move |cx| f(cx, index));

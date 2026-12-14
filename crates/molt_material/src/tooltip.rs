@@ -7,8 +7,8 @@ use molt_animation::{AnimationController, Curve, curves};
 use molt_core::{BoxConstraints, Color, EdgeInsets, Offset, Rect, Size};
 use molt_widgets::{
     BuildCx, CustomSingleChildLayout, DefaultTextStyle, EventCx, FadeTransition, GestureDetector,
-    HitTestBehavior, IgnorePointer, IntoWidget, MouseRegion, OverlayPortal, OverlayPortalController,
-    Padding, SingleChildLayoutDelegate, State, StateHandle, StatefulWidget, Text, Widget,
+    HitTestBehavior, IgnorePointer, IntoWidget, MouseRegion, OverlayPortal, OverlayPortalController, Padding,
+    SingleChildLayoutDelegate, State, StateHandle, StatefulWidget, Text, Widget,
 };
 
 use crate::material::Material;
@@ -63,7 +63,11 @@ pub fn position_dependent_box(
 ) -> Offset {
     let fits_below = target.dy + vertical_offset + child_size.height <= size.height - margin;
     let fits_above = target.dy - vertical_offset - child_size.height >= margin;
-    let below = if fits_above == fits_below { prefer_below } else { fits_below };
+    let below = if fits_above == fits_below {
+        prefer_below
+    } else {
+        fits_below
+    };
     let y = if below {
         (target.dy + vertical_offset).min(size.height - margin)
     } else {
@@ -255,7 +259,12 @@ fn show_now(cx: &mut EventCx<'_>, state: StateHandle<TooltipState>, element: mol
     state.start_ticker(cx);
 }
 
-fn schedule(cx: &mut EventCx<'_>, state: StateHandle<TooltipState>, show: Option<Duration>, hide: Option<Duration>) {
+fn schedule(
+    cx: &mut EventCx<'_>,
+    state: StateHandle<TooltipState>,
+    show: Option<Duration>,
+    hide: Option<Duration>,
+) {
     state.set_state(cx, |s| {
         s.show_timer = show.map(Timer::new);
         s.hide_timer = hide.map(Timer::new);
@@ -267,7 +276,9 @@ impl State<Tooltip> for TooltipState {
     fn on_tick(&mut self, _widget: &Tooltip, cx: &mut BuildCx<'_>, elapsed: Duration) {
         let tick = self.controller.tick(elapsed);
         let mut changed = tick.changed;
-        let mut finished_hiding = tick.status_changed.is_some_and(|s| s.is_dismissed());
+        let mut finished_hiding = tick
+            .status_changed
+            .is_some_and(molt_animation::AnimationStatus::is_dismissed);
         if let Some(timer) = &mut self.show_timer
             && timer.fired(elapsed)
         {
@@ -282,7 +293,9 @@ impl State<Tooltip> for TooltipState {
             self.hide_timer = None;
             self.controller.reverse(None);
             let tick = self.controller.tick(elapsed);
-            finished_hiding |= tick.status_changed.is_some_and(|s| s.is_dismissed());
+            finished_hiding |= tick
+                .status_changed
+                .is_some_and(molt_animation::AnimationStatus::is_dismissed);
             changed = true;
         }
         if finished_hiding {
@@ -303,7 +316,10 @@ impl State<Tooltip> for TooltipState {
         let scheme = &theme.color_scheme;
         let element = cx.element();
         let handle = cx.handle::<TooltipState>();
-        let wait = widget.wait_duration.or(tt.wait_duration).unwrap_or(Duration::ZERO);
+        let wait = widget
+            .wait_duration
+            .or(tt.wait_duration)
+            .unwrap_or(Duration::ZERO);
         let show_duration = widget
             .show_duration
             .or(tt.show_duration)

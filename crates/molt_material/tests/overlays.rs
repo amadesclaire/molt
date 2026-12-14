@@ -20,9 +20,7 @@ use molt_material::{
     popup_menu_transition_values, position_dependent_box, show_modal_bottom_sheet,
 };
 use molt_widgets::testing::WidgetTester;
-use molt_widgets::{
-    IntoWidget, LogicalKey, Navigator, NavigatorHandle, SizedBox, Text, Widget,
-};
+use molt_widgets::{IntoWidget, LogicalKey, Navigator, NavigatorHandle, SizedBox, Text, Widget};
 
 fn navigator(t: &WidgetTester) -> NavigatorHandle {
     Navigator::of_element(t, t.find_by_type::<Navigator>()[0]).unwrap()
@@ -100,7 +98,11 @@ fn snack_bar_grows_in_with_fast_out_slow_in() {
     let (factor, _) = molt_material::snack_bar_transition_values(SnackBarBehavior::Fixed, 0.5, false);
     let visible = 48.0 * factor;
     let snack = rect_of::<SnackBar>(&t, 0);
-    assert!((snack.height() - visible).abs() < 1e-6, "{} vs {visible}", snack.height());
+    assert!(
+        (snack.height() - visible).abs() < 1e-6,
+        "{} vs {visible}",
+        snack.height()
+    );
     assert!((rect_of::<FloatingActionButton>(&t, 0).top - (600.0 - visible - 72.0)).abs() < 1e-6);
 }
 
@@ -117,7 +119,10 @@ fn floating_snack_bar_sits_above_the_fab() {
     // The button stays; the bar's bottom margin (10) rests on its top.
     let fab_top = 600.0 - 16.0 - 56.0;
     assert_eq!(rect_of::<FloatingActionButton>(&t, 0).top, fab_top);
-    assert_eq!(snack_rect(&t), Rect::from_ltwh(15.0, fab_top - 10.0 - 48.0, 770.0, 48.0));
+    assert_eq!(
+        snack_rect(&t),
+        Rect::from_ltwh(15.0, fab_top - 10.0 - 48.0, 770.0, 48.0)
+    );
     let ops = drawn(&t);
     assert!(ops.iter().any(|d| matches!(d, Drawn::RRect(r, _)
         if r.rect == snack_rect(&t) && r.top_left.x == 4.0)));
@@ -208,8 +213,8 @@ fn closed_callback_gets_the_reason() {
     let mut t = WidgetTester::new();
     let reason = Rc::new(Cell::new(None));
     let r2 = Rc::clone(&reason);
-    t.pump_widget(MaterialApp::new(
-        Scaffold::new().body(molt_widgets::Builder::new(move |cx| {
+    t.pump_widget(MaterialApp::new(Scaffold::new().body(
+        molt_widgets::Builder::new(move |cx| {
             let r2 = Rc::clone(&r2);
             let element = cx.element();
             TextButton::new(Text::new("Show"))
@@ -223,8 +228,8 @@ fn closed_callback_gets_the_reason() {
                     );
                 })
                 .into_widget()
-        })),
-    ))
+        }),
+    )))
     .unwrap();
     t.tap(t.find_by_type::<TextButton>()[0]);
     t.pump_and_settle().unwrap();
@@ -246,7 +251,9 @@ fn material_banner_pushes_the_body_down() {
         &mut t,
         MaterialBanner::new(
             Text::new("Offline"),
-            [TextButton::new(Text::new("Retry")).on_pressed(|_| {}).into_widget()],
+            [TextButton::new(Text::new("Retry"))
+                .on_pressed(|_| {})
+                .into_widget()],
         ),
     );
     t.pump().unwrap();
@@ -283,7 +290,11 @@ fn menu_items() -> Vec<PopupMenuEntry<i32>> {
     ]
 }
 
-fn menu_app(selected: Rc<Cell<Option<i32>>>, canceled: Rc<Cell<bool>>, align: molt_core::Alignment) -> Widget {
+fn menu_app(
+    selected: Rc<Cell<Option<i32>>>,
+    canceled: Rc<Cell<bool>>,
+    align: molt_core::Alignment,
+) -> Widget {
     MaterialApp::new(
         Scaffold::new().body(
             molt_widgets::Align::new(align).child(
@@ -343,15 +354,22 @@ fn popup_menu_stays_inside_the_screen() {
     let selected = Rc::new(Cell::new(None));
     let canceled = Rc::new(Cell::new(false));
     let mut t = WidgetTester::new();
-    t.pump_widget(menu_app(Rc::clone(&selected), Rc::clone(&canceled), molt_core::Alignment::BOTTOM_RIGHT))
-        .unwrap();
+    t.pump_widget(menu_app(
+        Rc::clone(&selected),
+        Rc::clone(&canceled),
+        molt_core::Alignment::BOTTOM_RIGHT,
+    ))
+    .unwrap();
     let button = rect_of::<IconButton>(&t, 0);
     assert_eq!(button, Rect::from_ltwh(752.0, 552.0, 48.0, 48.0));
     t.tap(t.find_by_type::<IconButton>()[0]);
     t.pump_and_settle().unwrap();
     // Right-aligned with the button but kept 8 from the right and bottom
     // edges.
-    assert_eq!(menu_rect(&t), Rect::from_ltwh(800.0 - 8.0 - 112.0, 600.0 - 8.0 - 176.0, 112.0, 176.0));
+    assert_eq!(
+        menu_rect(&t),
+        Rect::from_ltwh(800.0 - 8.0 - 112.0, 600.0 - 8.0 - 176.0, 112.0, 176.0)
+    );
     // Tapping outside cancels.
     t.tap_at(Offset::new(100.0, 100.0));
     t.pump_and_settle().unwrap();
@@ -364,12 +382,21 @@ fn popup_menu_keys() {
     let selected = Rc::new(Cell::new(None));
     let canceled = Rc::new(Cell::new(false));
     let mut t = WidgetTester::new();
-    t.pump_widget(menu_app(Rc::clone(&selected), Rc::clone(&canceled), molt_core::Alignment::CENTER))
-        .unwrap();
+    t.pump_widget(menu_app(
+        Rc::clone(&selected),
+        Rc::clone(&canceled),
+        molt_core::Alignment::CENTER,
+    ))
+    .unwrap();
     t.tap(t.find_by_type::<IconButton>()[0]);
     t.pump_and_settle().unwrap();
     // Down, down, down: One, Two, Three (the divider is skipped); up: Two.
-    for key in [LogicalKey::ArrowDown, LogicalKey::ArrowDown, LogicalKey::ArrowDown, LogicalKey::ArrowUp] {
+    for key in [
+        LogicalKey::ArrowDown,
+        LogicalKey::ArrowDown,
+        LogicalKey::ArrowDown,
+        LogicalKey::ArrowUp,
+    ] {
         t.send_key_down_up(key);
         t.pump().unwrap();
     }
@@ -403,17 +430,15 @@ fn popup_menu_animation_values() {
 // Tooltips.
 
 fn tooltip_app(align: molt_core::Alignment) -> Widget {
-    MaterialApp::new(
-        Scaffold::new().body(
-            molt_widgets::Align::new(align)
-                .child(Tooltip::new("Add item", SizedBox::new(40.0, 40.0)).wait_duration(Duration::from_millis(500))),
-        ),
-    )
+    MaterialApp::new(Scaffold::new().body(molt_widgets::Align::new(align).child(
+        Tooltip::new("Add item", SizedBox::new(40.0, 40.0)).wait_duration(Duration::from_millis(500)),
+    )))
     .into_widget()
 }
 
 fn tooltip_value(t: &WidgetTester) -> f64 {
-    t.state(t.find_by_type::<Tooltip>()[0], TooltipState::value).unwrap()
+    t.state(t.find_by_type::<Tooltip>()[0], TooltipState::value)
+        .unwrap()
 }
 
 #[test]
@@ -465,7 +490,8 @@ fn tooltip_shows_after_hover_wait_and_fades() {
 #[test]
 fn tooltip_goes_above_near_the_bottom() {
     let mut t = WidgetTester::new();
-    t.pump_widget(tooltip_app(molt_core::Alignment::BOTTOM_CENTER)).unwrap();
+    t.pump_widget(tooltip_app(molt_core::Alignment::BOTTOM_CENTER))
+        .unwrap();
     t.long_press_at(Offset::new(400.0, 580.0)).unwrap();
     t.pump_and_settle_with(Duration::from_millis(16), 30).ok();
     let label = t.rect(t.find_text("Add item")[0]).unwrap();
@@ -584,7 +610,10 @@ fn drawer_follows_an_edge_drag_and_settles() {
     t.drag_from(Offset::new(5.0, 300.0), Offset::new(250.0, 0.0));
     t.pump_and_settle().unwrap();
     assert!(scaffold(&t).is_drawer_open(&t));
-    assert_eq!(scaffold(&t).drawer_value(&t, molt_material::DrawerAlignment::Start), 1.0);
+    assert_eq!(
+        scaffold(&t).drawer_value(&t, molt_material::DrawerAlignment::Start),
+        1.0
+    );
     // A quick fling to the left closes it from anywhere.
     t.fling_from(Offset::new(300.0, 300.0), Offset::new(-60.0, 0.0), 1000.0);
     t.pump_and_settle().unwrap();
@@ -654,7 +683,12 @@ fn modal_bottom_sheet_rises_to_its_height() {
     let mut t = WidgetTester::new();
     t.pump_widget(sheet_app()).unwrap();
     let nav = navigator(&t);
-    show_modal_bottom_sheet(&mut t, nav, |_| SizedBox::new(f64::INFINITY, 200.0).into_widget(), None);
+    show_modal_bottom_sheet(
+        &mut t,
+        nav,
+        |_| SizedBox::new(f64::INFINITY, 200.0).into_widget(),
+        None,
+    );
     t.pump().unwrap();
     t.pump_duration(Duration::from_millis(125)).unwrap();
     let progress = molt_animation::Curve::transform(&molt_material::BOTTOM_SHEET_CURVE, 0.5);
@@ -696,7 +730,12 @@ fn bottom_sheet_drag_threshold() {
     let mut t = WidgetTester::new();
     t.pump_widget(sheet_app()).unwrap();
     let nav = navigator(&t);
-    show_modal_bottom_sheet(&mut t, nav, |_| SizedBox::new(f64::INFINITY, 200.0).into_widget(), None);
+    show_modal_bottom_sheet(
+        &mut t,
+        nav,
+        |_| SizedBox::new(f64::INFINITY, 200.0).into_widget(),
+        None,
+    );
     t.pump_and_settle().unwrap();
     // Dragged down 100 of 200 (half showing, not less) and released
     // slowly: it springs back.
@@ -721,7 +760,12 @@ fn bottom_sheet_drag_threshold() {
     assert_eq!(nav.routes(&t).len(), 1);
     assert!(t.find_by_type::<BottomSheet>().is_empty());
     // A fast fling dismisses it however short.
-    show_modal_bottom_sheet(&mut t, nav, |_| SizedBox::new(f64::INFINITY, 200.0).into_widget(), None);
+    show_modal_bottom_sheet(
+        &mut t,
+        nav,
+        |_| SizedBox::new(f64::INFINITY, 200.0).into_widget(),
+        None,
+    );
     t.pump_and_settle().unwrap();
     t.fling_from(Offset::new(400.0, 450.0), Offset::new(0.0, 60.0), 1500.0);
     t.pump_and_settle().unwrap();
@@ -735,7 +779,8 @@ fn bottom_sheet_drag_handle_and_scrim_dismiss() {
     let nav = navigator(&t);
     nav.push(
         &mut t,
-        ModalBottomSheetRoute::new(|_| SizedBox::new(f64::INFINITY, 100.0).into_widget()).show_drag_handle(true),
+        ModalBottomSheetRoute::new(|_| SizedBox::new(f64::INFINITY, 100.0).into_widget())
+            .show_drag_handle(true),
         None,
     );
     t.pump_and_settle().unwrap();
@@ -759,7 +804,10 @@ fn persistent_bottom_sheet_lifts_the_fab_halfway() {
             .bottom_sheet(BottomSheet::new(SizedBox::new(f64::INFINITY, 100.0))),
     ))
     .unwrap();
-    assert_eq!(rect_of::<BottomSheet>(&t, 0), Rect::from_ltwh(0.0, 500.0, 800.0, 100.0));
+    assert_eq!(
+        rect_of::<BottomSheet>(&t, 0),
+        Rect::from_ltwh(0.0, 500.0, 800.0, 100.0)
+    );
     // The button's center sits on the sheet's top edge.
     assert_eq!(rect_of::<FloatingActionButton>(&t, 0).top, 500.0 - 28.0);
 }

@@ -92,10 +92,14 @@ fn on_generate_route_and_observers() {
     struct Log(Rc<RefCell<Vec<String>>>);
     impl NavigatorObserver for Log {
         fn did_push(&self, _: &mut molt_widgets::EventCx<'_>, route: &RouteRef, _: Option<&RouteRef>) {
-            self.0.borrow_mut().push(format!("push {}", route.name().unwrap_or("?")));
+            self.0
+                .borrow_mut()
+                .push(format!("push {}", route.name().unwrap_or("?")));
         }
         fn did_pop(&self, _: &mut molt_widgets::EventCx<'_>, route: &RouteRef, _: Option<&RouteRef>) {
-            self.0.borrow_mut().push(format!("pop {}", route.name().unwrap_or("?")));
+            self.0
+                .borrow_mut()
+                .push(format!("pop {}", route.name().unwrap_or("?")));
         }
     }
     let log = Rc::new(RefCell::new(Vec::new()));
@@ -136,15 +140,31 @@ fn page_route_zooms_in() {
     let scales: Vec<f64> = t
         .find_by_type::<ScaleTransition>()
         .into_iter()
-        .filter_map(|e| t.owner().widget(e)?.downcast_ref::<ScaleTransition>().map(|w| w.scale))
+        .filter_map(|e| {
+            t.owner()
+                .widget(e)?
+                .downcast_ref::<ScaleTransition>()
+                .map(|w| w.scale)
+        })
         .collect();
-    assert!(scales.iter().any(|s| (s - scale).abs() < 1e-9), "{scales:?} vs {scale}");
+    assert!(
+        scales.iter().any(|s| (s - scale).abs() < 1e-9),
+        "{scales:?} vs {scale}"
+    );
     let opacities: Vec<f64> = t
         .find_by_type::<FadeTransition>()
         .into_iter()
-        .filter_map(|e| t.owner().widget(e)?.downcast_ref::<FadeTransition>().map(|w| w.opacity))
+        .filter_map(|e| {
+            t.owner()
+                .widget(e)?
+                .downcast_ref::<FadeTransition>()
+                .map(|w| w.opacity)
+        })
         .collect();
-    assert!(opacities.iter().any(|o| (o - opacity).abs() < 1e-9), "{opacities:?} vs {opacity}");
+    assert!(
+        opacities.iter().any(|o| (o - opacity).abs() < 1e-9),
+        "{opacities:?} vs {opacity}"
+    );
     t.pump_and_settle().unwrap();
 }
 
@@ -154,7 +174,9 @@ fn alert() -> Widget {
         .title(Text::new("Title"))
         .content(Text::new("Body"))
         .actions([
-            TextButton::new(Text::new("Cancel")).on_pressed(|_| {}).into_widget(),
+            TextButton::new(Text::new("Cancel"))
+                .on_pressed(|_| {})
+                .into_widget(),
             TextButton::new(Text::new("OK")).on_pressed(|_| {}).into_widget(),
         ])
         .into_widget()
@@ -174,9 +196,11 @@ fn dialog_box(t: &WidgetTester) -> Rect {
 fn open_alert(t: &mut WidgetTester, result: Option<Rc<Cell<Option<i32>>>>) {
     let nav = navigator(t);
     let on_result = result.map(|cell| {
-        Rc::new(move |_: &mut molt_widgets::EventCx<'_>, value: Option<Rc<dyn std::any::Any>>| {
-            cell.set(value.and_then(|v| v.downcast_ref::<i32>().copied()));
-        }) as molt_widgets::RouteResultCallback
+        Rc::new(
+            move |_: &mut molt_widgets::EventCx<'_>, value: Option<Rc<dyn std::any::Any>>| {
+                cell.set(value.and_then(|v| v.downcast_ref::<i32>().copied()));
+            },
+        ) as molt_widgets::RouteResultCallback
     });
     show_dialog(t, nav, |_| alert(), on_result).unwrap();
 }
@@ -225,14 +249,24 @@ fn dialog_scales_and_fades_in() {
         .into_iter()
         .rfind(|e| t.owner().descendants(*e).contains(&dialog))
         .unwrap();
-    let w = t.owner().widget(scale_el).unwrap().downcast_ref::<ScaleTransition>().unwrap();
+    let w = t
+        .owner()
+        .widget(scale_el)
+        .unwrap()
+        .downcast_ref::<ScaleTransition>()
+        .unwrap();
     assert!((w.scale - scale).abs() < 1e-9);
     let fade_el = t
         .find_by_type::<FadeTransition>()
         .into_iter()
         .rfind(|e| t.owner().descendants(*e).contains(&dialog))
         .unwrap();
-    let w = t.owner().widget(fade_el).unwrap().downcast_ref::<FadeTransition>().unwrap();
+    let w = t
+        .owner()
+        .widget(fade_el)
+        .unwrap()
+        .downcast_ref::<FadeTransition>()
+        .unwrap();
     assert!((w.opacity - opacity).abs() < 1e-9);
     assert_eq!(dialog_transition_values(0.0), (0.9, 0.0));
     assert_eq!(dialog_transition_values(1.0), (1.0, 1.0));
@@ -269,9 +303,11 @@ fn dialog_traps_focus_and_returns_a_result() {
     let nav = navigator(&t);
     let on_result = {
         let result = Rc::clone(&result);
-        Rc::new(move |_: &mut molt_widgets::EventCx<'_>, value: Option<Rc<dyn std::any::Any>>| {
-            result.set(value.and_then(|v| v.downcast_ref::<i32>().copied()));
-        }) as molt_widgets::RouteResultCallback
+        Rc::new(
+            move |_: &mut molt_widgets::EventCx<'_>, value: Option<Rc<dyn std::any::Any>>| {
+                result.set(value.and_then(|v| v.downcast_ref::<i32>().copied()));
+            },
+        ) as molt_widgets::RouteResultCallback
     };
     show_dialog(
         &mut t,
@@ -322,7 +358,12 @@ fn back_button_closes_fullscreen_dialog_with_cross() {
     let icons: Vec<_> = t
         .find_by_type::<Icon>()
         .into_iter()
-        .filter_map(|e| t.owner().widget(e)?.downcast_ref::<Icon>().map(|i| (*i.icon).clone()))
+        .filter_map(|e| {
+            t.owner()
+                .widget(e)?
+                .downcast_ref::<Icon>()
+                .map(|i| (*i.icon).clone())
+        })
         .collect();
     assert_eq!(icons, [Icons::close()]);
     t.tap(t.find_by_type::<IconButton>()[0]);

@@ -138,12 +138,13 @@ impl StatelessWidget for MaterialBanner {
             );
         }
         row.push(Expanded::new(DefaultTextStyle::new(style, self.content.clone())).into_widget());
-        let actions = Padding::new(EdgeInsets::symmetric(8.0, 0.0)).child(
-            Row::new(self.actions.clone())
-                .main_axis_alignment(MainAxisAlignment::End)
-                .spacing(8.0),
-        )
-        .into_widget();
+        let actions = Padding::new(EdgeInsets::symmetric(8.0, 0.0))
+            .child(
+                Row::new(self.actions.clone())
+                    .main_axis_alignment(MainAxisAlignment::End)
+                    .spacing(8.0),
+            )
+            .into_widget();
         if single_row {
             row.push(actions.clone());
         }

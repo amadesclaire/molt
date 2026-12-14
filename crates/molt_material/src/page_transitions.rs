@@ -10,8 +10,8 @@ use molt_animation::{Curve, Interval, curves};
 use molt_core::Color;
 use molt_widgets::{
     BuildCx, EventCx, GlobalKey, InheritedWidget, IntoWidget, ModalRoute, NamedPageBuilder, Navigator,
-    NavigatorObserver, PageTransition, Route, RouteFactory, RouteRef, RouteSettings, ScaleTransition, SizedBox,
-    State, StatefulWidget, TargetPlatform, Widget,
+    NavigatorObserver, PageTransition, Route, RouteFactory, RouteRef, RouteSettings, ScaleTransition,
+    SizedBox, State, StatefulWidget, TargetPlatform, Widget,
 };
 
 use crate::theme::Theme;
@@ -103,7 +103,10 @@ pub fn zoom_enter_values(t: f64, reverse: bool) -> (f64, f64) {
     if reverse {
         (1.10 + (1.0 - 1.10) * eased, 1.0)
     } else {
-        (0.85 + (1.0 - 0.85) * eased, Interval::new(0.125, 0.250).transform(t))
+        (
+            0.85 + (1.0 - 0.85) * eased,
+            Interval::new(0.125, 0.250).transform(t),
+        )
     }
 }
 
@@ -194,8 +197,12 @@ impl State<ZoomPageTransition> for ZoomPageTransitionState {
         }
         self.last_secondary = widget.secondary;
         let popping = ModalRoute::of(cx).is_some_and(|r| !r.is_active);
-        let ((scale, opacity), outer) =
-            zoom_values(widget.animation, popping, widget.secondary, self.secondary_forward);
+        let ((scale, opacity), outer) = zoom_values(
+            widget.animation,
+            popping,
+            widget.secondary,
+            self.secondary_forward,
+        );
         ScaleTransition::new(outer)
             .child(
                 ScaleTransition::new(scale)
@@ -220,7 +227,9 @@ pub fn build_page_transition(
             child,
         }
         .into_widget(),
-        MaterialPageTransition::FadeUpwards => PageTransition::FadeUpwards.build(cx, animation, secondary, child),
+        MaterialPageTransition::FadeUpwards => {
+            PageTransition::FadeUpwards.build(cx, animation, secondary, child)
+        }
         MaterialPageTransition::Cupertino => PageTransition::Cupertino.build(cx, animation, secondary, child),
         MaterialPageTransition::None => child,
     }
@@ -424,7 +433,13 @@ impl Route for SharedRoute {
         self.0.build_page(cx)
     }
 
-    fn build_transitions(&self, cx: &mut BuildCx<'_>, animation: f64, secondary: f64, child: Widget) -> Widget {
+    fn build_transitions(
+        &self,
+        cx: &mut BuildCx<'_>,
+        animation: f64,
+        secondary: f64,
+        child: Widget,
+    ) -> Widget {
         self.0.build_transitions(cx, animation, secondary, child)
     }
 
@@ -622,7 +637,13 @@ mod tests {
     #[test]
     fn platform_defaults() {
         let theme = PageTransitionsTheme::default();
-        assert_eq!(theme.transition_for(TargetPlatform::IOS), MaterialPageTransition::Cupertino);
-        assert_eq!(theme.transition_for(TargetPlatform::Linux), MaterialPageTransition::Zoom);
+        assert_eq!(
+            theme.transition_for(TargetPlatform::IOS),
+            MaterialPageTransition::Cupertino
+        );
+        assert_eq!(
+            theme.transition_for(TargetPlatform::Linux),
+            MaterialPageTransition::Zoom
+        );
     }
 }

@@ -156,7 +156,7 @@ pub(crate) fn wrap_gestures(
 /// The text position under a global point, and the render object.
 fn position_at(cx: &EventCx<'_>, id: RenderId, global: Offset) -> Option<TextPosition> {
     let tree = &cx.owner().render;
-    let local = crate::geometry::local_to_global(tree, id, true)
+    let local = crate::geometry::local_to_global(tree, id)
         .inverse()?
         .transform_point(global);
     tree.object::<RenderEditable>(id)

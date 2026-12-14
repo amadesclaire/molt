@@ -522,6 +522,12 @@ impl State<EditableText> for EditableTextState {
         }
     }
 
+    /// The caret only changes when its blink flips, so it asks for a tick
+    /// at the next flip instead of every frame.
+    fn next_tick_after(&self, elapsed: Duration) -> Option<Duration> {
+        Some(next_blink_flip_after(elapsed))
+    }
+
     fn build(&mut self, widget: &EditableText, cx: &mut BuildCx<'_>) -> Widget {
         self.ensure_own(widget, cx);
         self.widget = Some(widget.clone());
@@ -735,6 +741,16 @@ pub(crate) fn edit(
         on_selection_changed(cx, value.selection, cause);
     }
     true
+}
+
+/// The time from `elapsed` (since the blink started) to the next flip of
+/// the caret. Never zero, so a tick exactly on a flip asks for the one
+/// after it.
+fn next_blink_flip_after(elapsed: Duration) -> Duration {
+    let half = CURSOR_BLINK_HALF_PERIOD.as_nanos();
+    let into = elapsed.as_nanos() % half;
+    let left = half - into;
+    Duration::from_nanos(u64::try_from(left).unwrap_or(u64::MAX))
 }
 
 /// Shows the caret and starts its blink over, as after every edit.

@@ -14,6 +14,30 @@
 //! [`BuildCx::stop_ticker`] (in `init_state`, `did_update_widget_with_cx`,
 //! `build` and `on_tick`), or with [`StateHandle::start_ticker`] from an
 //! event callback. A ticker stops for good when its element is unmounted.
+//!
+//! # Frame scheduling and deadlines
+//!
+//! Most tickers drive animations and need every frame. Some only change at
+//! known moments: the caret of a focused text field flips every
+//! [`CURSOR_BLINK_HALF_PERIOD`](crate::CURSOR_BLINK_HALF_PERIOD). Such a
+//! state overrides [`State::next_tick_after`](crate::State::next_tick_after)
+//! to say when it next needs a tick, and the owner keeps that as an
+//! absolute deadline in the frame timestamp's time base. A shell schedules
+//! frames like this:
+//!
+//! ```text
+//! if owner.has_active_tickers() {
+//!     match owner.next_ticker_deadline() {
+//!         None => request_next_frame(),           // some ticker wants every frame
+//!         Some(deadline) => wake_at(deadline),    // nothing to do before then
+//!     }
+//! }
+//! ```
+//!
+//! Frames still run early when something else asks for one (input, a dirty
+//! element). Every running ticker is ticked on every frame, deadline or
+//! not, so `on_tick` must derive its value from `elapsed` and be harmless
+//! when nothing changed.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -21,6 +45,17 @@ use std::time::Duration;
 use crate::context::{BuildCx, OwnerContext, StateHandle, owner_of, owner_of_mut};
 use crate::element::{ElementId, ElementKind};
 use crate::owner::BuildOwner;
+
+/// The owner's record of one running ticker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TickerEntry {
+    /// The frame timestamp of the first tick, `None` until that frame.
+    pub(crate) start: Option<Duration>,
+    /// The frame timestamp at which the state next needs a tick, from
+    /// [`State::next_tick_after`](crate::State::next_tick_after) after its
+    /// last tick. `None` means every frame (also before the first tick).
+    pub(crate) deadline: Option<Duration>,
+}
 
 impl BuildOwner {
     /// Calls [`on_tick`](crate::State::on_tick) on every state whose ticker
@@ -52,12 +87,21 @@ impl BuildOwner {
         }
         self.hooks.in_tick_phase = true;
         for element in order {
-            let Some(start) = self.tickers.get_mut(&element) else {
+            let Some(entry) = self.tickers.get_mut(&element) else {
                 continue;
             };
-            let start = *start.get_or_insert(timestamp);
+            let start = *entry.start.get_or_insert(timestamp);
             let elapsed = timestamp.saturating_sub(start);
             self.tick_state(element, elapsed);
+            // Read the next deadline only if the same ticker still runs: a
+            // state that restarted its ticker during the tick wants its new
+            // first frame as soon as possible.
+            let next = self.state_next_tick_after(element, elapsed);
+            if let Some(entry) = self.tickers.get_mut(&element)
+                && entry.start == Some(start)
+            {
+                entry.deadline = next.map(|delay| timestamp.saturating_add(delay));
+            }
         }
         self.hooks.in_tick_phase = false;
         self.run_after_tick_callbacks();
@@ -74,6 +118,34 @@ impl BuildOwner {
     /// Number of active tickers.
     pub fn active_ticker_count(&self) -> usize {
         self.tickers.len()
+    }
+
+    /// The earliest frame timestamp at which a running ticker needs a
+    /// frame, in the time base of [`begin_frame`](Self::begin_frame)'s
+    /// timestamps.
+    ///
+    /// `None` when there are no tickers, or when any running ticker wants
+    /// every frame: one that has not had its first tick yet, or one whose
+    /// state does not override
+    /// [`State::next_tick_after`](crate::State::next_tick_after). Tell the
+    /// two apart with [`has_active_tickers`](Self::has_active_tickers). A
+    /// deadline at or before the current time means "draw the next frame".
+    /// See the module docs of `ticker` for how a shell uses this.
+    pub fn next_ticker_deadline(&self) -> Option<Duration> {
+        let mut earliest: Option<Duration> = None;
+        for entry in self.tickers.values() {
+            let deadline = entry.deadline?;
+            earliest = Some(earliest.map_or(deadline, |e| e.min(deadline)));
+        }
+        earliest
+    }
+
+    fn state_next_tick_after(&self, element: ElementId, elapsed: Duration) -> Option<Duration> {
+        let node = self.elements.get(element)?;
+        let ElementKind::Stateful { state, .. } = &node.kind else {
+            return None;
+        };
+        state.as_ref()?.next_tick_after(elapsed)
     }
 
     fn tick_state(&mut self, element: ElementId, elapsed: Duration) {
@@ -104,7 +176,7 @@ impl BuildOwner {
         if !stateful || self.tickers.contains_key(&element) {
             return false;
         }
-        self.tickers.insert(element, None);
+        self.tickers.insert(element, TickerEntry::default());
         true
     }
 

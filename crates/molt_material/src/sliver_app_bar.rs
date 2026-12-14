@@ -112,10 +112,11 @@ impl StatelessWidget for FlexibleSpaceBar {
     fn build(&self, cx: &mut BuildCx<'_>) -> Widget {
         let theme = Theme::of(cx);
         let settings = cx.depend_on::<FlexibleSpaceBarSettings>();
-        let (min, max, current, toolbar_opacity) = settings.as_ref().map_or(
-            (TOOLBAR_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_HEIGHT, 1.0),
-            |s| (s.min_extent, s.max_extent, s.current_extent, s.toolbar_opacity),
-        );
+        let (min, max, current, toolbar_opacity) = settings
+            .as_ref()
+            .map_or((TOOLBAR_HEIGHT, TOOLBAR_HEIGHT, TOOLBAR_HEIGHT, 1.0), |s| {
+                (s.min_extent, s.max_extent, s.current_extent, s.toolbar_opacity)
+            });
         let t = flexible_space_t(min, max, current);
         let (bg_opacity, bg_top, scale) = flexible_space_values(t, min, max);
         let mut children = Vec::new();
@@ -144,9 +145,8 @@ impl StatelessWidget for FlexibleSpaceBar {
                 .title_large
                 .clone()
                 .with_color(theme.color_scheme.on_surface);
-            let mut scaled = ScaleTransition::new(scale).child(
-                Align::new(alignment).child(DefaultTextStyle::new(style, title.clone()).max_lines(1)),
-            );
+            let mut scaled = ScaleTransition::new(scale)
+                .child(Align::new(alignment).child(DefaultTextStyle::new(style, title.clone()).max_lines(1)));
             scaled.alignment = alignment;
             children.push(
                 Positioned::fill(
