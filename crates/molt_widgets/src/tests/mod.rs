@@ -39,6 +39,7 @@ mod state;
 mod table;
 mod text;
 mod text_input;
+mod transforms;
 mod ticker_deadlines;
 mod widgets;
 

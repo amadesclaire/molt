@@ -13,8 +13,9 @@
 //! decelerating curve.
 //!
 //! Differences from Flutter: no rotation (`_rotateEnabled` is private and
-//! false in Flutter too); a scale gesture ends without inertia; trackpad
-//! pan-zoom signals are not handled. `PanAxis::Aligned` locks to the axis
+//! false in Flutter too); a scale gesture ends without inertia. Trackpad
+//! pan-zoom events reach the scale recognizer like touches, so a trackpad
+//! pinch zooms. `PanAxis::Aligned` locks to the axis
 //! the gesture first moved along, as in Flutter.
 
 use std::collections::HashMap;

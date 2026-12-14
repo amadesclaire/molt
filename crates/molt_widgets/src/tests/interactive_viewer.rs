@@ -223,3 +223,22 @@ fn released_pan_glides_and_stays_in_bounds() {
     t.pump_and_settle().unwrap();
     assert!(close(translation(&t, c).dx, -200.0));
 }
+
+#[test]
+fn trackpad_pan_zoom_scales_through_the_scale_recognizer() {
+    let (mut t, c) = setup(|v| v);
+    let mut p = molt_gestures::TestPointer::new(77);
+    let now = t.now();
+    t.send_pointer_event(p.pan_zoom_start(Offset::new(100.0, 50.0), now));
+    for step in 1..=4 {
+        t.pump_duration(MS50).unwrap();
+        let now = t.now();
+        let scale = 1.0 + 0.25 * f64::from(step);
+        t.send_pointer_event(p.pan_zoom_update(Offset::ZERO, Offset::ZERO, scale, 0.0, now));
+    }
+    let now = t.now();
+    t.send_pointer_event(p.pan_zoom_end(now));
+    t.pump_and_settle().unwrap();
+    let [a, ..] = c.value(t.owner()).coeffs();
+    assert!(a > 1.5, "zoomed in by the trackpad pinch, got scale {a}");
+}

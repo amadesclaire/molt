@@ -14,8 +14,12 @@
 //! gets the result when the route is popped (or `None` when it is removed
 //! or replaced without one).
 //!
-//! Not ported: the declarative `pages` API, `Router`, restoration, `Hero`
-//! and user-gesture (swipe back) handling.
+//! Not ported: the declarative `pages` API, restoration and a built-in
+//! swipe-back gesture. Hero flights are in [`crate::heroes`] (through a
+//! [`HeroController`](crate::HeroController) observer), a design layer that
+//! drives a back swipe itself reports it with
+//! [`NavigatorHandle::did_start_user_gesture`], and a small `Router` is in
+//! [`crate::router`].
 
 use std::any::Any;
 use std::collections::HashMap;

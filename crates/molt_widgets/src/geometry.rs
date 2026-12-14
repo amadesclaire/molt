@@ -54,28 +54,7 @@ pub(crate) fn global_rect(tree: &RenderTree, id: RenderId) -> Option<Rect> {
 
 #[cfg(test)]
 mod tests {
-    use molt_core::{BoxConstraints, Size};
-    use molt_render::{RenderConstrainedBox, RenderTransform};
-
     use super::*;
-
-    #[test]
-    fn scaled_entries_get_a_scaling_transform() {
-        let mut t = RenderTree::new();
-        let root = t.insert(RenderTransform::new(Affine::scale(2.0, 2.0)));
-        let leaf = t.insert(RenderConstrainedBox::new(BoxConstraints::tight(Size::new(
-            10.0, 10.0,
-        ))));
-        t.append_child(root, leaf).unwrap();
-        t.layout(root, BoxConstraints::loose(Size::new(100.0, 100.0)))
-            .unwrap();
-        let result = t.hit_test(root, Offset::new(6.0, 8.0));
-        let index = result.entries.iter().position(|e| e.id == leaf).unwrap();
-        let m = hit_entry_transform(&result, index, Offset::new(6.0, 8.0));
-        assert_eq!(m.transform_point(Offset::new(6.0, 8.0)), Offset::new(3.0, 4.0));
-        assert_eq!(m.transform_point(Offset::new(10.0, 8.0)), Offset::new(5.0, 4.0));
-        assert_eq!(global_rect(&t, leaf), Some(Rect::from_ltwh(0.0, 0.0, 20.0, 20.0)));
-    }
 
     #[test]
     fn entries_pushed_from_outside_get_a_solved_translation() {

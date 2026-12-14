@@ -22,7 +22,12 @@
 //! the same data), and keyed by the child's own key or else by its index,
 //! so states follow their key, or their index for unkeyed children.
 //! Children are placed in index order. A child the sliver drops is removed
-//! with its state; `AutomaticKeepAlive` is not implemented.
+//! with its state, unless it is kept alive: the delegates wrap every child
+//! in an [`AutomaticKeepAlive`](crate::AutomaticKeepAlive) by default
+//! (`add_automatic_keep_alives`), which sets the parent data's
+//! `keep_alive` flag while a state below wants it, and a dormant kept-alive
+//! child stays mounted until its index is needed again (see
+//! [`crate::KeepAlive`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
