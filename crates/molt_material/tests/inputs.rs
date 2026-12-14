@@ -265,6 +265,14 @@ fn dropdown_menu_sizes_to_the_widest_entry() {
     ));
     let width = |t: &WidgetTester| t.size(t.find_by_type::<DropdownMenu<i32>>()[0]).unwrap().width;
     assert!(width(&wide) > width(&narrow) + 100.0);
+    // Under loose height constraints the field stays 56 high, and the menu
+    // opens right below it: 8 of padding, then 48 high items.
+    let mut t = narrow;
+    assert_eq!(t.size(t.find_by_type::<DropdownMenu<i32>>()[0]).unwrap().height, 56.0);
+    t.tap_at(Offset::new(20.0, 28.0));
+    t.pump().unwrap();
+    let item = t.global_rect(*t.find_text("A").last().unwrap()).unwrap();
+    assert_eq!(item.center().y, 56.0 + 8.0 + 24.0);
 }
 
 #[test]
