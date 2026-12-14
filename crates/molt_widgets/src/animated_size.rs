@@ -214,7 +214,8 @@ impl RenderObject for RenderAnimatedSize {
     }
 
     fn paint_clip(&self, size: Size) -> Option<Rect> {
-        (self.has_visual_overflow && self.clip_behavior.clips()).then(|| Rect::from_origin_size(Offset::ZERO, size))
+        (self.has_visual_overflow && self.clip_behavior.clips())
+            .then(|| Rect::from_origin_size(Offset::ZERO, size))
     }
 
     fn debug_name(&self) -> &'static str {
@@ -422,7 +423,11 @@ impl RenderObjectWidget for AnimatedSizeRender {
 
     fn update_render_object(&self, _cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderAnimatedSize>) {
         render.layout_if(
-            |r| r.alignment != self.alignment || r.clip_behavior != self.clip_behavior || !Rc::ptr_eq(&r.curve, &self.curve),
+            |r| {
+                r.alignment != self.alignment
+                    || r.clip_behavior != self.clip_behavior
+                    || !Rc::ptr_eq(&r.curve, &self.curve)
+            },
             |r| {
                 r.alignment = self.alignment;
                 r.clip_behavior = self.clip_behavior;
@@ -480,7 +485,9 @@ impl AnimatedSwitcher {
             reverse_duration: None,
             switch_in_curve: Rc::new(Linear),
             switch_out_curve: Rc::new(Linear),
-            transition_builder: Rc::new(|_, value, child| FadeTransition::new(value).child(child).into_widget()),
+            transition_builder: Rc::new(|_, value, child| {
+                FadeTransition::new(value).child(child).into_widget()
+            }),
             child: None,
         }
     }
@@ -494,7 +501,10 @@ impl AnimatedSwitcher {
 
     /// Sets the transition.
     #[must_use]
-    pub fn transition_builder(mut self, f: impl Fn(&mut BuildCx<'_>, f64, Widget) -> Widget + 'static) -> Self {
+    pub fn transition_builder(
+        mut self,
+        f: impl Fn(&mut BuildCx<'_>, f64, Widget) -> Widget + 'static,
+    ) -> Self {
         self.transition_builder = Rc::new(f);
         self
     }
@@ -508,7 +518,8 @@ impl AnimatedSwitcher {
     }
 
     fn controller(&self) -> AnimationController {
-        AnimationController::new(self.duration).with_reverse_duration(self.reverse_duration.unwrap_or(self.duration))
+        AnimationController::new(self.duration)
+            .with_reverse_duration(self.reverse_duration.unwrap_or(self.duration))
     }
 }
 
@@ -566,7 +577,12 @@ impl State<AnimatedSwitcher> for AnimatedSwitcherState {
         }
     }
 
-    fn did_update_widget_with_cx(&mut self, _old: &AnimatedSwitcher, new: &AnimatedSwitcher, cx: &mut BuildCx<'_>) {
+    fn did_update_widget_with_cx(
+        &mut self,
+        _old: &AnimatedSwitcher,
+        new: &AnimatedSwitcher,
+        cx: &mut BuildCx<'_>,
+    ) {
         let current = self.entries.iter_mut().rev().find(|e| !e.outgoing);
         match (current, &new.child) {
             (Some(entry), Some(child)) if Widget::can_update(&entry.child, child) => {
@@ -593,7 +609,8 @@ impl State<AnimatedSwitcher> for AnimatedSwitcherState {
                 animating |= entry.controller.tick(elapsed).animating;
             }
         }
-        self.entries.retain(|e| !(e.outgoing && e.controller.is_dismissed()));
+        self.entries
+            .retain(|e| !(e.outgoing && e.controller.is_dismissed()));
         cx.mark_needs_build();
         if !animating {
             cx.stop_ticker();
@@ -605,7 +622,11 @@ impl State<AnimatedSwitcher> for AnimatedSwitcherState {
             .entries
             .iter()
             .map(|e| {
-                let curve = if e.outgoing { &widget.switch_out_curve } else { &widget.switch_in_curve };
+                let curve = if e.outgoing {
+                    &widget.switch_out_curve
+                } else {
+                    &widget.switch_in_curve
+                };
                 let value = curve.transform(e.controller.value());
                 (widget.transition_builder)(cx, value, e.child.clone()).with_key(Key::value(e.serial))
             })
@@ -712,7 +733,12 @@ const FIRST_KEY: CrossFadeState = CrossFadeState::ShowFirst;
 const SECOND_KEY: CrossFadeState = CrossFadeState::ShowSecond;
 
 impl State<AnimatedCrossFade> for AnimatedCrossFadeState {
-    fn did_update_widget_with_cx(&mut self, old: &AnimatedCrossFade, new: &AnimatedCrossFade, cx: &mut BuildCx<'_>) {
+    fn did_update_widget_with_cx(
+        &mut self,
+        old: &AnimatedCrossFade,
+        new: &AnimatedCrossFade,
+        cx: &mut BuildCx<'_>,
+    ) {
         if old.cross_fade_state != new.cross_fade_state {
             match new.cross_fade_state {
                 CrossFadeState::ShowFirst => self.controller.reverse(None),
@@ -741,9 +767,23 @@ impl State<AnimatedCrossFade> for AnimatedCrossFadeState {
             molt_animation::AnimationStatus::Completed | molt_animation::AnimationStatus::Forward
         );
         let (top_key, top, top_opacity, bottom_key, bottom, bottom_opacity) = if forwards {
-            (SECOND_KEY, &widget.second_child, second_opacity, FIRST_KEY, &widget.first_child, first_opacity)
+            (
+                SECOND_KEY,
+                &widget.second_child,
+                second_opacity,
+                FIRST_KEY,
+                &widget.first_child,
+                first_opacity,
+            )
         } else {
-            (FIRST_KEY, &widget.first_child, first_opacity, SECOND_KEY, &widget.second_child, second_opacity)
+            (
+                FIRST_KEY,
+                &widget.first_child,
+                first_opacity,
+                SECOND_KEY,
+                &widget.second_child,
+                second_opacity,
+            )
         };
         let wrap = |child: &Widget, opacity: f64, hidden: bool| {
             ExcludeSemantics::new(

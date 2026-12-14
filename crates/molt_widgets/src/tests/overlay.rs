@@ -6,9 +6,10 @@ use molt_paint::{DisplayList, DrawOp};
 use super::{Log, new_log, push, take};
 use crate::testing::WidgetTester;
 use crate::{
-    BuildCx, ColoredBox, CompositedTransformFollower, CompositedTransformTarget, GestureDetector, HitTestBehavior,
-    IntoWidget, Key, LayerLink, Overlay, OverlayEntry, OverlayHandle, OverlayPortal, OverlayPortalController,
-    Positioned, ScrollController, SingleChildScrollView, SizedBox, State, StatefulWidget, Transform, Widget,
+    BuildCx, ColoredBox, CompositedTransformFollower, CompositedTransformTarget, GestureDetector,
+    HitTestBehavior, IntoWidget, Key, LayerLink, Overlay, OverlayEntry, OverlayHandle, OverlayPortal,
+    OverlayPortalController, Positioned, ScrollController, SingleChildScrollView, SizedBox, State,
+    StatefulWidget, Transform, Widget,
 };
 
 /// Every rectangle color painted, in paint order, nested lists included.
@@ -81,7 +82,10 @@ fn insert_remove_and_rearrange_order_paint_and_hit_testing() {
     overlay.rearrange(&mut tester, &[b_id, a_id]);
     tester.pump().unwrap();
     assert_eq!(overlay.entries(&tester), vec![d_id, c_id, b_id, a_id]);
-    assert_eq!(painted_colors(&tester), vec![color(4), color(3), color(2), color(1)]);
+    assert_eq!(
+        painted_colors(&tester),
+        vec![color(4), color(3), color(2), color(1)]
+    );
     tester.tap_at(Offset::new(10.0, 10.0));
     assert_eq!(take(&log), vec!["tap 1"]);
 
@@ -108,7 +112,10 @@ fn positioned_entries_are_placed_like_a_stack() {
     let element = tester.find_by_key(&key)[0];
     assert_eq!(
         tester.global_rect(element),
-        Some(Rect::from_origin_size(Offset::new(760.0, 575.0), Size::new(30.0, 20.0)))
+        Some(Rect::from_origin_size(
+            Offset::new(760.0, 575.0),
+            Size::new(30.0, 20.0)
+        ))
     );
 }
 
@@ -150,7 +157,10 @@ fn counter_state(tester: &WidgetTester) -> Option<u32> {
 fn opaque_entry_hides_lower_entries_and_maintain_state_keeps_them() {
     let log = new_log();
     let mut tester = WidgetTester::new();
-    let counter = Counter { name: "kept", log: log.clone() };
+    let counter = Counter {
+        name: "kept",
+        log: log.clone(),
+    };
     let lower = OverlayEntry::new(move |_| counter.clone().into_widget()).maintain_state(true);
     tester.pump_widget(Overlay::new(vec![lower])).unwrap();
     assert_eq!(take(&log), vec!["init kept"]);
@@ -178,7 +188,10 @@ fn opaque_entry_hides_lower_entries_and_maintain_state_keeps_them() {
 fn opaque_entry_drops_lower_entries_without_maintain_state() {
     let log = new_log();
     let mut tester = WidgetTester::new();
-    let counter = Counter { name: "dropped", log: log.clone() };
+    let counter = Counter {
+        name: "dropped",
+        log: log.clone(),
+    };
     let lower = OverlayEntry::new(move |_| counter.clone().into_widget());
     tester.pump_widget(Overlay::new(vec![lower])).unwrap();
     let element = tester.find_by_type::<Counter>()[0];
@@ -237,9 +250,10 @@ fn follower_tracks_a_translated_and_scrolled_target() {
             left: 50.0,
             ..molt_core::EdgeInsets::ZERO
         })
-        .child(crate::Align::new(molt_core::Alignment::TOP_LEFT).child(
-            CompositedTransformTarget::new(link).child(SizedBox::new(40.0, 20.0)),
-        ))
+        .child(
+            crate::Align::new(molt_core::Alignment::TOP_LEFT)
+                .child(CompositedTransformTarget::new(link).child(SizedBox::new(40.0, 20.0))),
+        )
         .into_widget(),
         SizedBox::new(10.0, 2000.0).into_widget(),
     ]))
@@ -250,7 +264,11 @@ fn follower_tracks_a_translated_and_scrolled_target() {
         Positioned::new(
             CompositedTransformFollower::new(link)
                 .offset(Offset::new(5.0, 6.0))
-                .child(ColoredBox::new(color(7)).child(SizedBox::new(10.0, 10.0)).with_key(fk.clone())),
+                .child(
+                    ColoredBox::new(color(7))
+                        .child(SizedBox::new(10.0, 10.0))
+                        .with_key(fk.clone()),
+                ),
         )
         .left(0.0)
         .top(0.0)
@@ -263,13 +281,19 @@ fn follower_tracks_a_translated_and_scrolled_target() {
     let global = |t: &WidgetTester| t.owner().render_tree().global_rect(follower_box);
     assert_eq!(
         global(&tester),
-        Some(Rect::from_origin_size(Offset::new(65.0, 326.0), Size::new(10.0, 10.0)))
+        Some(Rect::from_origin_size(
+            Offset::new(65.0, 326.0),
+            Size::new(10.0, 10.0)
+        ))
     );
     controller.jump_to(&mut tester, 100.0);
     tester.pump().unwrap();
     assert_eq!(
         global(&tester),
-        Some(Rect::from_origin_size(Offset::new(65.0, 226.0), Size::new(10.0, 10.0)))
+        Some(Rect::from_origin_size(
+            Offset::new(65.0, 226.0),
+            Size::new(10.0, 10.0)
+        ))
     );
     // Hit testing follows the paint.
     let hit = tester.owner().hit_test(Offset::new(70.0, 230.0));
@@ -284,7 +308,12 @@ fn overlay_portal_shows_and_hides_its_overlay_child() {
     let k = key.clone();
     let portal = OverlayPortal::new(
         controller,
-        move |_| Positioned::new(SizedBox::new(20.0, 20.0).with_key(k.clone())).left(1.0).top(2.0).into_widget(),
+        move |_| {
+            Positioned::new(SizedBox::new(20.0, 20.0).with_key(k.clone()))
+                .left(1.0)
+                .top(2.0)
+                .into_widget()
+        },
         SizedBox::new(5.0, 5.0),
     );
     let base = OverlayEntry::new(move |_| crate::Center::new().child(portal.clone()).into_widget());
@@ -295,7 +324,10 @@ fn overlay_portal_shows_and_hides_its_overlay_child() {
     tester.pump().unwrap();
     let child = tester.find_by_key(&key);
     assert_eq!(child.len(), 1);
-    assert_eq!(tester.global_rect(child[0]).map(|r| r.top_left()), Some(Offset::new(1.0, 2.0)));
+    assert_eq!(
+        tester.global_rect(child[0]).map(molt_core::Rect::top_left),
+        Some(Offset::new(1.0, 2.0))
+    );
     assert_eq!(overlay_handle(&tester).entries(&tester).len(), 2);
     controller.hide(&mut tester);
     tester.pump().unwrap();
@@ -307,7 +339,11 @@ fn overlay_portal_shows_and_hides_its_overlay_child() {
 fn overlay_portal_entry_goes_when_the_portal_is_unmounted() {
     let mut tester = WidgetTester::new();
     let controller = OverlayPortalController::new();
-    let portal = OverlayPortal::new(controller, |_| SizedBox::new(20.0, 20.0).into_widget(), SizedBox::new(5.0, 5.0));
+    let portal = OverlayPortal::new(
+        controller,
+        |_| SizedBox::new(20.0, 20.0).into_widget(),
+        SizedBox::new(5.0, 5.0),
+    );
     let show = std::rc::Rc::new(std::cell::Cell::new(true));
     let s = show.clone();
     let base = OverlayEntry::new(move |_| {

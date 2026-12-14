@@ -205,7 +205,13 @@ impl Route for RawDialogRoute {
         (self.page_builder)(cx)
     }
 
-    fn build_transitions(&self, cx: &mut BuildCx<'_>, animation: f64, secondary: f64, child: Widget) -> Widget {
+    fn build_transitions(
+        &self,
+        cx: &mut BuildCx<'_>,
+        animation: f64,
+        secondary: f64,
+        child: Widget,
+    ) -> Widget {
         match &self.transition {
             Some(f) => f(cx, animation, secondary, child),
             None => FadeTransition::new(animation).child(child).into_widget(),

@@ -93,7 +93,11 @@ impl ScrollView {
 
     /// [`build_slivers`](Self::build_slivers) with the viewport's center
     /// sliver key.
-    pub(crate) fn build_slivers_centered(&self, mut slivers: Vec<Widget>, center: Option<crate::key::Key>) -> Widget {
+    pub(crate) fn build_slivers_centered(
+        &self,
+        mut slivers: Vec<Widget>,
+        center: Option<crate::key::Key>,
+    ) -> Widget {
         let direction = self.axis_direction();
         if let Some(padding) = self.padding
             && slivers.len() == 1

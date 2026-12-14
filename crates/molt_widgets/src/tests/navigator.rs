@@ -11,9 +11,9 @@ use super::{Log, new_log, push, take};
 use crate::testing::WidgetTester;
 use crate::{
     BuildCx, ColoredBox, DEFAULT_DIALOG_BARRIER_COLOR, DefaultKeyboardActions, EventCx, Focus, FocusHandle,
-    IntoWidget, LogicalKey, ModalRoute, Navigator, NavigatorHandle, NavigatorObserver, PageRoute, PageTransition,
-    PopScope, PopupMenuLayout, RawDialogRoute, RelativeRect, RouteRef, RouteSettings, SizedBox, State, StateHandle,
-    StatefulWidget, Widget, WillPopScope,
+    IntoWidget, LogicalKey, ModalRoute, Navigator, NavigatorHandle, NavigatorObserver, PageRoute,
+    PageTransition, PopScope, PopupMenuLayout, RawDialogRoute, RelativeRect, RouteRef, RouteSettings,
+    SizedBox, State, StateHandle, StatefulWidget, Widget, WillPopScope,
 };
 
 /// A page that paints `n`'s color, holds a counter and logs its creation.
@@ -32,7 +32,10 @@ impl StatefulWidget for Page {
     type State = PageState;
 
     fn create_state(&self) -> PageState {
-        PageState { count: 0, focus: None }
+        PageState {
+            count: 0,
+            focus: None,
+        }
     }
 }
 
@@ -94,7 +97,13 @@ fn page_count(tester: &WidgetTester, n: u8) -> Option<u32> {
     tester
         .find_by_type::<Page>()
         .into_iter()
-        .find(|&e| tester.owner().widget(e).and_then(Widget::downcast_ref::<Page>).is_some_and(|p| p.n == n))
+        .find(|&e| {
+            tester
+                .owner()
+                .widget(e)
+                .and_then(Widget::downcast_ref::<Page>)
+                .is_some_and(|p| p.n == n)
+        })
         .and_then(|e| tester.state::<PageState, _>(e, |s| s.count))
 }
 
@@ -102,7 +111,13 @@ fn page_element(tester: &WidgetTester, n: u8) -> crate::ElementId {
     tester
         .find_by_type::<Page>()
         .into_iter()
-        .find(|&e| tester.owner().widget(e).and_then(Widget::downcast_ref::<Page>).is_some_and(|p| p.n == n))
+        .find(|&e| {
+            tester
+                .owner()
+                .widget(e)
+                .and_then(Widget::downcast_ref::<Page>)
+                .is_some_and(|p| p.n == n)
+        })
         .expect("page")
 }
 
@@ -130,8 +145,15 @@ fn push_and_pop_animate_at_exact_times() {
     tester.pump_duration(Duration::from_millis(150)).unwrap();
     assert_eq!(last_value(&values, "b").as_deref(), Some("b 1.000 0.000"));
     assert_eq!(last_value(&values, "a").as_deref(), Some("a 1.000 1.000"));
-    tester.pump().unwrap();
-    assert!(!tester.owner().has_active_tickers());
+    // Like Flutter's interpolation, the run is done just past its duration.
+    tester.pump_duration(Duration::from_millis(1)).unwrap();
+    let ticking: Vec<&str> = tester
+        .owner()
+        .tickers
+        .keys()
+        .filter_map(|&e| tester.owner().widget(e).map(Widget::type_name))
+        .collect();
+    assert!(ticking.is_empty(), "{ticking:?}");
 
     assert!(navigator.pop(&mut tester));
     tester.pump().unwrap();
@@ -140,8 +162,13 @@ fn push_and_pop_animate_at_exact_times() {
     assert_eq!(last_value(&values, "a").as_deref(), Some("a 1.000 0.750"));
     tester.pump_duration(Duration::from_millis(225)).unwrap();
     assert_eq!(last_value(&values, "a").as_deref(), Some("a 1.000 0.000"));
-    tester.pump().unwrap();
-    assert!(tester.find_by_type::<Page>().len() == 1, "b was disposed");
+    assert_eq!(
+        tester.find_by_type::<Page>().len(),
+        2,
+        "b is gone just past the duration"
+    );
+    tester.pump_duration(Duration::from_millis(1)).unwrap();
+    assert_eq!(tester.find_by_type::<Page>().len(), 1, "b was disposed");
     assert_eq!(names(&tester), vec!["a"]);
 }
 
@@ -156,7 +183,8 @@ fn pop_hands_the_result_to_the_push_callback() {
         &mut tester,
         route("b", 2, &log, &values),
         Some(Rc::new(move |_: &mut EventCx<'_>, value: crate::RouteResult| {
-            r.borrow_mut().push(value.and_then(|v| v.downcast_ref::<i32>().copied()));
+            r.borrow_mut()
+                .push(value.and_then(|v| v.downcast_ref::<i32>().copied()));
         })),
     );
     tester.pump_and_settle().unwrap();
@@ -212,7 +240,10 @@ fn lower_route_is_painted_under_a_popup() {
     let half = molt_animation::Curve::transform(&molt_animation::curves::EASE, 0.5);
     assert!((f64::from(colors[1].a) - f64::from(DEFAULT_DIALOG_BARRIER_COLOR.a) * half).abs() < 1e-3);
     tester.pump_and_settle().unwrap();
-    assert_eq!(painted_colors(&tester), vec![color(1), DEFAULT_DIALOG_BARRIER_COLOR, color(3)]);
+    assert_eq!(
+        painted_colors(&tester),
+        vec![color(1), DEFAULT_DIALOG_BARRIER_COLOR, color(3)]
+    );
 }
 
 #[test]
@@ -236,11 +267,19 @@ fn pop_until_replace_and_push_and_remove_until() {
         &mut tester,
         route("e", 5, &log, &values),
         Some(Rc::new(move |_: &mut EventCx<'_>, value: crate::RouteResult| {
-            push(&r, format!("{:?}", value.and_then(|v| v.downcast_ref::<&str>().copied())));
+            push(
+                &r,
+                format!("{:?}", value.and_then(|v| v.downcast_ref::<&str>().copied())),
+            );
         })),
     );
     tester.pump_and_settle().unwrap();
-    navigator.push_replacement(&mut tester, route("f", 6, &log, &values), None, Some(Rc::new("gone")));
+    navigator.push_replacement(
+        &mut tester,
+        route("f", 6, &log, &values),
+        None,
+        Some(Rc::new("gone")),
+    );
     assert_eq!(take(&replaced), vec!["Some(\"gone\")"]);
     assert_eq!(names(&tester), vec!["a", "b", "f"]);
     tester.pump().unwrap();
@@ -250,7 +289,9 @@ fn pop_until_replace_and_push_and_remove_until() {
     assert_eq!(painted_colors(&tester), vec![color(6)]);
     assert_eq!(tester.find_by_type::<Page>().len(), 3);
 
-    navigator.push_and_remove_until(&mut tester, route("g", 7, &log, &values), None, |r| r.name() == Some("a"));
+    navigator.push_and_remove_until(&mut tester, route("g", 7, &log, &values), None, |r| {
+        r.name() == Some("a")
+    });
     assert_eq!(names(&tester), vec!["a", "g"]);
     tester.pump_and_settle().unwrap();
     assert_eq!(tester.find_by_type::<Page>().len(), 2);
@@ -261,8 +302,12 @@ fn named_routes_resolve_through_table_generator_and_unknown() {
     let log = new_log();
     let l = log.clone();
     let navigator = Navigator::new()
-        .route("/", |_| ColoredBox::new(color(1)).child(SizedBox::expand()).into_widget())
-        .route("/b", |_| ColoredBox::new(color(2)).child(SizedBox::expand()).into_widget())
+        .route("/", |_| {
+            ColoredBox::new(color(1)).child(SizedBox::expand()).into_widget()
+        })
+        .route("/b", |_| {
+            ColoredBox::new(color(2)).child(SizedBox::expand()).into_widget()
+        })
         .on_generate_route(move |settings: &RouteSettings| {
             (settings.name.as_deref() == Some("/gen")).then(|| {
                 let arg = settings
@@ -447,19 +492,35 @@ fn describe_opt(route: Option<&RouteRef>) -> String {
 
 impl NavigatorObserver for Observer {
     fn did_push(&self, _cx: &mut EventCx<'_>, route: &RouteRef, previous: Option<&RouteRef>) {
-        push(&self.0, format!("push {} over {}", describe(route), describe_opt(previous)));
+        push(
+            &self.0,
+            format!("push {} over {}", describe(route), describe_opt(previous)),
+        );
     }
 
     fn did_pop(&self, _cx: &mut EventCx<'_>, route: &RouteRef, previous: Option<&RouteRef>) {
-        push(&self.0, format!("pop {} to {}", describe(route), describe_opt(previous)));
+        push(
+            &self.0,
+            format!("pop {} to {}", describe(route), describe_opt(previous)),
+        );
     }
 
     fn did_remove(&self, _cx: &mut EventCx<'_>, route: &RouteRef, previous: Option<&RouteRef>) {
-        push(&self.0, format!("remove {} above {}", describe(route), describe_opt(previous)));
+        push(
+            &self.0,
+            format!("remove {} above {}", describe(route), describe_opt(previous)),
+        );
     }
 
     fn did_replace(&self, _cx: &mut EventCx<'_>, new_route: Option<&RouteRef>, old_route: Option<&RouteRef>) {
-        push(&self.0, format!("replace {} with {}", describe_opt(old_route), describe_opt(new_route)));
+        push(
+            &self.0,
+            format!(
+                "replace {} with {}",
+                describe_opt(old_route),
+                describe_opt(new_route)
+            ),
+        );
     }
 }
 
@@ -468,16 +529,16 @@ fn observers_see_history_changes_in_order() {
     let (log, values, calls) = (new_log(), new_log(), new_log());
     let mut tester = WidgetTester::new();
     tester
-        .pump_widget(app(
-            Navigator::new()
-                .initial_route(route("a", 1, &log, &values))
-                .observer(Observer(calls.clone())),
-        ))
+        .pump_widget(app(Navigator::new()
+            .initial_route(route("a", 1, &log, &values))
+            .observer(Observer(calls.clone()))))
         .unwrap();
     assert_eq!(take(&calls), vec!["push a over -"]);
     let navigator = nav(&tester);
     navigator.push(&mut tester, route("b", 2, &log, &values), None);
-    let c = navigator.push(&mut tester, route("c", 3, &log, &values), None).unwrap();
+    let c = navigator
+        .push(&mut tester, route("c", 3, &log, &values), None)
+        .unwrap();
     navigator.pop(&mut tester);
     navigator.push(&mut tester, route("d", 4, &log, &values), None);
     navigator.push_replacement(&mut tester, route("e", 5, &log, &values), None, None);
@@ -523,15 +584,29 @@ fn modal_route_of_reports_the_enclosing_route() {
     let s = seen.clone();
     let route = PageRoute::new(move |cx| {
         let data = ModalRoute::of(cx).unwrap();
-        push(&s, format!("{} {} {}", data.settings.name.unwrap_or_default(), data.is_current, data.animation));
+        push(
+            &s,
+            format!(
+                "{} {} {}",
+                data.settings.name.unwrap_or_default(),
+                data.is_current,
+                data.animation
+            ),
+        );
         SizedBox::expand().into_widget()
     })
     .name("x");
     let mut tester = WidgetTester::new();
-    tester.pump_widget(app(Navigator::new().initial_route(route))).unwrap();
+    tester
+        .pump_widget(app(Navigator::new().initial_route(route)))
+        .unwrap();
     assert_eq!(take(&seen), vec!["x true 1"]);
     let navigator = nav(&tester);
-    navigator.push(&mut tester, PageRoute::new(|_| SizedBox::expand().into_widget()), None);
+    navigator.push(
+        &mut tester,
+        PageRoute::new(|_| SizedBox::expand().into_widget()),
+        None,
+    );
     tester.pump_and_settle().unwrap();
     // The page depends on the route, so it rebuilt as the route above
     // animated in (its secondary animation changed).
@@ -544,14 +619,25 @@ fn modal_route_of_reports_the_enclosing_route() {
 fn page_transitions_have_flutter_values() {
     let (offset, opacity) = crate::fade_upwards_values(0.5);
     assert!((offset.dy - 0.25 * (1.0 - 0.774_6)).abs() < 2e-3);
-    assert!((opacity - molt_animation::Curve::transform(&molt_animation::curves::EASE_IN, 0.5)).abs() < 1e-12);
+    assert!(
+        (opacity - molt_animation::Curve::transform(&molt_animation::curves::EASE_IN, 0.5)).abs() < 1e-12
+    );
     assert_eq!(crate::fade_upwards_values(1.0), (Offset::ZERO, 1.0));
     let (primary, secondary) = crate::cupertino_values(1.0, 1.0);
     assert_eq!(primary, Offset::ZERO);
     assert!((secondary.dx + 1.0 / 3.0).abs() < 1e-12);
-    assert_eq!(crate::cupertino_values(0.0, 0.0), (Offset::new(1.0, 0.0), Offset::new(-0.0, 0.0)));
-    assert_eq!(PageTransition::Cupertino.default_duration(), Duration::from_millis(500));
-    assert_eq!(PageTransition::FadeUpwards.default_duration(), Duration::from_millis(300));
+    assert_eq!(
+        crate::cupertino_values(0.0, 0.0),
+        (Offset::new(1.0, 0.0), Offset::new(-0.0, 0.0))
+    );
+    assert_eq!(
+        PageTransition::Cupertino.default_duration(),
+        Duration::from_millis(500)
+    );
+    assert_eq!(
+        PageTransition::FadeUpwards.default_duration(),
+        Duration::from_millis(300)
+    );
 }
 
 #[test]
@@ -562,19 +648,54 @@ fn popup_menu_position_table() {
     // menu origin.
     let cases: [(RelativeRect, Option<usize>, TextDirection, Offset); 7] = [
         // Closer to the left: grows right from the button's left edge.
-        (RelativeRect::from_ltrb(100.0, 50.0, 600.0, 520.0), None, TextDirection::Ltr, Offset::new(100.0, 50.0)),
+        (
+            RelativeRect::from_ltrb(100.0, 50.0, 600.0, 520.0),
+            None,
+            TextDirection::Ltr,
+            Offset::new(100.0, 50.0),
+        ),
         // Closer to the right: grows left, aligned to the right edge.
-        (RelativeRect::from_ltrb(600.0, 50.0, 100.0, 520.0), None, TextDirection::Ltr, Offset::new(500.0, 50.0)),
+        (
+            RelativeRect::from_ltrb(600.0, 50.0, 100.0, 520.0),
+            None,
+            TextDirection::Ltr,
+            Offset::new(500.0, 50.0),
+        ),
         // Centered: reading direction decides.
-        (RelativeRect::from_ltrb(350.0, 50.0, 350.0, 520.0), None, TextDirection::Ltr, Offset::new(350.0, 50.0)),
-        (RelativeRect::from_ltrb(350.0, 50.0, 350.0, 520.0), None, TextDirection::Rtl, Offset::new(250.0, 50.0)),
+        (
+            RelativeRect::from_ltrb(350.0, 50.0, 350.0, 520.0),
+            None,
+            TextDirection::Ltr,
+            Offset::new(350.0, 50.0),
+        ),
+        (
+            RelativeRect::from_ltrb(350.0, 50.0, 350.0, 520.0),
+            None,
+            TextDirection::Rtl,
+            Offset::new(250.0, 50.0),
+        ),
         // Too low: pushed up to 8 px from the bottom.
-        (RelativeRect::from_ltrb(10.0, 500.0, 750.0, 60.0), None, TextDirection::Ltr, Offset::new(10.0, 292.0)),
+        (
+            RelativeRect::from_ltrb(10.0, 500.0, 750.0, 60.0),
+            None,
+            TextDirection::Ltr,
+            Offset::new(10.0, 292.0),
+        ),
         // Too far left: pushed to 8 px from the left; too high: 8 px from top.
-        (RelativeRect::from_ltrb(2.0, -40.0, 790.0, 600.0), None, TextDirection::Ltr, Offset::new(8.0, 8.0)),
+        (
+            RelativeRect::from_ltrb(2.0, -40.0, 790.0, 600.0),
+            None,
+            TextDirection::Ltr,
+            Offset::new(8.0, 8.0),
+        ),
         // Selected item 2 (heights 40, 50, 60) centered on a 40 px button
         // at y 300: 300 + 20 - (8 + 40 + 50 + 30) = 192.
-        (RelativeRect::from_ltrb(100.0, 300.0, 600.0, 260.0), Some(2), TextDirection::Ltr, Offset::new(100.0, 192.0)),
+        (
+            RelativeRect::from_ltrb(100.0, 300.0, 600.0, 260.0),
+            Some(2),
+            TextDirection::Ltr,
+            Offset::new(100.0, 192.0),
+        ),
     ];
     for (position, selected, direction, expected) in cases {
         let mut layout = PopupMenuLayout::new(position);

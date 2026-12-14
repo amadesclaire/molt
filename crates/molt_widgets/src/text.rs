@@ -357,7 +357,7 @@ pub enum TextContent {
     /// A plain string.
     Plain(String),
     /// A styled span tree.
-    Rich(TextSpan),
+    Rich(Box<TextSpan>),
 }
 
 /// A run of text in one style, merged onto the enclosing
@@ -398,7 +398,7 @@ impl Text {
 
     /// Shows a styled span tree. Flutter's `Text.rich`.
     pub fn rich(span: TextSpan) -> Self {
-        Self::from_content(TextContent::Rich(span))
+        Self::from_content(TextContent::Rich(Box::new(span)))
     }
 
     fn from_content(content: TextContent) -> Self {
@@ -474,7 +474,7 @@ impl StatelessWidget for Text {
         };
         let text = match &self.content {
             TextContent::Plain(s) => TextSpan::text(s.clone()),
-            TextContent::Rich(span) => span.clone(),
+            TextContent::Rich(span) => (**span).clone(),
         };
         let text_scale_factor = match self.text_scale {
             Some(scale) => scale,

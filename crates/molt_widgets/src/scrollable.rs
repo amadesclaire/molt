@@ -1103,6 +1103,15 @@ impl BuildOwner {
                 continue;
             };
             viewport.set_offset(&mut self.render, pixels);
+            if let Some(direction) =
+                self.with_state::<ScrollableState, _>(element, |s| s.position.user_scroll_direction())
+            {
+                crate::sliver_header::set_viewport_scroll_direction(
+                    &mut self.render,
+                    viewport.id(),
+                    direction,
+                );
+            }
         }
     }
 

@@ -150,7 +150,13 @@ pub trait Route: 'static {
     /// Wraps the page in the route's transitions, called on every frame of
     /// an animation. Must return the same widget structure for every value,
     /// so the page keeps its state.
-    fn build_transitions(&self, _cx: &mut BuildCx<'_>, _animation: f64, _secondary: f64, child: Widget) -> Widget {
+    fn build_transitions(
+        &self,
+        _cx: &mut BuildCx<'_>,
+        _animation: f64,
+        _secondary: f64,
+        child: Widget,
+    ) -> Widget {
         child
     }
 
@@ -200,7 +206,13 @@ pub trait NavigatorObserver {
     fn did_remove(&self, _cx: &mut EventCx<'_>, _route: &RouteRef, _previous: Option<&RouteRef>) {}
 
     /// `old_route` was replaced by `new_route`.
-    fn did_replace(&self, _cx: &mut EventCx<'_>, _new_route: Option<&RouteRef>, _old_route: Option<&RouteRef>) {}
+    fn did_replace(
+        &self,
+        _cx: &mut EventCx<'_>,
+        _new_route: Option<&RouteRef>,
+        _old_route: Option<&RouteRef>,
+    ) {
+    }
 }
 
 /// Builds a page for a named route.
@@ -259,7 +271,11 @@ impl Navigator {
 
     /// Adds a named route to the routes table.
     #[must_use]
-    pub fn route(mut self, name: impl Into<String>, builder: impl Fn(&mut BuildCx<'_>) -> Widget + 'static) -> Self {
+    pub fn route(
+        mut self,
+        name: impl Into<String>,
+        builder: impl Fn(&mut BuildCx<'_>) -> Widget + 'static,
+    ) -> Self {
         self.routes.insert(name.into(), Rc::new(builder));
         self
     }
@@ -276,10 +292,7 @@ impl Navigator {
 
     /// Sets the factory used when no other one makes the route.
     #[must_use]
-    pub fn on_unknown_route(
-        mut self,
-        f: impl Fn(&RouteSettings) -> Option<Rc<dyn Route>> + 'static,
-    ) -> Self {
+    pub fn on_unknown_route(mut self, f: impl Fn(&RouteSettings) -> Option<Rc<dyn Route>> + 'static) -> Self {
         self.on_unknown_route = Some(Rc::new(f));
         self
     }
@@ -382,7 +395,14 @@ pub struct NavigatorState {
 impl fmt::Debug for NavigatorState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("NavigatorState")
-            .field("routes", &self.entries.iter().map(|e| (e.id, e.lifecycle)).collect::<Vec<_>>())
+            .field(
+                "routes",
+                &self
+                    .entries
+                    .iter()
+                    .map(|e| (e.id, e.lifecycle))
+                    .collect::<Vec<_>>(),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -444,7 +464,8 @@ impl NavCx<'_> {
 
     /// Focuses `scope` after the next build, when its widget is attached.
     fn focus_after_build(&mut self, scope: FocusHandle) {
-        self.owner.add_post_build_callback(move |cx| scope.request_focus(cx));
+        self.owner
+            .add_post_build_callback(move |cx| scope.request_focus(cx));
     }
 }
 
@@ -500,7 +521,9 @@ impl NavigatorState {
         let secondary = self.entries[index + 1..]
             .iter()
             .find(|e| e.lifecycle != Lifecycle::Doomed)
-            .filter(|next| entry.route.can_transition_to(&*next.route) && next.route.can_transition_from(&*entry.route))
+            .filter(|next| {
+                entry.route.can_transition_to(&*next.route) && next.route.can_transition_from(&*entry.route)
+            })
             .map_or(0.0, |next| next.controller.value());
         Some(RouteSnapshot {
             route: Rc::clone(&entry.route),
@@ -536,10 +559,22 @@ impl NavigatorState {
         if let Some(data) = ncx.owner.focus.data_mut(focus_id) {
             data.debug_label = Some(format!("route scope {:?}", route.settings().name));
         }
-        let barrier = OverlayEntry::new(move |_| RouteBarrier { navigator: nav, route: id }.into_widget())
-            .opaque(!animated && route.opaque());
-        let scope = OverlayEntry::new(move |_| ModalScope { navigator: nav, route: id }.into_widget())
-            .maintain_state(route.maintain_state());
+        let barrier = OverlayEntry::new(move |_| {
+            RouteBarrier {
+                navigator: nav,
+                route: id,
+            }
+            .into_widget()
+        })
+        .opaque(!animated && route.opaque());
+        let scope = OverlayEntry::new(move |_| {
+            ModalScope {
+                navigator: nav,
+                route: id,
+            }
+            .into_widget()
+        })
+        .maintain_state(route.maintain_state());
         let entry = RouteEntry {
             id,
             route,
@@ -583,7 +618,12 @@ impl NavigatorState {
         ncx.owner.start_ticker(ncx.nav);
     }
 
-    fn push(&mut self, ncx: &mut NavCx<'_>, route: Rc<dyn Route>, on_result: Option<RouteResultCallback>) -> RouteId {
+    fn push(
+        &mut self,
+        ncx: &mut NavCx<'_>,
+        route: Rc<dyn Route>,
+        on_result: Option<RouteResultCallback>,
+    ) -> RouteId {
         let previous = self.top_active().map(|i| self.entries[i].reference());
         let (entry, overlay_entries) = Self::new_entry(ncx, route, on_result, true);
         let id = entry.id;
@@ -612,7 +652,9 @@ impl NavigatorState {
             overlay.set_opaque(ncx.owner, barrier, false);
         }
         ncx.deliver(callback, result);
-        let below = self.top_active().map(|i| (self.entries[i].reference(), self.entries[i].focus));
+        let below = self
+            .top_active()
+            .map(|i| (self.entries[i].reference(), self.entries[i].focus));
         if let Some((_, focus)) = &below {
             ncx.focus_after_build(*focus);
         }
@@ -772,7 +814,9 @@ impl NavigatorState {
             let entry = &self.entries[index];
             let done_popping = entry.lifecycle == Lifecycle::Popping && entry.controller.is_dismissed();
             let replaced = entry.lifecycle == Lifecycle::Doomed
-                && entry.dispose_after.is_none_or(|id| pushed.contains(&id) || self.index_of(id).is_none());
+                && entry
+                    .dispose_after
+                    .is_none_or(|id| pushed.contains(&id) || self.index_of(id).is_none());
             if done_popping || replaced {
                 self.dispose(ncx, index);
             }
@@ -796,7 +840,10 @@ impl State<Navigator> for NavigatorState {
     fn init_state(&mut self, widget: &Navigator, cx: &mut BuildCx<'_>) {
         let mut routes = widget.initial_routes.clone();
         if routes.is_empty() {
-            let name = widget.initial_route_name.clone().unwrap_or_else(|| "/".to_owned());
+            let name = widget
+                .initial_route_name
+                .clone()
+                .unwrap_or_else(|| "/".to_owned());
             if let Some(route) = widget.resolve(&RouteSettings::named(name)) {
                 routes.push(route);
             }
@@ -869,7 +916,11 @@ impl NavigatorHandle {
         self.element
     }
 
-    fn run<R>(self, cx: &mut impl OwnerContext, f: impl FnOnce(&mut NavigatorState, &mut NavCx<'_>) -> R) -> Option<R> {
+    fn run<R>(
+        self,
+        cx: &mut impl OwnerContext,
+        f: impl FnOnce(&mut NavigatorState, &mut NavCx<'_>) -> R,
+    ) -> Option<R> {
         with_navigator(owner_of_mut(cx), self.element, f)
     }
 
@@ -911,7 +962,12 @@ impl NavigatorHandle {
         self.push_rc(cx, route, on_result)
     }
 
-    fn resolve(self, cx: &impl OwnerContext, name: &str, arguments: Option<Rc<dyn Any>>) -> Option<Rc<dyn Route>> {
+    fn resolve(
+        self,
+        cx: &impl OwnerContext,
+        name: &str,
+        arguments: Option<Rc<dyn Any>>,
+    ) -> Option<Rc<dyn Route>> {
         let navigator = owner_of(cx).widget(self.element)?.downcast_ref::<Navigator>()?;
         let settings = RouteSettings {
             name: Some(name.to_owned()),
@@ -956,7 +1012,9 @@ impl NavigatorHandle {
         predicate: impl Fn(&RouteRef) -> bool,
     ) -> Option<RouteId> {
         let route: Rc<dyn Route> = Rc::new(route);
-        self.run(cx, |s, ncx| s.push_and_remove_until(ncx, route, on_result, &predicate))
+        self.run(cx, |s, ncx| {
+            s.push_and_remove_until(ncx, route, on_result, &predicate)
+        })
     }
 
     /// Pops the top route with no result. See [`pop_with`](Self::pop_with).
@@ -1019,7 +1077,9 @@ impl NavigatorHandle {
     /// left). Flutter's `popUntil`.
     pub fn pop_until(&self, cx: &mut impl OwnerContext, predicate: impl Fn(&RouteRef) -> bool) {
         loop {
-            let top = self.read(cx, |s| s.top_active().map(|i| s.entries[i].reference())).flatten();
+            let top = self
+                .read(cx, |s| s.top_active().map(|i| s.entries[i].reference()))
+                .flatten();
             match top {
                 Some(top) if !predicate(&top) => {
                     if !self.pop(cx) {
@@ -1133,7 +1193,9 @@ impl PopScope {
 
 impl fmt::Debug for PopScope {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PopScope").field("can_pop", &self.can_pop).finish_non_exhaustive()
+        f.debug_struct("PopScope")
+            .field("can_pop", &self.can_pop)
+            .finish_non_exhaustive()
     }
 }
 
@@ -1156,7 +1218,10 @@ pub struct WillPopScope {
 
 impl WillPopScope {
     /// A will-pop scope around `child`.
-    pub fn new<M>(on_will_pop: impl Fn(&mut EventCx<'_>) -> bool + 'static, child: impl IntoWidget<M>) -> Self {
+    pub fn new<M>(
+        on_will_pop: impl Fn(&mut EventCx<'_>) -> bool + 'static,
+        child: impl IntoWidget<M>,
+    ) -> Self {
         Self {
             on_will_pop: Rc::new(on_will_pop),
             child: child.into_widget(),
@@ -1305,19 +1370,27 @@ impl StatefulWidget for ModalScope {
 impl State<ModalScope> for ModalScopeState {
     fn build(&mut self, widget: &ModalScope, cx: &mut BuildCx<'_>) -> Widget {
         let Some(snap) = snapshot(cx, widget.navigator, widget.route) else {
-            return self.last.clone().unwrap_or_else(|| SizedBox::shrink().into_widget());
+            return self
+                .last
+                .clone()
+                .unwrap_or_else(|| SizedBox::shrink().into_widget());
         };
         let page = self
             .page
-            .get_or_insert_with(|| RoutePage { route: Rc::clone(&snap.route) }.into_widget())
+            .get_or_insert_with(|| {
+                RoutePage {
+                    route: Rc::clone(&snap.route),
+                }
+                .into_widget()
+            })
             .clone();
         let content = IgnorePointer {
             ignoring: snap.popping,
             child: Some(RepaintBoundary::new(page).into_widget()),
         };
-        let transitions = snap
-            .route
-            .build_transitions(cx, snap.animation, snap.secondary, content.into_widget());
+        let transitions =
+            snap.route
+                .build_transitions(cx, snap.animation, snap.secondary, content.into_widget());
         let focus = FocusScope::new(transitions).focus_node(snap.focus);
         let navigator = NavigatorHandle {
             element: widget.navigator,

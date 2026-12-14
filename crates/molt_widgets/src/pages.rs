@@ -211,11 +211,13 @@ impl Route for PageRoute {
     }
 
     fn transition_duration(&self) -> Duration {
-        self.duration.unwrap_or_else(|| self.transition.default_duration())
+        self.duration
+            .unwrap_or_else(|| self.transition.default_duration())
     }
 
     fn reverse_transition_duration(&self) -> Duration {
-        self.reverse_duration.unwrap_or_else(|| self.transition_duration())
+        self.reverse_duration
+            .unwrap_or_else(|| self.transition_duration())
     }
 
     fn barrier_color(&self) -> Option<Color> {
@@ -226,7 +228,13 @@ impl Route for PageRoute {
         (self.builder)(cx)
     }
 
-    fn build_transitions(&self, cx: &mut BuildCx<'_>, animation: f64, secondary: f64, child: Widget) -> Widget {
+    fn build_transitions(
+        &self,
+        cx: &mut BuildCx<'_>,
+        animation: f64,
+        secondary: f64,
+        child: Widget,
+    ) -> Widget {
         self.transition.build(cx, animation, secondary, child)
     }
 

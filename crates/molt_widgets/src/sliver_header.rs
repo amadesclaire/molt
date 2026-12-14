@@ -44,8 +44,8 @@ pub trait SliverPersistentHeaderDelegate: 'static {
 /// Layout cannot build widgets, so the child is built after each layout
 /// round that changed the shrink offset or the overlap (the way
 /// [`LayoutBuilder`](crate::LayoutBuilder) is), and the frame runs another
-/// round to lay it out. Floating headers do not get the user's scroll
-/// direction and do not snap.
+/// round to lay it out. Floating headers expand while the user scrolls
+/// toward the start but do not snap.
 #[derive(Clone)]
 pub struct SliverPersistentHeader {
     /// The delegate.
@@ -124,7 +124,9 @@ impl State<SliverPersistentHeader> for SliverPersistentHeaderState {
     }
 
     fn build(&mut self, widget: &SliverPersistentHeader, cx: &mut BuildCx<'_>) -> Widget {
-        let child = widget.delegate.build(cx, self.shrink_offset, self.overlaps_content);
+        let child = widget
+            .delegate
+            .build(cx, self.shrink_offset, self.overlaps_content);
         HeaderRender {
             mode: widget.mode(),
             min_extent: widget.delegate.min_extent(),
@@ -144,14 +146,12 @@ fn header_after_layout(owner: &mut BuildOwner, element: ElementId) -> bool {
     let Some(render) = owner.render.object::<RenderSliverPersistentHeader>(id) else {
         return false;
     };
-    let now = SliverPersistentHeaderState {
-        shrink_offset: render.shrink_offset(),
-        overlaps_content: render.overlaps_content(),
-    };
+    let (shrink_offset, overlaps_content) = (render.shrink_offset(), render.overlaps_content());
     let changed = owner
         .with_state_mut::<SliverPersistentHeaderState, _>(element, |s| {
-            let changed = *s != now;
-            *s = now;
+            let changed = s.shrink_offset != shrink_offset || s.overlaps_content != overlaps_content;
+            s.shrink_offset = shrink_offset;
+            s.overlaps_content = overlaps_content;
             changed
         })
         .unwrap_or(false);
@@ -159,6 +159,32 @@ fn header_after_layout(owner: &mut BuildOwner, element: ElementId) -> bool {
         owner.mark_needs_build(element);
     }
     changed
+}
+
+/// Passes a scroll position's user scroll direction to its sliver viewport
+/// (Flutter's `RenderViewport.userScrollDirection`, set by `ScrollPosition`
+/// through the viewport offset), so floating headers can expand while the
+/// user scrolls toward the start. Changes no layout by itself: a direction
+/// changes only along with the offset, which lays the viewport out.
+pub(crate) fn set_viewport_scroll_direction(
+    tree: &mut molt_render::RenderTree,
+    id: molt_render::RenderId,
+    direction: molt_scroll::ScrollDirection,
+) {
+    let direction = match direction {
+        molt_scroll::ScrollDirection::Idle => molt_core::ScrollDirection::Idle,
+        molt_scroll::ScrollDirection::Forward => molt_core::ScrollDirection::Forward,
+        molt_scroll::ScrollDirection::Reverse => molt_core::ScrollDirection::Reverse,
+    };
+    let set = |current: &mut molt_core::ScrollDirection| {
+        *current = direction;
+        molt_render::Dirty::None
+    };
+    if !tree.update_with::<molt_render::RenderViewport>(id, |v| set(&mut v.user_scroll_direction)) {
+        tree.update_with::<molt_render::RenderShrinkWrappingViewport>(id, |v| {
+            set(&mut v.user_scroll_direction)
+        });
+    }
 }
 
 #[derive(Debug)]
@@ -176,7 +202,11 @@ impl RenderObjectWidget for HeaderRender {
         RenderSliverPersistentHeader::new(self.mode, self.min_extent, self.max_extent)
     }
 
-    fn update_render_object(&self, _cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderSliverPersistentHeader>) {
+    fn update_render_object(
+        &self,
+        _cx: &mut BuildCx<'_>,
+        render: &mut RenderMut<'_, RenderSliverPersistentHeader>,
+    ) {
         render.layout_if(
             |r| r.mode != self.mode || r.min_extent != self.min_extent || r.max_extent != self.max_extent,
             |r| {
@@ -268,7 +298,11 @@ impl RenderObjectWidget for SliverIgnorePointer {
         RenderSliverIgnorePointer::new(self.ignoring)
     }
 
-    fn update_render_object(&self, _cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderSliverIgnorePointer>) {
+    fn update_render_object(
+        &self,
+        _cx: &mut BuildCx<'_>,
+        render: &mut RenderMut<'_, RenderSliverIgnorePointer>,
+    ) {
         render.paint_if(|r| r.ignoring != self.ignoring, |r| r.ignoring = self.ignoring);
     }
 

@@ -27,9 +27,7 @@ use crate::element::ElementId;
 use crate::hooks::post_build;
 use crate::key::Key;
 use crate::owner::BuildOwner;
-use crate::widget::{
-    Children, IntoWidget, RenderMut, RenderObjectWidget, State, StatefulWidget, Widget,
-};
+use crate::widget::{Children, IntoWidget, RenderMut, RenderObjectWidget, State, StatefulWidget, Widget};
 
 static NEXT_ENTRY_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -177,7 +175,10 @@ pub struct OverlayState {
 impl fmt::Debug for OverlayState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OverlayState")
-            .field("entries", &self.slots.iter().map(|s| &s.entry).collect::<Vec<_>>())
+            .field(
+                "entries",
+                &self.slots.iter().map(|s| &s.entry).collect::<Vec<_>>(),
+            )
             .finish()
     }
 }
@@ -404,10 +405,12 @@ impl OverlayHandle {
 /// The element of entry `id` in the overlay `overlay`, if it is built.
 pub(crate) fn entry_element(owner: &BuildOwner, overlay: ElementId, id: OverlayEntryId) -> Option<ElementId> {
     let theater = owner.children(overlay).into_iter().next()?;
-    owner
-        .children(theater)
-        .into_iter()
-        .find(|&e| owner.widget(e).and_then(Widget::downcast_ref::<EntryWidget>).is_some_and(|w| w.id == id))
+    owner.children(theater).into_iter().find(|&e| {
+        owner
+            .widget(e)
+            .and_then(Widget::downcast_ref::<EntryWidget>)
+            .is_some_and(|w| w.id == id)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -423,7 +426,9 @@ struct EntryWidget {
 
 impl fmt::Debug for EntryWidget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EntryWidget").field("id", &self.id).finish_non_exhaustive()
+        f.debug_struct("EntryWidget")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
     }
 }
 
@@ -594,11 +599,7 @@ impl OverlayPortalController {
 
     /// Whether the overlay child is shown (or will be at the next build).
     pub fn is_showing(&self, cx: &impl OwnerContext) -> bool {
-        owner_of(cx)
-            .hooks
-            .portals
-            .get(&self.0)
-            .is_some_and(|p| p.showing)
+        owner_of(cx).hooks.portals.get(&self.0).is_some_and(|p| p.showing)
     }
 
     fn set(self, cx: &mut impl OwnerContext, showing: bool) {
