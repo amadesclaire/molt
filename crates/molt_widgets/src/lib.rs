@@ -34,9 +34,11 @@ mod actions;
 mod animated;
 mod basic;
 mod builder;
+mod clipboard;
 mod composited;
 mod context;
 mod custom;
+mod editable_text;
 mod element;
 mod error;
 mod extra;
@@ -57,14 +59,20 @@ mod overlay;
 mod owner;
 mod page_view;
 mod pages;
+mod platform;
 mod routes;
 mod scroll_view;
 mod scrollable;
 mod scrollbar;
+mod selectable_text;
 mod semantics;
 mod sliver;
 pub mod testing;
 mod text;
+mod text_editing_controller;
+mod text_editing_intents;
+mod text_input;
+mod text_selection;
 mod ticker;
 mod transitions;
 mod traversal;
@@ -91,6 +99,7 @@ pub use basic::{
     SizedBox, Spacer, Stack, Transform,
 };
 pub use builder::{Builder, StatefulBuilder, StatefulBuilderFn, StatefulBuilderState};
+pub use clipboard::{Clipboard, ClipboardError, ClipboardService, MemoryClipboard};
 pub use composited::{CompositedTransformFollower, CompositedTransformTarget, LayerLink};
 pub use context::{BuildCx, Callback, EventCx, OwnerContext, StateHandle, ValueCallback};
 pub use custom::{
@@ -100,6 +109,9 @@ pub use custom::{
     RenderUnconstrainedBox, SingleChildLayoutDelegate, UnconstrainedBox, Visibility,
 };
 pub use element::ElementId;
+pub use editable_text::{
+    CURSOR_BLINK_HALF_PERIOD, EditableText, EditableTextState, SelectionChangedCallback, SelectionChangedCause,
+};
 pub use error::{BuildError, FrameError};
 pub use extra::{
     AbsorbPointer, AspectRatio, FittedBox, FractionalTranslation, FractionallySizedBox, IgnorePointer,
@@ -159,6 +171,8 @@ pub use scrollable::{
 };
 pub use scrollbar::{SCROLLBAR_FADE_DURATION, SCROLLBAR_TIME_TO_FADE, Scrollbar, ScrollbarState};
 pub use semantics::{BlockSemantics, ExcludeSemantics, IndexedSemantics, MergeSemantics, Semantics};
+pub use platform::{DefaultTargetPlatform, TargetPlatform};
+pub use selectable_text::{SelectableText, SelectableTextState};
 pub use sliver::{
     FindChildIndexCallback, LazySliverState, SemanticIndexCallback, SliverChildBuilder,
     SliverChildBuilderDelegate, SliverChildDelegate, SliverChildListDelegate, SliverFillRemaining,
@@ -168,6 +182,22 @@ pub use text::{
     AlignDirectional, DefaultTextStyle, DefaultTextStyleData, Directionality, MergeDefaultTextStyle,
     PaddingDirectional, PositionedDirectional, RichText, Text, TextContent,
 };
+pub use text_editing_controller::{ControllerId, ControllerListener, TextEditingController};
+pub use text_editing_intents::{
+    CopySelectionTextIntent, DefaultTextEditingShortcuts, DeleteCharacterIntent, DeleteToLineBreakIntent,
+    DeleteToNextWordBoundaryIntent, DoNothingAndStopPropagationTextIntent, ExpandSelectionToDocumentBoundaryIntent,
+    ExpandSelectionToLineBreakIntent, ExtendSelectionByCharacterIntent, ExtendSelectionToDocumentBoundaryIntent,
+    ExtendSelectionToLineBreakIntent, ExtendSelectionToNextParagraphBoundaryIntent,
+    ExtendSelectionToNextParagraphBoundaryOrCaretLocationIntent, ExtendSelectionToNextWordBoundaryIntent,
+    ExtendSelectionToNextWordBoundaryOrCaretLocationIntent, ExtendSelectionVerticallyToAdjacentLineIntent,
+    ExtendSelectionVerticallyToAdjacentPageIntent, PasteTextIntent, RedoTextIntent, ScrollToDocumentBoundaryIntent,
+    SelectAllTextIntent, TransposeCharactersIntent, UndoTextIntent, text_editing_shortcuts,
+};
+pub use text_input::{
+    TextInput, TextInputAction, TextInputClient, TextInputConfiguration, TextInputConnection, TextInputEvent,
+    TextInputState, TextInputType,
+};
+pub use text_selection::{TAP_COUNT_SLOP, TAP_COUNT_TIMEOUT};
 pub use transitions::{FadeTransition, RotationTransition, ScaleTransition, SizeTransition, SlideTransition};
 pub use traversal::{TraversalDirection, TraversalPolicy};
 pub use viewport::{ShrinkWrappingViewport, SingleChildViewport, Viewport};

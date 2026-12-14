@@ -940,7 +940,7 @@ fn intent_increment(metrics: &FixedScrollMetrics, intent: ScrollIntent) -> f64 {
 
 /// Flutter's `ScrollAction.invoke`: animates by the increment over 100 ms,
 /// clamped into range.
-fn scroll_action(cx: &mut EventCx<'_>, element: ElementId, intent: ScrollIntent) {
+pub(crate) fn scroll_action(cx: &mut EventCx<'_>, element: ElementId, intent: ScrollIntent) {
     let owner = cx.owner_mut();
     let Some(metrics) = owner.with_state::<ScrollableState, _>(element, |s| s.position.metrics()) else {
         return;

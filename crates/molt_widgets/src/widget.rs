@@ -222,6 +222,15 @@ pub trait State<W>: 'static {
 
     /// Called once, when the element is removed for good.
     fn dispose(&mut self) {}
+
+    /// Whether this state wants the lazy list child it is in to stay alive
+    /// while scrolled out of view. Checked after every build; a change is
+    /// sent to the enclosing [`AutomaticKeepAlive`](crate::AutomaticKeepAlive).
+    /// Flutter's `AutomaticKeepAliveClientMixin.wantKeepAlive`. Default
+    /// false.
+    fn wants_keep_alive(&self) -> bool {
+        false
+    }
 }
 
 /// A widget that makes itself available to its descendants, like Flutter's
@@ -658,6 +667,7 @@ pub(crate) trait AnyState {
     fn deactivate(&mut self);
     fn activate(&mut self);
     fn dispose(&mut self);
+    fn wants_keep_alive(&self) -> bool;
 }
 
 struct StateBox<W, S> {
@@ -711,5 +721,9 @@ impl<W: 'static, S: State<W>> AnyState for StateBox<W, S> {
 
     fn dispose(&mut self) {
         self.state.dispose();
+    }
+
+    fn wants_keep_alive(&self) -> bool {
+        self.state.wants_keep_alive()
     }
 }

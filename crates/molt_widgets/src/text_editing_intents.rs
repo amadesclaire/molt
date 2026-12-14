@@ -444,9 +444,9 @@ fn move_page(e: &mut Editing<'_>, forward: bool, extend: bool) {
     let height = if e.size == Size::ZERO { render.preferred_line_height() } else { e.size.height };
     let dy = if forward { height } else { -height };
     let point = caret.center() + molt_core::Offset::new(0.0, dy);
-    let target = if point.y < 0.0 && !forward {
+    let target = if point.dy < 0.0 && !forward {
         TextPosition::new(0)
-    } else if point.y > render.content_size().height + render.paint_offset().y && forward {
+    } else if point.dy > render.content_size().height + render.paint_offset().dy && forward {
         TextPosition::new(e.editor.value.text.len())
     } else {
         render.position_for_point(point)

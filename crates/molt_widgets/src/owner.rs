@@ -354,6 +354,7 @@ impl BuildOwner {
             let mut work = self.apply_scroll_dimensions();
             work |= self.fulfil_sliver_requests();
             work |= self.fulfil_layout_builder_requests();
+            work |= self.text_after_layout();
             work |= self.run_after_layout_hooks();
             self.dispatch_scroll_notifications();
             work |= self.needs_build();
@@ -713,7 +714,9 @@ impl BuildOwner {
                 }
                 let built = taken.build(widget.as_any(), &mut cx);
                 self.build_count += 1;
+                let keep_alive = taken.wants_keep_alive();
                 self.put_state(element, taken);
+                self.note_keep_alive(element, keep_alive);
                 built
             }
             ElementKind::Inherited { .. } => match widget.erased() {
@@ -1096,6 +1099,7 @@ impl BuildOwner {
         self.focus_element_unmounted(element);
         self.scroll_element_unmounted(element);
         self.semantics_handlers.remove(&element);
+        self.text_element_unmounted(element);
         match node.kind {
             ElementKind::Stateful {
                 state: Some(mut state),

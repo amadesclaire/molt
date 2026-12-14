@@ -36,6 +36,8 @@ pub(crate) struct FrameHooks {
     after_layout: HashMap<ElementId, AfterLayoutHook>,
     /// Overlay portal controllers and their portals.
     pub(crate) portals: crate::overlay::PortalRecords,
+    /// The last keep-alive wish of each keep-alive client.
+    pub(crate) keep_alive_clients: crate::keep_alive::KeepAliveClients,
 }
 
 impl fmt::Debug for FrameHooks {
