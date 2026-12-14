@@ -12,7 +12,13 @@
 //!   boundaries cache their own display list and are reused until something
 //!   inside them changes.
 //! - Hit testing walks front to back and returns the path from the deepest
-//!   hit node up to the root of the test.
+//!   hit node up to the root of the test, with each entry's transform from
+//!   the root's coordinates.
+//! - Transforms: [`RenderObject::child_paint_transform`] is the one hook
+//!   (Flutter's `applyPaintTransform`); [`RenderTree::transform_to_ancestor`]
+//!   and [`RenderTree::global_rect`] build on it, and so do the leader and
+//!   follower layers ([`RenderLeaderLayer`], [`RenderFollowerLayer`]),
+//!   which link positions without compositing layers.
 //! - Parent data lets a parent store typed per-child data, such as a flex
 //!   factor, in the child's slot.
 //! - Slivers speak Flutter's second layout protocol through the same

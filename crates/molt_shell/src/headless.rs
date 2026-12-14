@@ -8,7 +8,7 @@ use vello::peniko;
 use vello::wgpu;
 use vello::{AaConfig, AaSupport, RenderParams, Renderer, RendererOptions, Scene};
 
-use crate::{AppConfig, AppRunner, ShellError};
+use crate::{AppConfig, AppRunner, ShellError, ViewConfig};
 
 /// Bytes per RGBA8 pixel.
 const BYTES_PER_PIXEL: u32 = 4;
@@ -243,6 +243,21 @@ impl HeadlessApp {
     /// [`ShellError::Build`] if the first build reports an error.
     pub fn new<M>(root: impl IntoWidget<M>, config: AppConfig) -> Result<Self, ShellError> {
         Ok(Self::from_runner(AppRunner::new(root, config)?))
+    }
+
+    /// Mounts `root` inside a `MediaQuery` and `DefaultTargetPlatform`
+    /// built from `config` and `view`, as the window does. See
+    /// [`AppRunner::new_in_view`].
+    ///
+    /// # Errors
+    ///
+    /// [`ShellError::Build`] if the first build reports an error.
+    pub fn new_in_view<M>(
+        root: impl IntoWidget<M>,
+        config: AppConfig,
+        view: ViewConfig,
+    ) -> Result<Self, ShellError> {
+        Ok(Self::from_runner(AppRunner::new_in_view(root, config, view)?))
     }
 
     /// Wraps an existing runner.

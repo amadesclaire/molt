@@ -180,6 +180,9 @@ impl LaunchOptions {
 /// Runs `root` the way the command line asks: with `--screenshot <path>`
 /// (or [`SCREENSHOT_ENV`]) renders one frame headless at the window's size
 /// and writes it as a PNG, otherwise opens a window with [`run_app`](crate::run_app).
+/// Both wrap `root` in a `MediaQuery` and `DefaultTargetPlatform` (see
+/// [`AppRunner::new_in_view`](crate::AppRunner::new_in_view)); the
+/// screenshot uses the default [`ViewConfig`](crate::ViewConfig) (light).
 ///
 /// # Errors
 ///
@@ -217,7 +220,11 @@ fn screenshot<M>(
     scale_factor: f64,
     path: &Path,
 ) -> Result<(), ShellError> {
-    let mut app = crate::HeadlessApp::new(root, config.app_config(scale_factor))?;
+    let mut app = crate::HeadlessApp::new_in_view(
+        root,
+        config.app_config(scale_factor),
+        crate::ViewConfig::default(),
+    )?;
     let (pixels, width, height) = app.render_to_rgba()?;
     write_png(path, &pixels, width, height)
 }

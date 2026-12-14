@@ -197,7 +197,13 @@ impl RenderTree {
     /// [`RenderObject::visit_children_for_semantics`], in paint order. The
     /// root's transform is `root_transform`, which maps `root`'s
     /// coordinates into the platform's (for example a device pixel ratio
-    /// scale). See the [module docs](self) for what each element holds.
+    /// scale). Each element holds the node's
+    /// [`semantics_key`](Self::semantics_key), its bounds at the origin, the
+    /// transform to its parent from the parent's
+    /// [`RenderObject::semantics_child_transform`] (`root_transform` for the
+    /// root), the clips of [`RenderObject::paint_clip`] and
+    /// [`RenderObject::semantics_clip`], its configuration, and
+    /// [`RenderObject::excludes_semantics_of_descendants`].
     ///
     /// Reads only; it does not touch the dirty flag. Use
     /// [`flush_semantics`](Self::flush_semantics) for the per-frame path.
@@ -263,7 +269,10 @@ impl RenderTree {
     /// and returns what changed, or `None` when nothing did.
     ///
     /// Rebuilds only when something was marked since the last successful
-    /// flush (see the [module docs](self)); otherwise returns `None`
+    /// flush (any change that marks paint, or
+    /// [`mark_needs_semantics_update`](Self::mark_needs_semantics_update)
+    /// and [`update_semantics_only`](Self::update_semantics_only)); otherwise
+    /// returns `None`
     /// without walking the tree. A rebuild hands the input to
     /// [`SemanticsOwner::update`] and returns [`SemanticsOwner::flush`],
     /// or `None` if that is empty. Use the same owner for every flush of a

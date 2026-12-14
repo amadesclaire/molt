@@ -19,20 +19,22 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use molt_core::{Affine, BoxConstraints, Color, Offset, Size};
+use molt_core::{Affine, BoxConstraints, Color, EdgeInsets, Offset, Size};
 use molt_gestures::{PointerButtons, PointerDeviceKind, PointerEvent};
 use molt_paint::DisplayList;
 use molt_semantics::{ActionArgs, ActionDispatch, NodeId, SemanticsAction, SemanticsOwner, SemanticsUpdate};
 use molt_text::FontCollection;
-use molt_widgets::{BuildOwner, FrameError, IntoWidget, KeyEvent, MouseCursor};
+use molt_widgets::{
+    Brightness, BuildOwner, ClipboardService, DefaultTargetPlatform, ElementId, FrameError, IntoWidget,
+    KeyEvent, MediaQuery, MediaQueryData, MouseCursor, TargetPlatform, TextInput, TextInputEvent,
+    TextInputState, Widget,
+};
 use vello::Scene;
 use vello::peniko;
 
 use crate::ShellError;
-use crate::clipboard::ClipboardService;
 use crate::pointer::{MOUSE_POINTER, PointerConverter};
 use crate::stats::FrameStats;
-use crate::text_input::{self, TextInput, TextInputEvent};
 use crate::window_handle::{AppLifecycleState, WindowHandle, WindowRequest};
 
 /// The initial surface of an [`AppRunner`].
@@ -69,6 +71,80 @@ pub enum PointerKind {
     Touch,
     /// A pen.
     Stylus,
+}
+
+/// What the shell tells the app about its view, beyond size and scale:
+/// the values of the [`MediaQuery`] and [`DefaultTargetPlatform`] an
+/// [`AppRunner`] made with [`AppRunner::new_in_view`] wraps the root in.
+///
+/// The default is a light theme, text scale 1, no padding and the host
+/// platform ([`TargetPlatform::host`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ViewConfig {
+    /// The platform's light or dark preference.
+    pub platform_brightness: Brightness,
+    /// How much to scale text.
+    pub text_scale_factor: f64,
+    /// Parts of the view covered by system UI.
+    pub padding: EdgeInsets,
+    /// Whose conventions widgets follow (editing shortcuts and the like).
+    pub target_platform: TargetPlatform,
+}
+
+impl Default for ViewConfig {
+    fn default() -> Self {
+        Self {
+            platform_brightness: Brightness::Light,
+            text_scale_factor: 1.0,
+            padding: EdgeInsets::ZERO,
+            target_platform: TargetPlatform::host(),
+        }
+    }
+}
+
+impl ViewConfig {
+    /// The defaults: light, text scale 1, no padding, the host platform.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// This config with `brightness`.
+    pub fn with_platform_brightness(mut self, brightness: Brightness) -> Self {
+        self.platform_brightness = brightness;
+        self
+    }
+
+    /// This config with `factor` (non-finite or non-positive means 1).
+    pub fn with_text_scale_factor(mut self, factor: f64) -> Self {
+        self.text_scale_factor = sanitize_scale(factor);
+        self
+    }
+
+    /// This config with `padding`.
+    pub fn with_padding(mut self, padding: EdgeInsets) -> Self {
+        self.padding = padding;
+        self
+    }
+
+    /// This config with `platform`.
+    pub fn with_target_platform(mut self, platform: TargetPlatform) -> Self {
+        self.target_platform = platform;
+        self
+    }
+}
+
+/// The view wrapper of an [`AppRunner`] made with
+/// [`AppRunner::new_in_view`].
+#[derive(Clone, Debug)]
+struct View {
+    config: ViewConfig,
+    /// The app's own root widget, wrapped at every [`AppRunner::set_root`]
+    /// and view change. The same `Widget` value is passed down each time,
+    /// so the app's subtree is not rebuilt when only the view changes.
+    root: Widget,
+    /// Whether the wrapper must be rebuilt before the next frame.
+    dirty: bool,
 }
 
 impl PointerKind {
@@ -191,12 +267,16 @@ pub enum AppEvent {
     /// even if nothing in the app changed.
     RedrawRequested,
     /// An input method event, delivered to the attached
-    /// [`TextInput`](crate::TextInput) client.
+    /// [`TextInput`] client with [`BuildOwner::handle_text_input_event`].
     Ime(TextInputEvent),
     /// The app moved to another lifecycle state: the platform resumed or
     /// suspended it, or the window was hidden or shown. Recorded on the
     /// [`WindowHandle`](crate::WindowHandle).
     Lifecycle(AppLifecycleState),
+    /// The platform's light or dark preference changed. Updates the
+    /// [`MediaQuery`] of a runner made with [`AppRunner::new_in_view`];
+    /// ignored otherwise.
+    PlatformBrightness(Brightness),
 }
 
 /// One drawn frame, borrowed from the [`AppRunner`] that drew it.
@@ -268,6 +348,8 @@ pub struct AppRunner {
     /// Semantics actions resolved but not yet taken by the app.
     semantics_actions: Vec<ActionDispatch>,
     stats: FrameStats,
+    /// The `MediaQuery` / `DefaultTargetPlatform` wrapper, when on.
+    view: Option<View>,
 }
 
 impl fmt::Debug for AppRunner {
@@ -290,7 +372,37 @@ impl AppRunner {
     /// # Errors
     ///
     /// [`ShellError::Build`] if the first build reports an error.
+    ///
+    /// The root is mounted as given: nothing provides a [`MediaQuery`].
+    /// [`new_in_view`](Self::new_in_view) wraps it in one built from the
+    /// surface, as the window does.
     pub fn new<M>(root: impl IntoWidget<M>, config: AppConfig) -> Result<Self, ShellError> {
+        Self::create(root.into_widget(), config, None)
+    }
+
+    /// Mounts `root` inside a [`MediaQuery`] built from the surface (logical
+    /// size, scale factor as the device pixel ratio) and `view` (brightness,
+    /// text scale, padding), inside a [`DefaultTargetPlatform`] of
+    /// `view.target_platform`. Flutter's `runApp` gets the same from its
+    /// `View` and `WidgetsApp`. The wrapper follows
+    /// [`AppEvent::Resized`] and [`AppEvent::PlatformBrightness`]; widgets
+    /// that read the `MediaQuery` rebuild, the rest of the app does not.
+    ///
+    /// The root element of the owner is then the wrapper:
+    /// [`app_root`](Self::app_root) is the element of `root`.
+    ///
+    /// # Errors
+    ///
+    /// [`ShellError::Build`] if the first build reports an error.
+    pub fn new_in_view<M>(
+        root: impl IntoWidget<M>,
+        config: AppConfig,
+        view: ViewConfig,
+    ) -> Result<Self, ShellError> {
+        Self::create(root.into_widget(), config, Some(view))
+    }
+
+    fn create(root: Widget, config: AppConfig, view: Option<ViewConfig>) -> Result<Self, ShellError> {
         let mut owner = BuildOwner::new();
         // `molt_text` has no system fonts: text needs a font collection,
         // and the bundled test fonts are the ones there are.
@@ -302,7 +414,18 @@ impl AppRunner {
         owner.insert_service(ClipboardService::in_memory());
         owner.insert_service(TextInput::new());
         owner.insert_service(WindowHandle::new("", logical_size, scale_factor));
-        owner.set_root(root)?;
+        let view = if let Some(config) = view {
+            let view = View {
+                config,
+                root,
+                dirty: false,
+            };
+            owner.set_root(wrap_in_view(&view, logical_size, scale_factor))?;
+            Some(view)
+        } else {
+            owner.set_root(root)?;
+            None
+        };
         Ok(Self {
             owner,
             encoder: molt_vello::SceneEncoder::new(),
@@ -319,6 +442,7 @@ impl AppRunner {
             focused: true,
             semantics: None,
             semantics_actions: Vec::new(),
+            view,
             stats: FrameStats::default(),
         })
     }
@@ -331,10 +455,72 @@ impl AppRunner {
     ///
     /// [`ShellError::Build`] if the build reports an error. The tree stays
     /// consistent and the app keeps running.
+    ///
+    /// In a runner made with [`new_in_view`](Self::new_in_view) the new
+    /// root goes inside the same view wrapper.
     pub fn set_root<M>(&mut self, root: impl IntoWidget<M>) -> Result<(), ShellError> {
         self.request_frame();
-        self.owner.set_root(root)?;
+        let root = root.into_widget();
+        let (logical_size, scale_factor) = (self.logical_size, self.scale_factor);
+        match &mut self.view {
+            Some(view) => {
+                view.root = root;
+                view.dirty = false;
+                let wrapped = wrap_in_view(view, logical_size, scale_factor);
+                self.owner.set_root(wrapped)?;
+            }
+            None => self.owner.set_root(root)?,
+        }
         Ok(())
+    }
+
+    /// The element of the app's own root widget: the owner's root element,
+    /// or in a runner made with [`new_in_view`](Self::new_in_view) the
+    /// element below the view wrapper.
+    pub fn app_root(&self) -> Option<ElementId> {
+        let root = self.owner.root()?;
+        if self.view.is_none() {
+            return Some(root);
+        }
+        // MediaQuery, then DefaultTargetPlatform, then the app.
+        let platform = self.owner.children(root).first().copied()?;
+        self.owner.children(platform).first().copied()
+    }
+
+    /// The view settings of a runner made with
+    /// [`new_in_view`](Self::new_in_view), `None` otherwise.
+    pub fn view_config(&self) -> Option<ViewConfig> {
+        self.view.as_ref().map(|v| v.config)
+    }
+
+    /// Changes the view settings of a runner made with
+    /// [`new_in_view`](Self::new_in_view). The wrapper is rebuilt at the
+    /// next frame; does nothing for a runner without one.
+    pub fn set_view_config(&mut self, config: ViewConfig) {
+        if let Some(view) = &mut self.view
+            && view.config != config
+        {
+            view.config = config;
+            view.dirty = true;
+            self.request_frame();
+        }
+    }
+
+    /// The [`MediaQueryData`] the app's root sees, in a runner made with
+    /// [`new_in_view`](Self::new_in_view): up to date with the last
+    /// resize and view change, even before the next frame applies it.
+    pub fn media_query_data(&self) -> Option<MediaQueryData> {
+        self.view
+            .as_ref()
+            .map(|v| media_data(&v.config, self.logical_size, self.scale_factor))
+    }
+
+    /// Marks the view wrapper for a rebuild at the next frame, after the
+    /// size or scale changed.
+    fn view_changed(&mut self) {
+        if let Some(view) = &mut self.view {
+            view.dirty = true;
+        }
     }
 
     /// Inserts a render-tree service, such as the font collection text
@@ -411,7 +597,22 @@ impl AppRunner {
     /// callback set state), or a ticker is running (an animation wants
     /// the next frame).
     pub fn needs_frame(&self) -> bool {
-        self.pending != Pending::Idle || self.owner.needs_build() || self.owner.has_active_tickers()
+        self.has_pending_changes() || self.owner.has_active_tickers()
+    }
+
+    /// Whether something changed that the next frame must show: the part
+    /// of [`needs_frame`](Self::needs_frame) that is not running tickers.
+    /// A binding can pace frames that only tickers ask for (see
+    /// [`has_active_tickers`](Self::has_active_tickers)) and draw right
+    /// away when this is true.
+    pub fn has_pending_changes(&self) -> bool {
+        self.pending != Pending::Idle || self.owner.needs_build()
+    }
+
+    /// Whether a ticker runs (an animation, a blinking caret), so frames
+    /// keep coming until it stops.
+    pub fn has_active_tickers(&self) -> bool {
+        self.owner.has_active_tickers()
     }
 
     /// The app clock: the time of the last [`set_time`](Self::set_time).
@@ -476,9 +677,17 @@ impl AppRunner {
                 if let Some(handle) = self.owner.service_mut::<WindowHandle>() {
                     handle.set_metrics(logical_size, scale_factor);
                 }
+                self.view_changed();
                 self.request_frame();
                 true
             }
+            AppEvent::PlatformBrightness(brightness) => match self.view_config() {
+                Some(config) if config.platform_brightness != brightness => {
+                    self.set_view_config(config.with_platform_brightness(brightness));
+                    true
+                }
+                _ => false,
+            },
             AppEvent::Key(event) => self.owner.handle_key_event(event),
             AppEvent::FocusChanged(focused) => {
                 self.focused = focused;
@@ -511,7 +720,7 @@ impl AppRunner {
                 self.pending = Pending::ForcedFrame;
                 true
             }
-            AppEvent::Ime(event) => text_input::deliver(&mut self.owner, event),
+            AppEvent::Ime(event) => self.owner.handle_text_input_event(event),
             AppEvent::Lifecycle(state) => {
                 let focused = self.focused;
                 let Some(handle) = self.owner.service_mut::<WindowHandle>() else {
@@ -617,8 +826,19 @@ impl AppRunner {
         // runs the post-frame mouse check. Every phase runs even when an
         // earlier one fails, as in `pump`.
         let started = Instant::now();
+        // A resize or view change since the last frame: update the
+        // wrapper. Its `MediaQuery` marks its dependents dirty, and the
+        // app's own widget is the same value, so nothing else rebuilds.
+        let view_result = match &mut self.view {
+            Some(view) if view.dirty => {
+                view.dirty = false;
+                let wrapped = wrap_in_view(view, self.logical_size, self.scale_factor);
+                self.owner.set_root(wrapped)
+            }
+            _ => Ok(()),
+        };
         self.owner.begin_frame(self.now);
-        let build_result = self.owner.build_scope();
+        let build_result = view_result.and(self.owner.build_scope());
         let built = Instant::now();
         let layout = match self.owner.render_tree().root() {
             Some(root) => self.owner.render_tree_mut().layout(root, constraints).map(|_| ()),
@@ -720,11 +940,8 @@ impl AppRunner {
 
     /// What the focused text widget wants from input methods. Bindings
     /// read this after every event and frame.
-    pub fn text_input_state(&self) -> crate::TextInputState {
-        self.owner
-            .service::<TextInput>()
-            .map(TextInput::state)
-            .unwrap_or_default()
+    pub fn text_input_state(&self) -> TextInputState {
+        self.owner.text_input_state()
     }
 
     // -----------------------------------------------------------------------
@@ -768,7 +985,7 @@ impl AppRunner {
     pub fn semantics_update(&mut self) -> Option<SemanticsUpdate> {
         let semantics = self.semantics.as_mut()?;
         let started = Instant::now();
-        let update = self.owner.render_tree_mut().flush_semantics(semantics);
+        let update = self.owner.flush_semantics(semantics);
         self.stats.semantics = started.elapsed();
         update
     }
@@ -777,15 +994,14 @@ impl AppRunner {
     /// as a screen reader activating a button.
     ///
     /// Resolves which render object registered the action
-    /// ([`SemanticsOwner::perform_action`]) and queues the dispatch for
-    /// [`take_semantics_actions`](Self::take_semantics_actions). Returns
-    /// the dispatch, or `None` when semantics are off or nobody handles the
-    /// action there.
-    // TODO(molt_widgets): deliver the dispatch to the widget that owns
-    // the target render object (`RenderTree::semantics_action_target`)
-    // once `molt_widgets` has a semantics action entry point such as
-    // `BuildOwner::perform_semantics_action`. Until then the app drains
-    // the queue itself.
+    /// ([`SemanticsOwner::perform_action`]) and runs the widget callback
+    /// for it with [`BuildOwner::perform_semantics_action`] (a
+    /// [`Semantics`](molt_widgets::Semantics) or
+    /// [`GestureDetector`](molt_widgets::GestureDetector) callback, or a
+    /// scroll of the enclosing scrollable). A dispatch no widget handled
+    /// is queued for [`take_semantics_actions`](Self::take_semantics_actions).
+    /// Returns the dispatch, or `None` when semantics are off or nothing
+    /// registered the action there.
     pub fn perform_semantics_action(
         &mut self,
         node: NodeId,
@@ -793,12 +1009,17 @@ impl AppRunner {
         args: ActionArgs,
     ) -> Option<ActionDispatch> {
         let dispatch = self.semantics.as_ref()?.perform_action(node, action, args)?;
-        self.semantics_actions.push(dispatch.clone());
+        if self.owner.perform_semantics_action(&dispatch) {
+            self.request_frame();
+        } else {
+            self.semantics_actions.push(dispatch.clone());
+        }
         Some(dispatch)
     }
 
-    /// Takes the semantics actions resolved since the last call, oldest
-    /// first. See [`perform_semantics_action`](Self::perform_semantics_action).
+    /// Takes the semantics actions resolved since the last call that no
+    /// widget handled, oldest first. See
+    /// [`perform_semantics_action`](Self::perform_semantics_action).
     pub fn take_semantics_actions(&mut self) -> Vec<ActionDispatch> {
         std::mem::take(&mut self.semantics_actions)
     }
@@ -807,6 +1028,24 @@ impl AppRunner {
     pub fn display_list(&self) -> Option<&Arc<DisplayList>> {
         self.last.as_ref().map(|last| &last.display_list)
     }
+}
+
+/// The media data of a view of `logical_size` at `scale_factor`.
+fn media_data(config: &ViewConfig, logical_size: Size, scale_factor: f64) -> MediaQueryData {
+    MediaQueryData::from_view(logical_size, scale_factor)
+        .with_text_scale_factor(config.text_scale_factor)
+        .with_padding(config.padding)
+        .with_platform_brightness(config.platform_brightness)
+}
+
+/// The app's root inside the view wrapper: a `MediaQuery` above a
+/// `DefaultTargetPlatform`.
+fn wrap_in_view(view: &View, logical_size: Size, scale_factor: f64) -> Widget {
+    MediaQuery::new(
+        media_data(&view.config, logical_size, scale_factor),
+        DefaultTargetPlatform::new(view.config.target_platform, view.root.clone()),
+    )
+    .into_widget()
 }
 
 /// Rounds a physical length to whole pixels, clamped to `u32`.

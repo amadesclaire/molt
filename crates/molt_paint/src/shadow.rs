@@ -56,7 +56,14 @@ impl ShadowLayer {
 }
 
 /// The ambient and spot layers of the shadow of a shape with bounds
-/// `bounds` at `elevation`, in `color`. See the [module docs](self).
+/// `bounds` at `elevation`, in `color`.
+///
+/// The ambient layer is `bounds` blurred with a sigma of `elevation / 4`,
+/// its alpha scaled by [`AMBIENT_ALPHA`]. The spot layer is `bounds` moved
+/// down by `elevation / 2`, blurred with a sigma of `elevation / 2`, its
+/// alpha scaled by [`SPOT_ALPHA`]. A backend draws each layer in the
+/// path's own shape when the path is a rectangle, rounded rectangle or
+/// oval, and as the blurred bounding box otherwise.
 ///
 /// Gives no layers when `elevation` is not above zero or not finite.
 pub fn shadow_layers(bounds: Rect, color: Color, elevation: f64) -> Vec<ShadowLayer> {

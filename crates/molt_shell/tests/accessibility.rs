@@ -3,6 +3,9 @@
 
 #![cfg(feature = "accesskit")]
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use accesskit::{Action, Node, NodeId as AkNodeId, Role, Toggled, TreeUpdate};
 use molt_core::{Affine, Color, Offset, Rect, Size};
 use molt_render::RenderSemanticsAnnotations;
@@ -13,8 +16,8 @@ use molt_semantics::{
 use molt_shell::accessibility::{AccessKitTree, WINDOW_NODE, accesskit_id, semantics_action};
 use molt_shell::{AppConfig, AppRunner};
 use molt_widgets::{
-    BuildCx, Center, Children, ColoredBox, Column, IntoWidget, RenderMut, RenderObjectWidget, SizedBox,
-    Widget,
+    BuildCx, Center, Children, ColoredBox, Column, EventCx, GestureDetector, IntoWidget, RenderMut,
+    RenderObjectWidget, Semantics, SizedBox, Widget,
 };
 
 /// Source keys of the hand-built tree.
@@ -370,6 +373,73 @@ fn widget_tree_to_accesskit() {
     app.set_semantics_enabled(true);
     let update = app.semantics_update().unwrap();
     assert!(update.nodes.len() >= 2);
+}
+
+/// A Material-free button: a `Semantics` button node whose tap runs
+/// `on_tap`, around a `GestureDetector` with the same callback.
+fn widget_button(label: &str, taps: &Rc<Cell<u32>>, via_detector: bool) -> Widget {
+    let count = Rc::clone(taps);
+    let tap = move |_: &mut EventCx<'_>| count.set(count.get() + 1);
+    let body = SizedBox::new(120.0, 40.0).child(ColoredBox::new(Color::BLUE));
+    let properties = SemanticsProperties {
+        button: Some(true),
+        label: Some(label.to_owned()),
+        ..SemanticsProperties::default()
+    };
+    if via_detector {
+        // The detector contributes the tap action and its callback.
+        Semantics::new(properties, GestureDetector::new().on_tap(tap).child(body))
+            .container(true)
+            .into_widget()
+    } else {
+        Semantics::new(properties, body)
+            .container(true)
+            .on_tap(tap)
+            .into_widget()
+    }
+}
+
+#[test]
+fn an_accesskit_click_runs_the_widget_callback() {
+    let semantics_taps = Rc::new(Cell::new(0));
+    let detector_taps = Rc::new(Cell::new(0));
+    let root = Center::new().child(Column::new([
+        widget_button("Semantics", &semantics_taps, false),
+        widget_button("Detector", &detector_taps, true),
+    ]));
+    let config = AppConfig {
+        logical_size: Size::new(400.0, 300.0),
+        scale_factor: 1.0,
+        background: Color::WHITE,
+    };
+    let mut app = ok(AppRunner::new(root, config));
+    app.draw_frame().unwrap();
+    app.set_semantics_enabled(true);
+    let update = app.semantics_update().unwrap();
+    let mut tree = AccessKitTree::new("buttons", 1.0);
+    let ak = tree.apply(&update);
+
+    for (label, taps) in [("Semantics", &semantics_taps), ("Detector", &detector_taps)] {
+        let id = app.semantics_owner().unwrap().find_by_label(label).unwrap();
+        let ak_node = node(&ak, accesskit_id(id));
+        assert_eq!(ak_node.role(), Role::Button, "{label}");
+        assert!(ak_node.supports_action(Action::Click), "{label}");
+
+        let request = accesskit::ActionRequest {
+            action: Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: accesskit_id(id),
+            data: None,
+        };
+        let (node_id, action, args) = semantics_action(&request).unwrap();
+        assert_eq!(action, SemanticsAction::Tap);
+        assert!(app.perform_semantics_action(node_id, action, args).is_some());
+        assert_eq!(taps.get(), 1, "{label}: the callback ran once");
+        // Handled by a widget: nothing left for the app to drain.
+        assert!(app.take_semantics_actions().is_empty(), "{label}");
+        assert!(app.needs_frame(), "{label}: a handled action asks for a frame");
+        app.draw_frame().unwrap();
+    }
 }
 
 fn app_widget(labels: &[&str]) -> Widget {

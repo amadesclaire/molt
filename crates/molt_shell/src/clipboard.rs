@@ -1,85 +1,22 @@
-//! The clipboard service.
+//! The system clipboard backend.
 //!
-//! [`Clipboard`] is the backend trait. [`ClipboardService`] wraps one and
-//! is what the [`AppRunner`](crate::AppRunner) installs as a service on the
-//! owner, so event callbacks reach it with
-//! `cx.owner_mut().service_mut::<ClipboardService>()` (or [`clipboard`]).
-//! Headless apps and tests get a [`MemoryClipboard`]; windowed apps get a
-//! [`SystemClipboard`] when the `clipboard` feature is on and the platform
-//! clipboard can be opened.
+//! The clipboard types ([`Clipboard`](molt_widgets::Clipboard),
+//! [`ClipboardService`], [`MemoryClipboard`](molt_widgets::MemoryClipboard),
+//! [`ClipboardError`]) live in `molt_widgets`, where text fields use them;
+//! this crate re-exports them. The [`AppRunner`](crate::AppRunner) installs
+//! an in-memory [`ClipboardService`], and the window replaces its backend
+//! with a [`SystemClipboard`] at startup when the `clipboard` feature is on
+//! and the platform clipboard can be opened.
 //!
 //! Flutter's `Clipboard.getData` / `setData` are async platform calls. Here
 //! they are plain calls: the system clipboard answers quickly on desktop.
 
+#[cfg(feature = "clipboard")]
 use std::fmt;
 
-use molt_widgets::BuildOwner;
-
-/// Why a clipboard operation failed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ClipboardError {
-    /// The platform clipboard could not be opened or is busy.
-    Unavailable(String),
-    /// The clipboard holds something that is not text.
-    NotText,
-    /// Another platform error.
-    Other(String),
-}
-
-impl fmt::Display for ClipboardError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unavailable(e) => write!(f, "clipboard unavailable: {e}"),
-            Self::NotText => f.write_str("the clipboard does not hold text"),
-            Self::Other(e) => write!(f, "clipboard error: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for ClipboardError {}
-
-/// A clipboard backend: plain text in and out.
-pub trait Clipboard {
-    /// The text on the clipboard, or `None` when it is empty or holds
-    /// something else.
-    ///
-    /// # Errors
-    ///
-    /// [`ClipboardError`] if the platform clipboard cannot be read.
-    fn get_text(&mut self) -> Result<Option<String>, ClipboardError>;
-
-    /// Puts `text` on the clipboard.
-    ///
-    /// # Errors
-    ///
-    /// [`ClipboardError`] if the platform clipboard cannot be written.
-    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError>;
-}
-
-/// A clipboard that lives in the process. For headless apps and tests.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MemoryClipboard {
-    text: Option<String>,
-}
-
-impl MemoryClipboard {
-    /// An empty clipboard.
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl Clipboard for MemoryClipboard {
-    fn get_text(&mut self) -> Result<Option<String>, ClipboardError> {
-        Ok(self.text.clone())
-    }
-
-    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
-        self.text = Some(text.to_owned());
-        Ok(())
-    }
-}
+use molt_widgets::{BuildOwner, ClipboardService};
+#[cfg(feature = "clipboard")]
+use molt_widgets::{Clipboard, ClipboardError};
 
 /// The operating system clipboard, through `arboard` (X11 on Linux,
 /// including under `XWayland`; the Win32 and `AppKit` clipboards elsewhere).
@@ -134,72 +71,24 @@ impl Clipboard for SystemClipboard {
     }
 }
 
-/// The clipboard as a service on the owner: one boxed [`Clipboard`].
-pub struct ClipboardService {
-    backend: Box<dyn Clipboard>,
-}
-
-impl ClipboardService {
-    /// A service over `backend`.
-    pub fn new(backend: impl Clipboard + 'static) -> Self {
-        Self {
-            backend: Box::new(backend),
-        }
+/// Puts the system clipboard behind the clipboard service of `owner`
+/// (installing the service if missing). Returns whether the system
+/// clipboard could be opened; when not, or without the `clipboard`
+/// feature, the service keeps its current backend.
+#[cfg(feature = "winit")]
+pub(crate) fn install_system_clipboard(owner: &mut BuildOwner) -> bool {
+    #[cfg(feature = "clipboard")]
+    if let Ok(system) = SystemClipboard::new() {
+        owner.clipboard().set_backend(system);
+        return true;
     }
-
-    /// A service over a fresh [`MemoryClipboard`].
-    pub fn in_memory() -> Self {
-        Self::new(MemoryClipboard::new())
-    }
-
-    /// The system clipboard if it can be opened, otherwise an in-memory
-    /// one. Always in-memory without the `clipboard` feature.
-    pub fn system_or_memory() -> Self {
-        #[cfg(feature = "clipboard")]
-        if let Ok(system) = SystemClipboard::new() {
-            return Self::new(system);
-        }
-        Self::in_memory()
-    }
-
-    /// Replaces the backend.
-    pub fn set_backend(&mut self, backend: impl Clipboard + 'static) {
-        self.backend = Box::new(backend);
-    }
-
-    /// The text on the clipboard. See [`Clipboard::get_text`].
-    ///
-    /// # Errors
-    ///
-    /// The backend's error.
-    pub fn get_text(&mut self) -> Result<Option<String>, ClipboardError> {
-        self.backend.get_text()
-    }
-
-    /// Puts `text` on the clipboard. See [`Clipboard::set_text`].
-    ///
-    /// # Errors
-    ///
-    /// The backend's error.
-    pub fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
-        self.backend.set_text(text)
-    }
-}
-
-impl Default for ClipboardService {
-    fn default() -> Self {
-        Self::in_memory()
-    }
-}
-
-impl fmt::Debug for ClipboardService {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ClipboardService").finish_non_exhaustive()
-    }
+    let _ = owner.clipboard();
+    false
 }
 
 /// The clipboard service on `owner`, if one is installed (the
-/// [`AppRunner`](crate::AppRunner) always installs one).
+/// [`AppRunner`](crate::AppRunner) always installs one). Kept for
+/// compatibility; [`BuildOwner::clipboard`] installs one when missing.
 pub fn clipboard(owner: &mut BuildOwner) -> Option<&mut ClipboardService> {
     owner.service_mut::<ClipboardService>()
 }
@@ -207,16 +96,6 @@ pub fn clipboard(owner: &mut BuildOwner) -> Option<&mut ClipboardService> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn memory_clipboard_round_trip() {
-        let mut service = ClipboardService::in_memory();
-        assert_eq!(service.get_text(), Ok(None));
-        service.set_text("héllo").unwrap();
-        assert_eq!(service.get_text(), Ok(Some("héllo".to_owned())));
-        service.set_backend(MemoryClipboard::new());
-        assert_eq!(service.get_text(), Ok(None));
-    }
 
     #[test]
     fn reachable_through_the_owner() {
@@ -228,5 +107,7 @@ mod tests {
             clipboard(&mut owner).unwrap().get_text(),
             Ok(Some("x".to_owned()))
         );
+        // The widgets' accessor sees the same service.
+        assert_eq!(owner.clipboard().get_text(), Ok(Some("x".to_owned())));
     }
 }

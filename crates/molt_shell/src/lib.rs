@@ -26,10 +26,19 @@
 //! or the helpers [`clipboard`], [`text_input`] and [`window_handle`]:
 //!
 //! - [`ClipboardService`]: plain text clipboard, in memory headless and the
-//!   system clipboard in a window (feature `clipboard`).
-//! - [`TextInput`]: input method plumbing for text widgets. The window
-//!   turns the input method on and places its candidate window from
-//!   [`TextInputState`]; [`AppEvent::Ime`] events go to the attached client.
+//!   system clipboard in a window (feature `clipboard`, [`SystemClipboard`]).
+//! - [`TextInput`]: input method plumbing for text widgets such as
+//!   `EditableText`. The window turns the input method on and places its
+//!   candidate window from [`TextInputState`]; [`AppEvent::Ime`] events go
+//!   to the attached field.
+//!
+//! The clipboard and text input types are defined in `molt_widgets` and
+//! re-exported here.
+//!
+//! [`run_app`] wraps the root in a `MediaQuery` built from the window (size,
+//! scale factor, theme) and a `DefaultTargetPlatform` of the host;
+//! [`AppRunner::new_in_view`] and [`HeadlessApp::new_in_view`] do the same
+//! without a window ([`ViewConfig`]).
 //! - [`WindowHandle`]: title, fullscreen and close requests, scale factor,
 //!   size and [`AppLifecycleState`].
 //!
@@ -70,23 +79,25 @@ mod text_input;
 mod window;
 mod window_handle;
 
-pub use app::{AppConfig, AppEvent, AppRunner, Frame, PointerKind};
+pub use app::{AppConfig, AppEvent, AppRunner, Frame, PointerKind, ViewConfig};
 #[cfg(feature = "clipboard")]
 pub use clipboard::SystemClipboard;
-pub use clipboard::{Clipboard, ClipboardError, ClipboardService, MemoryClipboard, clipboard};
+pub use clipboard::clipboard;
 pub use error::ShellError;
 pub use headless::{HeadlessApp, OffscreenRenderer};
 #[cfg(feature = "screenshot")]
 pub use launch::write_png;
 pub use launch::{LaunchOptions, SCREENSHOT_ENV, WindowConfig, run_or_screenshot};
-pub use molt_widgets::{KeyEvent, MouseCursor, PointerButtons};
+pub use molt_widgets::{
+    Brightness, Clipboard, ClipboardError, ClipboardService, KeyEvent, MemoryClipboard, MouseCursor,
+    PointerButtons, TextInput, TextInputAction, TextInputClient, TextInputConfiguration, TextInputConnection,
+    TextInputEvent, TextInputState, TextInputType,
+};
 pub use pointer::{MOUSE_POINTER, TAP_SLOP};
 pub use stats::FrameStats;
 #[cfg(feature = "system-fonts")]
 pub use system_fonts::{LoadedSystemFonts, SystemFonts, load_system_fonts};
-pub use text_input::{
-    TextInput, TextInputClient, TextInputConnection, TextInputEvent, TextInputState, text_input,
-};
+pub use text_input::text_input;
 #[cfg(feature = "winit")]
 pub use window::run_app;
 pub use window_handle::{AppLifecycleState, WindowHandle, WindowRequest, window_handle};

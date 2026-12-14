@@ -53,7 +53,8 @@ impl State<Field> for FieldState {
                                 s.composing.clear();
                                 s.text.push_str(&text);
                             }
-                            TextInputEvent::Enabled | TextInputEvent::Disabled => {}
+                            // Enabled, Disabled, and variants added later.
+                            _ => {}
                         }
                     });
                 });

@@ -13,7 +13,7 @@
 //! - [`Color`]
 //! - [`Affine`], a 2D affine transform
 //! - [`tree::Tree`], an arena-backed tree whose links are typed `slotmap` keys.
-//!   Every tree in molt (render, element, layer) is built on it.
+//!   Every tree in molt (render, element, focus) is built on it.
 //!
 //! All coordinates are `f64` logical pixels, matching Flutter's `double`.
 

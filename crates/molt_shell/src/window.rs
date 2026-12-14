@@ -28,11 +28,12 @@
 //! One window per app: multiple windows are out of scope for now.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use molt_core::{Offset, Size};
 use molt_widgets::{
-    IntoWidget, KeyEvent, KeyEventKind, LogicalKey, Modifiers, MouseCursor, PhysicalKey, PointerButtons,
+    Brightness, IntoWidget, KeyEvent, KeyEventKind, LogicalKey, Modifiers, MouseCursor, PhysicalKey,
+    PointerButtons, TextInputType,
 };
 use vello::util::{RenderContext, RenderSurface};
 use vello::wgpu;
@@ -42,12 +43,12 @@ use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey as WinitPhysicalKey};
-use winit::window::{CursorIcon, Fullscreen, Window, WindowId, WindowLevel};
+use winit::window::{CursorIcon, Fullscreen, ImePurpose, Theme, Window, WindowId, WindowLevel};
 
 use crate::headless::new_renderer;
 use crate::{
-    AppEvent, AppLifecycleState, AppRunner, ClipboardService, MOUSE_POINTER, PointerKind, ShellError,
-    TextInputEvent, TextInputState, WindowConfig, WindowHandle, WindowRequest,
+    AppEvent, AppLifecycleState, AppRunner, MOUSE_POINTER, PointerKind, ShellError, TextInputEvent,
+    TextInputState, ViewConfig, WindowConfig, WindowHandle, WindowRequest,
 };
 
 /// Events sent to the event loop from other threads.
@@ -87,8 +88,17 @@ const SCROLL_LINE_HEIGHT: f64 = 20.0;
 /// The swapchain present mode.
 const PRESENT_MODE: wgpu::PresentMode = wgpu::PresentMode::AutoVsync;
 
+/// The frame interval when the monitor does not report its refresh rate.
+const DEFAULT_FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
+
 /// Opens a window showing `root` and runs the event loop until the window
 /// is closed. Must be called on the main thread.
+///
+/// The root is wrapped in a `MediaQuery` built from the window (logical
+/// size, scale factor, the platform theme when winit reports one, text
+/// scale 1, no padding) and a `DefaultTargetPlatform` of the host, kept up
+/// to date on resize, scale and theme changes (see
+/// [`AppRunner::new_in_view`]).
 ///
 /// # Errors
 ///
@@ -96,7 +106,7 @@ const PRESENT_MODE: wgpu::PresentMode = wgpu::PresentMode::AutoVsync;
 /// error, a GPU or surface error, or the first frame error. Errors while
 /// running close the window and are returned here.
 pub fn run_app<M>(root: impl IntoWidget<M>, config: WindowConfig) -> Result<(), ShellError> {
-    let mut runner = AppRunner::new(root, config.app_config(1.0))?;
+    let mut runner = AppRunner::new_in_view(root, config.app_config(1.0), ViewConfig::default())?;
     install_platform_services(&mut runner, &config);
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
@@ -120,6 +130,8 @@ pub fn run_app<M>(root: impl IntoWidget<M>, config: WindowConfig) -> Result<(), 
         shown_cursor: None,
         redraw_scheduled: false,
         occluded: false,
+        frame_interval: DEFAULT_FRAME_INTERVAL,
+        last_frame: None,
         presented: 0,
         error: None,
     };
@@ -133,7 +145,7 @@ fn install_platform_services(runner: &mut AppRunner, config: &WindowConfig) {
     let size = runner.logical_size();
     let scale = runner.scale_factor();
     runner.insert_service(WindowHandle::new(config.title.clone(), size, scale));
-    runner.insert_service(ClipboardService::system_or_memory());
+    crate::clipboard::install_system_clipboard(runner.owner_mut());
     #[cfg(feature = "system-fonts")]
     if config.system_fonts
         && let Some(fonts) = runner.owner_mut().service_mut::<molt_text::FontCollection>()
@@ -196,6 +208,11 @@ struct WindowShell {
     /// redraw that arrives without one came from the platform.
     redraw_scheduled: bool,
     occluded: bool,
+    /// The monitor's frame interval, for pacing frames only tickers ask
+    /// for.
+    frame_interval: Duration,
+    /// When the last frame started and whether it was presented.
+    last_frame: Option<(Instant, bool)>,
     presented: u64,
     error: Option<ShellError>,
 }
@@ -236,6 +253,17 @@ impl WindowShell {
             self.ime_state = TextInputState::default();
             window
         };
+        self.frame_interval = window
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz())
+            .filter(|&mhz| mhz > 0)
+            .map_or(DEFAULT_FRAME_INTERVAL, |mhz| {
+                Duration::from_nanos(1_000_000_000_000 / u64::from(mhz))
+            });
+        if let Some(theme) = window.theme() {
+            self.runner
+                .handle_event(AppEvent::PlatformBrightness(brightness_of(theme)));
+        }
         let size = window.inner_size();
         let scale_factor = window.scale_factor();
         self.runner.handle_event(AppEvent::Resized {
@@ -274,6 +302,7 @@ impl WindowShell {
         if matches!(outcome, Present::Presented) {
             runner.record_render_time(started.elapsed());
         }
+        self.last_frame = Some((started, matches!(outcome, Present::Presented)));
         match outcome {
             Present::Skipped => {}
             Present::Presented => {
@@ -382,6 +411,9 @@ impl WindowShell {
                 self.trackpad_event(phase, |(pan, scale, rotation)| (pan, scale, rotation + delta));
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers_of(modifiers.state()),
+            WindowEvent::ThemeChanged(theme) => {
+                self.send(AppEvent::PlatformBrightness(brightness_of(theme)));
+            }
             WindowEvent::Ime(ime) => self.send(AppEvent::Ime(match ime {
                 Ime::Enabled => TextInputEvent::Enabled,
                 Ime::Preedit(text, cursor) => TextInputEvent::Preedit { text, cursor },
@@ -501,6 +533,10 @@ impl WindowShell {
         if ime != self.ime_state {
             if ime.active != self.ime_state.active {
                 window.set_ime_allowed(ime.active);
+            }
+            let purpose = ime_purpose(&ime);
+            if ime.active && (!self.ime_state.active || purpose != ime_purpose(&self.ime_state)) {
+                window.set_ime_purpose(purpose);
             }
             if ime.active
                 && let Some(area) = ime.cursor_area
@@ -684,6 +720,25 @@ fn touch_event(touch: &winit::event::Touch, scale_factor: f64) -> AppEvent {
             position,
             kind,
         },
+    }
+}
+
+/// The input method purpose for a text input state: passwords (obscured
+/// fields and visible password fields) ask the input method not to learn
+/// or suggest. winit has no purposes for numbers, URLs and the like.
+fn ime_purpose(state: &TextInputState) -> ImePurpose {
+    if state.obscure_text || state.input_type == TextInputType::VisiblePassword {
+        ImePurpose::Password
+    } else {
+        ImePurpose::Normal
+    }
+}
+
+/// The platform brightness for a winit theme.
+fn brightness_of(theme: Theme) -> Brightness {
+    match theme {
+        Theme::Light => Brightness::Light,
+        Theme::Dark => Brightness::Dark,
     }
 }
 
@@ -1020,21 +1075,33 @@ impl ApplicationHandler<UserEvent> for WindowShell {
             event_loop.exit();
             return;
         }
-        let wake = self
+        let mut wake = self
             .runner
             .next_wakeup()
             .and_then(|at| self.start.checked_add(at));
-        event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         // Running tickers keep `needs_frame` true, so an animation draws
-        // frame after frame (paced by the vsync of the surface).
+        // frame after frame. A presented frame is paced by the vsync of
+        // the surface. A frame that changed nothing (a blinking caret
+        // between blinks) presents nothing, so nothing would pace the next
+        // one: it waits for the next frame interval instead of spinning.
         if let Some(active) = &self.active
-            && self.runner.needs_frame()
             && !self.redraw_scheduled
             && !self.occluded
         {
-            active.window.request_redraw();
-            self.redraw_scheduled = true;
+            let paced_at = match self.last_frame {
+                Some((started, false)) if !self.runner.has_pending_changes() => {
+                    Some(started + self.frame_interval).filter(|&at| at > Instant::now())
+                }
+                _ => None,
+            };
+            if let Some(at) = paced_at.filter(|_| self.runner.needs_frame()) {
+                wake = Some(wake.map_or(at, |w| w.min(at)));
+            } else if self.runner.needs_frame() {
+                active.window.request_redraw();
+                self.redraw_scheduled = true;
+            }
         }
+        event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
 
@@ -1066,7 +1133,12 @@ impl WindowShell {
             A11yEvent::ActionRequested(request) => {
                 if let Some((node, action, args)) = crate::accessibility::semantics_action(&request) {
                     self.tick_clock();
+                    // Runs the widget's callback. Nobody drains the queue
+                    // of unhandled actions in a window: drop them.
                     self.runner.perform_semantics_action(node, action, args);
+                    drop(self.runner.take_semantics_actions());
+                    self.update_cursor();
+                    self.apply_app_requests();
                 }
             }
             A11yEvent::AccessibilityDeactivated => {

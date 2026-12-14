@@ -41,7 +41,7 @@ pub enum DrawOp {
     ClipRect(Rect),
     /// Intersects the clip with a rounded rectangle.
     ClipRRect(RRect),
-    /// Intersects the clip with a path, using the nonzero fill rule.
+    /// Intersects the clip with a path, using the path's own fill type.
     ClipPath(Path),
     /// Draws a rectangle.
     DrawRect {
