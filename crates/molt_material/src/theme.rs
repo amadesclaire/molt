@@ -353,7 +353,13 @@ impl ThemeData {
             icon_theme: IconThemeData {
                 color: match (a.icon_theme.color, b.icon_theme.color) {
                     (Some(x), Some(y)) => Some(l(x, y)),
-                    (x, y) => if t < 0.5 { x } else { y },
+                    (x, y) => {
+                        if t < 0.5 {
+                            x
+                        } else {
+                            y
+                        }
+                    }
                 },
                 ..rest.icon_theme
             },
@@ -524,4 +530,3 @@ impl State<AnimatedTheme> for AnimatedThemeState {
         .into_widget()
     }
 }
-

@@ -70,6 +70,7 @@ pub use objects::{
     RenderSemanticsAnnotations,
 };
 pub use objects::{RenderIntrinsicHeight, RenderIntrinsicWidth};
+pub use objects::RenderImage;
 pub use objects::{
     RenderShrinkWrappingViewport, RenderSingleChildViewport, RenderSliverFillRemaining,
     RenderSliverFillViewport, RenderSliverFixedExtentList, RenderSliverGrid, RenderSliverList,

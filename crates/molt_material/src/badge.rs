@@ -4,8 +4,8 @@ use molt_core::{BorderRadius, BoxConstraints, Color, EdgeInsets, Offset, Size, T
 use molt_paint::BoxDecoration;
 use molt_render::{BaselineCtx, HitTestCtx, IntrinsicCtx, LayoutCtx, PaintCtx, RenderObject, TextBaseline};
 use molt_widgets::{
-    Align, BuildCx, Children, ConstrainedBox, DecoratedBox, DefaultTextStyle, Directionality, IntoWidget, Padding,
-    RenderMut, RenderObjectWidget, SizedBox, StatelessWidget, Widget,
+    Align, BuildCx, Children, ConstrainedBox, DecoratedBox, DefaultTextStyle, Directionality, IntoWidget,
+    Padding, RenderMut, RenderObjectWidget, SizedBox, StatelessWidget, Widget,
 };
 
 use crate::theme::Theme;
@@ -61,7 +61,11 @@ impl Badge {
 
     /// A badge with the count `count` on `child`; shows "999+" past 999.
     pub fn count<M>(count: u32, child: impl IntoWidget<M>) -> Self {
-        let text = if count > 999 { "999+".to_owned() } else { count.to_string() };
+        let text = if count > 999 {
+            "999+".to_owned()
+        } else {
+            count.to_string()
+        };
         Self::new(child).label(molt_widgets::Text::new(text))
     }
 
@@ -89,7 +93,10 @@ impl StatelessWidget for Badge {
         let theme = Theme::of(cx);
         let scheme = &theme.color_scheme;
         let bt = &theme.badge_theme;
-        let background = self.background_color.or(bt.background_color).unwrap_or(scheme.error);
+        let background = self
+            .background_color
+            .or(bt.background_color)
+            .unwrap_or(scheme.error);
         let text_color = self.text_color.or(bt.text_color).unwrap_or(scheme.on_error);
         let rtl = Directionality::maybe_of(cx) == Some(TextDirection::Rtl);
         let badge = match &self.label {
@@ -200,28 +207,42 @@ impl RenderObject for RenderBadgeLayout {
     }
 
     fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
-        ctx.children().next().map_or(0.0, |c| ctx.child_min_intrinsic_width(c, height))
+        ctx.children()
+            .next()
+            .map_or(0.0, |c| ctx.child_min_intrinsic_width(c, height))
     }
 
     fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, height: f64) -> f64 {
-        ctx.children().next().map_or(0.0, |c| ctx.child_max_intrinsic_width(c, height))
+        ctx.children()
+            .next()
+            .map_or(0.0, |c| ctx.child_max_intrinsic_width(c, height))
     }
 
     fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
-        ctx.children().next().map_or(0.0, |c| ctx.child_min_intrinsic_height(c, width))
+        ctx.children()
+            .next()
+            .map_or(0.0, |c| ctx.child_min_intrinsic_height(c, width))
     }
 
     fn compute_max_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
-        ctx.children().next().map_or(0.0, |c| ctx.child_max_intrinsic_height(c, width))
+        ctx.children()
+            .next()
+            .map_or(0.0, |c| ctx.child_max_intrinsic_height(c, width))
     }
 
     fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
         ctx.children()
             .next()
-            .map_or(constraints.constrain(Size::ZERO), |c| ctx.child_dry_layout(c, constraints))
+            .map_or(constraints.constrain(Size::ZERO), |c| {
+                ctx.child_dry_layout(c, constraints)
+            })
     }
 
-    fn compute_distance_to_actual_baseline(&self, ctx: &BaselineCtx<'_>, baseline: TextBaseline) -> Option<f64> {
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
         let child = ctx.children().next()?;
         ctx.child_baseline(child, baseline)
     }

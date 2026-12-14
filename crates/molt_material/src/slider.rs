@@ -3,11 +3,12 @@
 use std::rc::Rc;
 
 use molt_core::{BorderRadius, Clip, Color, EdgeInsets, Offset, RRect, Radius, Rect, Size, TextDirection};
-use molt_paint::{Canvas, Paint, Path};
+use molt_paint::{Canvas, Paint};
 use molt_widgets::{
-    Align, BuildCx, CustomPaint, CustomPainter, DecoratedBox, Directionality, DirectionalFocusIntent, EventCx,
-    FocusHandle, FocusableActionDetector, GestureDetector, HitTestBehavior, IntoWidget, LayoutBuilder, MouseCursor,
-    Padding, Positioned, SizedBox, Stack, State, StatefulWidget, Text, TraversalDirection, ValueCallback, Widget,
+    Align, BuildCx, CustomPaint, CustomPainter, DecoratedBox, DirectionalFocusIntent, Directionality,
+    EventCx, FocusHandle, FocusableActionDetector, GestureDetector, HitTestBehavior, IntoWidget,
+    LayoutBuilder, MouseCursor, Padding, Positioned, SizedBox, Stack, State, StatefulWidget, Text,
+    TraversalDirection, ValueCallback, Widget,
 };
 
 use crate::state::WidgetStates;
@@ -244,7 +245,10 @@ impl State<Slider> for SliderState {
             scheme.on_surface.scale_alpha(0.12)
         };
         let thumb = if enabled {
-            widget.active_color.or(slider_theme.thumb_color).unwrap_or(scheme.primary)
+            widget
+                .active_color
+                .or(slider_theme.thumb_color)
+                .unwrap_or(scheme.primary)
         } else {
             crate::alpha_blend(scheme.on_surface.scale_alpha(0.38), scheme.surface)
         };
@@ -270,7 +274,10 @@ impl State<Slider> for SliderState {
                     .unwrap_or(scheme.on_surface_variant.scale_alpha(0.38)),
             )
         } else {
-            (scheme.on_surface.scale_alpha(0.38), scheme.on_surface.scale_alpha(0.38))
+            (
+                scheme.on_surface.scale_alpha(0.38),
+                scheme.on_surface.scale_alpha(0.38),
+            )
         };
         let fraction = widget.fraction();
         let painter = SliderPainter {
@@ -289,7 +296,17 @@ impl State<Slider> for SliderState {
             .label
             .clone()
             .filter(|_| self.dragging && enabled)
-            .map(|label| (label, theme.text_theme.label_medium.clone().with_color(scheme.on_primary), active));
+            .map(|label| {
+                (
+                    label,
+                    theme
+                        .text_theme
+                        .label_medium
+                        .clone()
+                        .with_color(scheme.on_primary),
+                    active,
+                )
+            });
 
         let handle = cx.handle::<Self>();
         let w = widget.clone();
@@ -299,8 +316,8 @@ impl State<Slider> for SliderState {
             } else {
                 SLIDER_PREFERRED_WIDTH
             };
-            let painted = CustomPaint::new(painter.clone()).child(SizedBox::new(width, SLIDER_HEIGHT));
-            let mut children = vec![painted.into_widget()];
+            let track_box = CustomPaint::new(painter.clone()).child(SizedBox::new(width, SLIDER_HEIGHT));
+            let mut children = vec![track_box.into_widget()];
             if let Some((label, style, color)) = &indicator {
                 let track = width - 2.0 * SLIDER_TRACK_INSET;
                 let t = if rtl { 1.0 - fraction } else { fraction };
@@ -310,7 +327,10 @@ impl State<Slider> for SliderState {
                     border_radius: Some(BorderRadius::circular(12.0)),
                     ..Default::default()
                 })
-                .child(Padding::new(EdgeInsets::symmetric(8.0, 4.0)).child(Text::new(label.clone()).style(style.clone())));
+                .child(
+                    Padding::new(EdgeInsets::symmetric(8.0, 4.0))
+                        .child(Text::new(label.clone()).style(style.clone())),
+                );
                 children.push(
                     Positioned::new(Align::new(molt_core::Alignment::BOTTOM_CENTER).child(bubble))
                         .left(x - 60.0)
@@ -396,7 +416,11 @@ impl State<Slider> for SliderState {
         let mut focusable = FocusableActionDetector::new(layout)
             .enabled(enabled)
             .autofocus(widget.autofocus)
-            .cursor(if enabled { MouseCursor::Click } else { MouseCursor::Defer })
+            .cursor(if enabled {
+                MouseCursor::Click
+            } else {
+                MouseCursor::Defer
+            })
             .on_show_hover_highlight(move |cx, on| {
                 handle.set_state(cx, |s| s.hovered = on);
             })
@@ -470,7 +494,11 @@ impl SliderPainter {
     /// The thumb center in a box of `size`.
     pub fn thumb_center(&self, size: Size) -> Offset {
         let track = size.width - 2.0 * SLIDER_TRACK_INSET;
-        let t = if self.rtl { 1.0 - self.fraction } else { self.fraction };
+        let t = if self.rtl {
+            1.0 - self.fraction
+        } else {
+            self.fraction
+        };
         Offset::new(SLIDER_TRACK_INSET + track * t, size.height / 2.0)
     }
 }
@@ -497,7 +525,7 @@ impl CustomPainter for SliderPainter {
         // Rounded on the outer ends only, like RoundedRectSliderTrackShape.
         let outer = Radius::circular(ah / 2.0);
         let inner_r = Radius::circular(h / 2.0);
-        let (active_rrect, inactive_rrect) = if self.rtl {
+        let (active_shape, inactive_shape) = if self.rtl {
             (
                 RRect::from_rect_and_corners(active_rect, Radius::ZERO, outer, outer, Radius::ZERO),
                 RRect::from_rect_and_corners(inactive_rect, inner_r, Radius::ZERO, Radius::ZERO, inner_r),
@@ -509,10 +537,10 @@ impl CustomPainter for SliderPainter {
             )
         };
         if inactive_rect.width() > 0.0 {
-            canvas.draw_rrect(inactive_rrect, &Paint::fill(self.inactive_color));
+            canvas.draw_rrect(inactive_shape, &Paint::fill(self.inactive_color));
         }
         if active_rect.width() > 0.0 {
-            canvas.draw_rrect(active_rrect, &Paint::fill(self.active_color));
+            canvas.draw_rrect(active_shape, &Paint::fill(self.active_color));
         }
         if let Some(d) = self.divisions.filter(|&d| d > 0) {
             // Ticks inside the track, inset by the track's end radius.
@@ -521,16 +549,25 @@ impl CustomPainter for SliderPainter {
             for i in 0..=d {
                 let x = left + pad + span * f64::from(i) / f64::from(d);
                 let is_active = if self.rtl { x >= thumb.dx } else { x <= thumb.dx };
-                let color = if is_active { self.active_tick_color } else { self.inactive_tick_color };
+                let color = if is_active {
+                    self.active_tick_color
+                } else {
+                    self.inactive_tick_color
+                };
                 canvas.draw_circle(Offset::new(x, cy), h / 4.0, &Paint::fill(color));
             }
         }
         if self.overlay_color.a > 0.0 {
             canvas.draw_circle(thumb, SLIDER_OVERLAY_RADIUS, &Paint::fill(self.overlay_color));
         }
-        let mut path = Path::new();
-        path.add_oval(Rect::from_center(thumb, 2.0 * SLIDER_THUMB_RADIUS, 2.0 * SLIDER_THUMB_RADIUS));
-        canvas.draw_shadow(&path, self.shadow_color, 1.0, true);
+        let thumb_rect = Rect::from_center(thumb, 2.0 * SLIDER_THUMB_RADIUS, 2.0 * SLIDER_THUMB_RADIUS);
+        crate::material::paint_shape_shadow(
+            canvas,
+            crate::MaterialShape::Circle,
+            thumb_rect,
+            self.shadow_color,
+            1.0,
+        );
         canvas.draw_circle(thumb, SLIDER_THUMB_RADIUS, &Paint::fill(self.thumb_color));
     }
 

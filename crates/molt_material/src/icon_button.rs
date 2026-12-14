@@ -129,43 +129,71 @@ impl IconButton {
         }
         if let Some(color) = self.color {
             let disabled = theme.color_scheme.on_surface.scale_alpha(0.38);
-            let p = WidgetStateProperty::resolve_with(move |s: WidgetStates| if s.is_disabled() { disabled } else { color });
+            let p = WidgetStateProperty::resolve_with(
+                move |s: WidgetStates| if s.is_disabled() { disabled } else { color },
+            );
             own.foreground_color = own.foreground_color.or(Some(p.clone()));
             own.icon_color = own.icon_color.or(Some(p));
         }
         let theme_style = theme.icon_button_style.clone().unwrap_or_default();
-        own.merge(&theme_style)
-            .merge(&icon_button_defaults(theme, self.variant, self.is_selected.is_some()))
+        own.merge(&theme_style).merge(&icon_button_defaults(
+            theme,
+            self.variant,
+            self.is_selected.is_some(),
+        ))
     }
 }
 
 /// Flutter's `_IconButtonDefaultsM3` and its filled, tonal and outlined
 /// siblings. `toggleable` says whether unselected filled buttons use the
 /// toggle colors.
+#[allow(clippy::too_many_lines, reason = "one table of defaults or one widget tree")]
 pub fn icon_button_defaults(theme: &ThemeData, variant: IconButtonVariant, toggleable: bool) -> ButtonStyle {
     let s = theme.color_scheme;
-    let disabled_fg = s.on_surface.scale_alpha(0.38);
-    let disabled_bg = s.on_surface.scale_alpha(0.12);
+    let disabled_foreground = s.on_surface.scale_alpha(0.38);
+    let disabled_background = s.on_surface.scale_alpha(0.12);
     let (fg_selected, fg_unselected, bg_selected, bg_unselected) = match variant {
-        IconButtonVariant::Standard => (s.primary, s.on_surface_variant, Color::TRANSPARENT, Color::TRANSPARENT),
+        IconButtonVariant::Standard => (
+            s.primary,
+            s.on_surface_variant,
+            Color::TRANSPARENT,
+            Color::TRANSPARENT,
+        ),
         IconButtonVariant::Filled => (
             s.on_primary,
             if toggleable { s.primary } else { s.on_primary },
             s.primary,
-            if toggleable { s.surface_container_highest } else { s.primary },
+            if toggleable {
+                s.surface_container_highest
+            } else {
+                s.primary
+            },
         ),
         IconButtonVariant::FilledTonal => (
             s.on_secondary_container,
-            if toggleable { s.on_surface_variant } else { s.on_secondary_container },
+            if toggleable {
+                s.on_surface_variant
+            } else {
+                s.on_secondary_container
+            },
             s.secondary_container,
-            if toggleable { s.surface_container_highest } else { s.secondary_container },
+            if toggleable {
+                s.surface_container_highest
+            } else {
+                s.secondary_container
+            },
         ),
-        IconButtonVariant::Outlined => (s.on_inverse_surface, s.on_surface_variant, s.inverse_surface, Color::TRANSPARENT),
+        IconButtonVariant::Outlined => (
+            s.on_inverse_surface,
+            s.on_surface_variant,
+            s.inverse_surface,
+            Color::TRANSPARENT,
+        ),
     };
     let has_bg = variant != IconButtonVariant::Standard && variant != IconButtonVariant::Outlined;
     let foreground = WidgetStateProperty::resolve_with(move |st: WidgetStates| {
         if st.is_disabled() {
-            disabled_fg
+            disabled_foreground
         } else if st.is_selected() {
             fg_selected
         } else {
@@ -175,7 +203,11 @@ pub fn icon_button_defaults(theme: &ThemeData, variant: IconButtonVariant, toggl
     let outlined = variant == IconButtonVariant::Outlined;
     let background = WidgetStateProperty::resolve_with(move |st: WidgetStates| {
         if st.is_disabled() {
-            if has_bg || (outlined && st.is_selected()) { disabled_bg } else { Color::TRANSPARENT }
+            if has_bg || (outlined && st.is_selected()) {
+                disabled_background
+            } else {
+                Color::TRANSPARENT
+            }
         } else if st.is_selected() {
             bg_selected
         } else {
@@ -183,7 +215,11 @@ pub fn icon_button_defaults(theme: &ThemeData, variant: IconButtonVariant, toggl
         }
     });
     let overlay = WidgetStateProperty::resolve_with(move |st: WidgetStates| {
-        let base = if st.is_selected() { fg_selected } else { fg_unselected };
+        let base = if st.is_selected() {
+            fg_selected
+        } else {
+            fg_unselected
+        };
         if st.is_pressed() {
             base.scale_alpha(0.1)
         } else if st.is_hovered() {
@@ -211,7 +247,7 @@ pub fn icon_button_defaults(theme: &ThemeData, variant: IconButtonVariant, toggl
             if !outlined || st.is_selected() {
                 None
             } else if st.is_disabled() {
-                Some(BorderSide::new(disabled_bg, 1.0))
+                Some(BorderSide::new(disabled_background, 1.0))
             } else {
                 Some(BorderSide::new(outline, 1.0))
             }

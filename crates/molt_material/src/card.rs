@@ -118,17 +118,19 @@ impl StatelessWidget for Card {
         let (color, elevation, side) = match self.variant {
             CardVariant::Elevated => (scheme.surface_container_low, 1.0, None),
             CardVariant::Filled => (scheme.surface_container_highest, 0.0, None),
-            CardVariant::Outlined => (scheme.surface, 0.0, Some(BorderSide::new(scheme.outline_variant, 1.0))),
+            CardVariant::Outlined => (
+                scheme.surface,
+                0.0,
+                Some(BorderSide::new(scheme.outline_variant, 1.0)),
+            ),
         };
         let mut material = Material::of_type(MaterialType::Card)
             .color(self.color.or(ct.color).unwrap_or(color))
             .shadow_color(self.shadow_color.or(ct.shadow_color).unwrap_or(scheme.shadow))
             .elevation(self.elevation.or(ct.elevation).unwrap_or(elevation))
-            .shape(
-                self.shape
-                    .or(ct.shape)
-                    .unwrap_or(MaterialShape::RoundedRectangle(BorderRadius::circular(CARD_RADIUS))),
-            )
+            .shape(self.shape.or(ct.shape).unwrap_or(MaterialShape::RoundedRectangle(
+                BorderRadius::circular(CARD_RADIUS),
+            )))
             .clip_behavior(self.clip_behavior.or(ct.clip_behavior).unwrap_or(Clip::None));
         if let Some(tint) = ct.surface_tint_color {
             material = material.surface_tint_color(tint);

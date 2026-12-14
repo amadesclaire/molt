@@ -46,7 +46,7 @@ impl MaterialShape {
     pub fn path(&self, rect: Rect) -> Path {
         let mut path = Path::new();
         match self.rrect(rect) {
-            Some(rrect) => path.add_rrect(rrect),
+            Some(rounded) => path.add_rrect(rounded),
             None => path.add_oval(Self::circle(rect)),
         };
         path
@@ -57,7 +57,7 @@ impl MaterialShape {
     pub fn contains(&self, size: Size, position: Offset) -> bool {
         let rect = Rect::from_origin_size(Offset::ZERO, size);
         match self.rrect(rect) {
-            Some(rrect) => rrect.contains(position),
+            Some(rounded) => rounded.contains(position),
             None => (position - rect.center()).distance() <= size.shortest_side() / 2.0,
         }
     }

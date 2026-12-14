@@ -11,7 +11,8 @@ use std::time::Duration;
 use molt_animation::{AnimationController, TickResult};
 use molt_core::{Color, Size};
 use molt_widgets::{
-    BuildCx, Callback, CustomPaint, CustomPainter, EventCx, FocusHandle, IntoWidget, SizedBox, StateHandle, Widget,
+    BuildCx, Callback, CustomPaint, CustomPainter, FocusHandle, IntoWidget, SizedBox, StateHandle,
+    ValueCallback, Widget,
 };
 
 use crate::ink::InkWell;
@@ -45,7 +46,7 @@ pub(crate) struct ToggleShell<P: CustomPainter> {
     /// Requests focus when first built.
     pub autofocus: bool,
     /// Receives the interactive states.
-    pub on_states_changed: Rc<dyn Fn(&mut EventCx<'_>, WidgetStates)>,
+    pub on_states_changed: ValueCallback<WidgetStates>,
     /// Paints the control.
     pub painter: P,
 }
@@ -74,7 +75,7 @@ impl<P: CustomPainter> ToggleShell<P> {
 pub(crate) fn store_states<S: 'static>(
     handle: StateHandle<S>,
     store: impl Fn(&mut S, WidgetStates) + 'static,
-) -> Rc<dyn Fn(&mut EventCx<'_>, WidgetStates)> {
+) -> ValueCallback<WidgetStates> {
     Rc::new(move |cx, states| {
         handle.set_state(cx, |s| store(s, states));
     })
@@ -107,7 +108,9 @@ pub(crate) fn animate_toward(controller: &mut AnimationController, selected: boo
 
 /// One tick of a control animation.
 pub(crate) fn tick(controller: &mut AnimationController, cx: &mut BuildCx<'_>, elapsed: Duration) {
-    let TickResult { changed, animating, .. } = controller.tick(elapsed);
+    let TickResult {
+        changed, animating, ..
+    } = controller.tick(elapsed);
     if changed {
         cx.mark_needs_build();
     }
@@ -119,7 +122,11 @@ pub(crate) fn tick(controller: &mut AnimationController, cx: &mut BuildCx<'_>, e
 /// The selection-dependent Material 3 state layer of checkboxes, radios and
 /// switches: `selected_color` (hover and focus while selected, press while
 /// unselected) and `other_color` for the rest.
-pub(crate) fn toggle_overlay(selected: bool, primary: Color, on_surface: Color) -> WidgetStateProperty<Color> {
+pub(crate) fn toggle_overlay(
+    selected: bool,
+    primary: Color,
+    on_surface: Color,
+) -> WidgetStateProperty<Color> {
     WidgetStateProperty::resolve_with(move |s: WidgetStates| {
         if s.is_pressed() {
             if selected {
@@ -143,4 +150,23 @@ pub(crate) fn toggle_overlay(selected: bool, primary: Color, on_surface: Color) 
             Color::TRANSPARENT
         }
     })
+}
+
+/// The state layer of a selection control: the theme's `themed` overlay
+/// resolved with the control's selection, or [`toggle_overlay`].
+pub(crate) fn themed_overlay(
+    themed: Option<&WidgetStateProperty<Color>>,
+    selected: bool,
+    primary: Color,
+    on_surface: Color,
+) -> WidgetStateProperty<Color> {
+    themed.map_or_else(
+        || toggle_overlay(selected, primary, on_surface),
+        |p| {
+            let p = p.clone();
+            WidgetStateProperty::resolve_with(move |s: WidgetStates| {
+                p.resolve(s.set(WidgetState::Selected, selected))
+            })
+        },
+    )
 }

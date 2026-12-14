@@ -9,11 +9,12 @@ use std::time::Duration;
 use molt_core::{Offset, Rect, TextDirection};
 
 use crate::editing::{
-    TextEditingDelta, TextEditingValue, TextRange, TextSelection, clamp_offset, is_grapheme_boundary,
-    next_grapheme_boundary, next_word_end, previous_grapheme_boundary, previous_word_start, word_segment_at,
+    TextEditingDelta, TextEditingValue, TextRange, TextSelection, clamp_offset, hard_line_end, hard_line_start,
+    is_grapheme_boundary, next_grapheme_boundary, next_word_end, previous_grapheme_boundary, previous_word_start,
+    word_segment_at,
 };
 use crate::formatter::{TextInputFormatter, format_edit_update};
-use crate::paragraph::{Paragraph, TextPosition};
+use crate::paragraph::{Paragraph, TextAffinity, TextPosition};
 use crate::undo::UndoHistory;
 
 /// The layout queries editing operations need, in the layout's own
@@ -113,6 +114,14 @@ impl EditingLayout for Paragraph {
 ///   to the start or end of the text, a word selection selects everything,
 ///   and copy and cut return nothing, as in Flutter's `obscureText` fields.
 ///
+/// With [`read_only`](Self::read_only) set, every operation that would
+/// change the text (typing, deleting, cutting, pasting, input method
+/// composing, undo and redo) is refused and leaves the value as it is
+/// (clamped); moving, selecting and copying still work, and
+/// [`apply_delta`](Self::apply_delta) and
+/// [`apply_formatted`](Self::apply_formatted) take only the new selection,
+/// as Flutter's `EditableText` does for a `readOnly` field.
+///
 /// Text changes are not recorded in [`history`](Self::history) by
 /// themselves: call [`record_history`](Self::record_history) after each
 /// change (or once per event or frame), as Flutter's `UndoHistory` listens
@@ -123,6 +132,8 @@ pub struct TextEditor {
     pub value: TextEditingValue,
     /// Whether the field hides its text.
     pub obscured: bool,
+    /// Whether the text cannot be changed. See the type docs.
+    pub read_only: bool,
     /// The undo stack.
     pub history: UndoHistory,
     /// The caret x a run of vertical moves keeps, Flutter's
@@ -172,6 +183,13 @@ impl TextEditor {
         self.vertical_x = None;
     }
 
+    /// Starts an operation that changes the text. Returns false, after
+    /// clamping, when the editor is read only.
+    fn begin_edit(&mut self) -> bool {
+        self.begin();
+        !self.read_only
+    }
+
     fn len(&self) -> usize {
         self.value.text.len()
     }
@@ -219,21 +237,27 @@ impl TextEditor {
     /// Replaces the selection with `text` and puts the caret after it, as
     /// typing or pasting does. Clears the composing range.
     pub fn insert_text(&mut self, text: &str) {
-        self.begin();
+        if !self.begin_edit() {
+            return;
+        }
         self.replace_and_collapse(self.value.selection.range(), text);
         self.value.composing = None;
     }
 
     /// Deletes the selection. Does nothing for a caret.
     pub fn delete_selection(&mut self) {
-        self.begin();
+        if !self.begin_edit() {
+            return;
+        }
         self.delete_range(self.value.selection.range());
     }
 
     /// Deletes until `target` from the caret, or the selection if there is
     /// one.
     fn delete_to(&mut self, target: impl FnOnce(&Self, usize) -> usize) {
-        self.begin();
+        if !self.begin_edit() {
+            return;
+        }
         let selection = self.value.selection;
         if !selection.is_collapsed() {
             self.delete_range(selection.range());
@@ -260,7 +284,9 @@ impl TextEditor {
     /// caret inside a cluster (set from outside) deletes that whole
     /// cluster, so no broken sequence is left behind.
     fn delete_grapheme(&mut self, forward: bool) {
-        self.begin();
+        if !self.begin_edit() {
+            return;
+        }
         let selection = self.value.selection;
         if !selection.is_collapsed() {
             self.delete_range(selection.range());
@@ -535,6 +561,67 @@ impl TextEditor {
         self.move_extent(target, extend_selection);
     }
 
+    /// Moves to the start of the hard line (paragraph) holding the extent,
+    /// just after the previous line break. Already there, moves on to the
+    /// start of the previous paragraph, as Flutter's
+    /// `ExtendSelectionToNextParagraphBoundaryIntent(forward: false)` does.
+    pub fn move_to_paragraph_start(&mut self, extend_selection: bool) {
+        self.begin();
+        let text = &self.value.text;
+        let extent = self.value.selection.extent;
+        let mut target = hard_line_start(text, extent);
+        if target == extent && extent > 0 {
+            target = hard_line_start(text, previous_grapheme_boundary(text, extent));
+        }
+        self.move_extent(TextPosition::new(target), extend_selection);
+    }
+
+    /// Moves to the end of the hard line (paragraph) holding the extent,
+    /// just before its line break. Already there, moves on to the end of
+    /// the next paragraph.
+    ///
+    /// Flutter's paragraph boundary puts the caret after the line break,
+    /// at the start of the next paragraph; molt stops before it, as native
+    /// macOS text fields do for option-down.
+    pub fn move_to_paragraph_end(&mut self, extend_selection: bool) {
+        self.begin();
+        let text = &self.value.text;
+        let extent = self.value.selection.extent;
+        let mut target = hard_line_end(text, extent);
+        if target == extent && extent < text.len() {
+            target = hard_line_end(text, next_grapheme_boundary(text, extent));
+        }
+        self.move_extent(TextPosition::new(target), extend_selection);
+    }
+
+    // Gestures (Flutter's `TextSelectionGestureDetectorBuilder` calls
+    // these on `RenderEditable`).
+
+    /// Selects from the text position under `from` to the one under `to`
+    /// (a caret at `from` without `to`), Flutter's `selectPositionAt`, as a
+    /// tap or a drag does. Points are in the layout's coordinates.
+    pub fn select_position_at(&mut self, layout: &impl EditingLayout, from: Offset, to: Option<Offset>) {
+        self.begin();
+        self.value.selection = selection_at_points(layout, from, to).clamped(&self.value.text);
+    }
+
+    /// Puts a caret at the edge of the word under `point` nearer to it,
+    /// Flutter's `selectWordEdge`, as a tap on iOS does.
+    pub fn select_word_edge(&mut self, layout: &impl EditingLayout, point: Offset) {
+        self.begin();
+        let position = layout.position_for_offset(point);
+        self.value.selection = word_edge_selection(&self.value.text, position).clamped(&self.value.text);
+    }
+
+    /// Selects the words under `from` and `to` and everything between,
+    /// Flutter's `selectWordsInRange`, as a long press or a drag after a
+    /// double tap does (the drag passes where it started as `from`).
+    pub fn select_words_in_range(&mut self, layout: &impl EditingLayout, from: Offset, to: Option<Offset>) {
+        self.begin();
+        let selection = words_in_range_selection(&self.value.text, self.obscured, layout, from, to);
+        self.value.selection = selection.clamped(&self.value.text);
+    }
+
     // Selecting.
 
     /// Selects all the text.
@@ -584,10 +671,12 @@ impl TextEditor {
     }
 
     /// Removes the selected text and returns it, for the clipboard. `None`,
-    /// changing only the clamping of the value, for a caret or when
-    /// obscured.
+    /// changing only the clamping of the value, for a caret, when obscured
+    /// or when read only.
     pub fn cut(&mut self) -> Option<String> {
-        self.begin();
+        if !self.begin_edit() {
+            return None;
+        }
         let text = self.copy()?;
         self.delete_selection();
         Some(text)
@@ -605,7 +694,9 @@ impl TextEditor {
     /// update does. The caret goes to byte `cursor` inside `text` (clamped),
     /// or after it. An empty `text` ends composing.
     pub fn set_composing_text(&mut self, text: &str, cursor: Option<usize>) {
-        self.begin();
+        if !self.begin_edit() {
+            return;
+        }
         let range = self
             .value
             .composing
@@ -624,7 +715,9 @@ impl TextEditor {
     /// Marks `region` of the existing text as composing (clamped), or ends
     /// composing with `None`, as Android input methods do.
     pub fn set_composing_region(&mut self, region: Option<TextRange>) {
-        self.begin();
+        if !self.begin_edit() {
+            return;
+        }
         self.value = std::mem::take(&mut self.value).with_composing(region);
     }
 
@@ -637,7 +730,9 @@ impl TextEditor {
     /// Replaces the composing text (or the selection, when not composing)
     /// with the final `text`, puts the caret after it and ends composing.
     pub fn commit_text(&mut self, text: &str) {
-        self.begin();
+        if !self.begin_edit() {
+            return;
+        }
         let range = self
             .value
             .composing
@@ -649,7 +744,9 @@ impl TextEditor {
     /// Removes the composing text and ends composing, as cancelling an
     /// input method's preedit does. The caret goes where the text was.
     pub fn clear_composing(&mut self) {
-        self.begin();
+        if !self.begin_edit() {
+            return;
+        }
         if let Some(range) = self.value.composing.take() {
             self.delete_range(range);
         }
@@ -657,7 +754,10 @@ impl TextEditor {
 
     /// Applies an input method's change.
     pub fn apply_delta(&mut self, delta: &TextEditingDelta) {
-        self.begin();
+        if !self.begin_edit() {
+            self.value.selection = delta.selection().clamped(&self.value.text);
+            return;
+        }
         self.value = delta.apply(&self.value);
     }
 
@@ -665,7 +765,10 @@ impl TextEditor {
     /// `formatters` first when its text differs from the current text, as
     /// Flutter's `EditableText` does.
     pub fn apply_formatted(&mut self, new_value: TextEditingValue, formatters: &[&dyn TextInputFormatter]) {
-        self.begin();
+        if !self.begin_edit() {
+            self.value.selection = new_value.selection.clamped(&self.value.text);
+            return;
+        }
         let new_value = new_value.clamped();
         self.value = if formatters.is_empty() || new_value.text == self.value.text {
             new_value
@@ -681,7 +784,8 @@ impl TextEditor {
         self.history.record(&self.value, now);
     }
 
-    /// Undoes the last step. Returns whether the value changed.
+    /// Undoes the last step. Returns whether the value changed (never when
+    /// read only).
     pub fn undo(&mut self, now: Duration) -> bool {
         self.restore(|history| history.undo(now))
     }
@@ -693,6 +797,9 @@ impl TextEditor {
 
     fn restore(&mut self, step: impl FnOnce(&mut UndoHistory) -> Option<TextEditingValue>) -> bool {
         self.vertical_x = None;
+        if self.read_only {
+            return false;
+        }
         match step(&mut self.history) {
             Some(value) if value != self.value => {
                 self.value = value.clamped();
@@ -701,4 +808,68 @@ impl TextEditor {
             _ => false,
         }
     }
+}
+
+/// The word at `position`, as `dart:ui`'s `Paragraph.getWordBoundary`
+/// finds it: an upstream position looks at the character before it.
+pub(crate) fn word_boundary_at(text: &str, position: TextPosition) -> Range<usize> {
+    let offset = match position.affinity {
+        TextAffinity::Upstream => clamp_offset(text, position.offset.saturating_sub(1)),
+        TextAffinity::Downstream => clamp_offset(text, position.offset),
+    };
+    word_segment_at(text, offset)
+}
+
+/// Flutter's `RenderEditable.getWordAtOffset` (the non-mobile branch): a
+/// caret at the end past the text, everything when obscured, else the word.
+pub(crate) fn word_at_position(text: &str, obscured: bool, position: TextPosition) -> TextSelection {
+    if position.offset >= text.len() {
+        return TextSelection::from_position(TextPosition::upstream(text.len()));
+    }
+    if obscured {
+        return TextSelection::new(0, text.len());
+    }
+    let word = word_boundary_at(text, position);
+    TextSelection::new(word.start, word.end)
+}
+
+/// Flutter's `selectPositionAt`.
+pub(crate) fn selection_at_points(layout: &impl EditingLayout, from: Offset, to: Option<Offset>) -> TextSelection {
+    let from = layout.position_for_offset(from);
+    let extent = to.map_or(from.offset, |to| layout.position_for_offset(to).offset);
+    TextSelection::new(from.offset, extent).with_affinity(from.affinity)
+}
+
+/// Flutter's `selectWordEdge`.
+pub(crate) fn word_edge_selection(text: &str, position: TextPosition) -> TextSelection {
+    let word = word_boundary_at(text, position);
+    if position.offset <= word.start {
+        TextSelection::collapsed(word.start)
+    } else {
+        TextSelection::from_position(TextPosition::upstream(word.end))
+    }
+}
+
+/// Flutter's `selectWordsInRange`.
+pub(crate) fn words_in_range_selection(
+    text: &str,
+    obscured: bool,
+    layout: &impl EditingLayout,
+    from: Offset,
+    to: Option<Offset>,
+) -> TextSelection {
+    let from_position = layout.position_for_offset(from);
+    let from_word = word_at_position(text, obscured, from_position);
+    let to_position = to.map_or(from_position, |to| layout.position_for_offset(to));
+    let to_word = if to_position == from_position {
+        from_word
+    } else {
+        word_at_position(text, obscured, to_position)
+    };
+    let before = from_word.start() < to_word.end();
+    TextSelection::new(
+        if before { from_word.base } else { from_word.extent },
+        if before { to_word.extent } else { to_word.base },
+    )
+    .with_affinity(from_word.affinity)
 }

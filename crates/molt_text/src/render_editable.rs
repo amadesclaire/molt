@@ -11,7 +11,7 @@ use molt_render::{
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::editing::{TextRange, TextSelection, clamp_offset};
-use crate::editor::EditingLayout;
+use crate::editor::{EditingLayout, selection_at_points, word_edge_selection, words_in_range_selection};
 use crate::fonts::FontCollection;
 use crate::paragraph::{ContentChange, Paragraph, TextBox, TextPosition};
 use crate::span::TextSpan;
@@ -64,6 +64,20 @@ pub struct EditableConfig {
     pub force_line: bool,
     /// The caret width, which also reserves room after the text.
     pub cursor_width: f64,
+    /// Whether the text cannot be edited, Flutter's `readOnly`. It changes
+    /// neither layout nor painting: the owner of the text (a
+    /// [`TextEditor`](crate::TextEditor) with `read_only` set) refuses the
+    /// edits, while selecting and copying keep working.
+    pub read_only: bool,
+}
+
+/// Where a selection handle goes, Flutter's `TextSelectionPoint`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextSelectionPoint {
+    /// The point, at the bottom of the line, in the box's coordinates.
+    pub point: Offset,
+    /// The direction of the text at that end, `None` for a caret.
+    pub direction: Option<TextDirection>,
 }
 
 impl EditableConfig {
@@ -83,7 +97,14 @@ impl EditableConfig {
             composing: None,
             force_line: true,
             cursor_width: 2.0,
+            read_only: false,
         }
+    }
+
+    /// Returns a copy that is read only or not.
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
     }
 
     /// Returns a copy with a different style.
@@ -192,6 +213,7 @@ impl EditableConfig {
             text_direction: self.text_direction,
             max_lines: if self.is_multiline() { None } else { Some(1) },
             ellipsis: None,
+            ..ParagraphStyle::default()
         }
     }
 }
@@ -849,6 +871,85 @@ impl RenderEditable {
                 ..b
             })
             .collect()
+    }
+
+    /// Whether the text cannot be edited (see [`EditableConfig::read_only`]).
+    pub fn is_read_only(&self) -> bool {
+        self.config.read_only
+    }
+
+    /// Where the selection handles of `selection` go, in this box's
+    /// coordinates, Flutter's `getEndpointsForSelection`: for a selection,
+    /// the bottom start of its first box and the bottom end of its last
+    /// box (x clamped to the text width), each with its box's direction;
+    /// for a caret, one point a [`preferred_line_height`] below the
+    /// caret's top left, without a direction.
+    ///
+    /// [`preferred_line_height`]: Self::preferred_line_height
+    pub fn endpoints_for_selection(&self, selection: TextSelection) -> Vec<TextSelectionPoint> {
+        let paint_offset = self.paint_offset();
+        let boxes = if selection.is_collapsed() {
+            Vec::new()
+        } else {
+            self.paragraph
+                .text_boxes_for_range(self.to_display(selection.start()), self.to_display(selection.end()))
+        };
+        let (Some(first), Some(last)) = (boxes.first(), boxes.last()) else {
+            let caret = self.paragraph.caret_rect(self.position_to_display(selection.extent_position()));
+            let point = Offset::new(caret.left, caret.top + self.preferred_line_height) + paint_offset;
+            return vec![TextSelectionPoint { point, direction: None }];
+        };
+        let width = self.paragraph.width();
+        let edge = |b: &TextBox, start: bool| {
+            let ltr = b.direction == TextDirection::Ltr;
+            let x = if ltr == start { b.rect.left } else { b.rect.right };
+            Offset::new(x.clamp(0.0, width.max(0.0)), b.rect.bottom) + paint_offset
+        };
+        vec![
+            TextSelectionPoint {
+                point: edge(first, true),
+                direction: Some(first.direction),
+            },
+            TextSelectionPoint {
+                point: edge(last, false),
+                direction: Some(last.direction),
+            },
+        ]
+    }
+
+    /// [`endpoints_for_selection`](Self::endpoints_for_selection) for the
+    /// current selection; empty without one.
+    pub fn selection_endpoints(&self) -> Vec<TextSelectionPoint> {
+        self.selection.map(|s| self.endpoints_for_selection(s)).unwrap_or_default()
+    }
+
+    // Gestures. Points are in this box's coordinates; the results are for
+    // the owner to apply (to its `TextEditor` or controller).
+
+    /// Flutter's `selectPositionAt`: from the position under `from` to the
+    /// one under `to` (a caret at `from` without `to`).
+    pub fn select_position_at(&self, from: Offset, to: Option<Offset>) -> TextSelection {
+        let shift = self.paint_offset();
+        selection_at_points(self, from - shift, to.map(|to| to - shift))
+    }
+
+    /// Flutter's `selectWordEdge`: a caret at the edge of the word under
+    /// `point` nearer to it.
+    pub fn select_word_edge(&self, point: Offset) -> TextSelection {
+        word_edge_selection(&self.config.text, self.position_for_point(point))
+    }
+
+    /// Flutter's `selectWordsInRange`: the words under `from` and `to` and
+    /// everything between (everything when obscured).
+    pub fn select_words_in_range(&self, from: Offset, to: Option<Offset>) -> TextSelection {
+        let shift = self.paint_offset();
+        words_in_range_selection(
+            &self.config.text,
+            self.config.obscure_text,
+            self,
+            from - shift,
+            to.map(|to| to - shift),
+        )
     }
 
     /// The selection highlight boxes in this box's coordinates, Flutter's

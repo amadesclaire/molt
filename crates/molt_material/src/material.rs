@@ -4,13 +4,11 @@
 use molt_core::{BorderRadius, BoxConstraints, Clip, Color, Offset, Rect, Size};
 use molt_paint::{BorderSide, Canvas, Paint};
 use molt_render::objects::proxy;
-use molt_render::{
-    BaselineCtx, HitTestCtx, IntrinsicCtx, LayoutCtx, PaintCtx, RenderObject, TextBaseline,
-};
+use molt_render::{BaselineCtx, HitTestCtx, IntrinsicCtx, LayoutCtx, PaintCtx, RenderObject, TextBaseline};
 use molt_text::TextStyle;
 use molt_widgets::{
-    BuildCx, Children, DefaultTextStyle, IntoWidget, RenderMut, RenderObjectWidget, SizedBox, StatelessWidget,
-    Widget,
+    BuildCx, Children, DefaultTextStyle, IntoWidget, RenderMut, RenderObjectWidget, SizedBox,
+    StatelessWidget, Widget,
 };
 
 use crate::shape::MaterialShape;
@@ -62,7 +60,14 @@ pub fn alpha_blend(foreground: Color, background: Color) -> Color {
 
 /// Opacity of the surface tint at each elevation, Flutter's
 /// `_surfaceTintElevationOpacities`.
-const TINT_OPACITIES: [(f64, f64); 6] = [(0.0, 0.0), (1.0, 0.05), (3.0, 0.08), (6.0, 0.11), (8.0, 0.12), (12.0, 0.14)];
+const TINT_OPACITIES: [(f64, f64); 6] = [
+    (0.0, 0.0),
+    (1.0, 0.05),
+    (3.0, 0.08),
+    (6.0, 0.11),
+    (8.0, 0.12),
+    (12.0, 0.14),
+];
 
 /// The opacity of the surface tint at `elevation`, interpolated between the
 /// Material 3 levels.
@@ -115,8 +120,31 @@ pub struct RenderMaterialShape {
 impl RenderMaterialShape {
     fn paint_shape(&self, canvas: &mut Canvas, rect: Rect, paint: &Paint) {
         match self.shape.rrect(rect) {
-            Some(rrect) => canvas.draw_rrect(rrect, paint),
+            Some(rounded) => canvas.draw_rrect(rounded, paint),
             None => canvas.draw_oval(MaterialShape::circle(rect), paint),
+        }
+    }
+}
+
+/// Paints the shadow of `shape` in `rect` lifted to `elevation`: the
+/// ambient and spot layers of [`molt_paint::shadow_layers`], each drawn as
+/// the shape itself (rounded rectangle or oval) with a Gaussian mask blur.
+///
+/// `Canvas::draw_shadow` would do, but the vello backend draws its layers
+/// as blurred rectangles of the path bounds, which shows square corners
+/// around rounded and circular shapes at small elevations.
+pub fn paint_shape_shadow(
+    canvas: &mut Canvas,
+    shape: MaterialShape,
+    rect: Rect,
+    color: Color,
+    elevation: f64,
+) {
+    for layer in molt_paint::shadow_layers(rect, color, elevation) {
+        let paint = Paint::fill(layer.color).with_mask_blur(layer.sigma);
+        match shape.rrect(layer.rect) {
+            Some(rounded) => canvas.draw_rrect(rounded, &paint),
+            None => canvas.draw_oval(MaterialShape::circle(layer.rect), &paint),
         }
     }
 }
@@ -130,7 +158,7 @@ impl RenderObject for RenderMaterialShape {
         let rect = Rect::from_origin_size(offset, ctx.size());
         let canvas = ctx.canvas();
         if self.elevation > 0.0 && self.shadow_color.a > 0.0 {
-            canvas.draw_shadow(&self.shape.path(rect), self.shadow_color, self.elevation, !self.color.is_opaque());
+            paint_shape_shadow(canvas, self.shape, rect, self.shadow_color, self.elevation);
         }
         if self.color.a > 0.0 {
             self.paint_shape(canvas, rect, &Paint::fill(self.color));
@@ -138,7 +166,7 @@ impl RenderObject for RenderMaterialShape {
         if self.clip_behavior.clips() {
             canvas.save();
             match self.shape.rrect(rect) {
-                Some(rrect) => canvas.clip_rrect(rrect),
+                Some(rounded) => canvas.clip_rrect(rounded),
                 None => canvas.clip_path(&self.shape.path(rect)),
             }
             ctx.paint_children(offset);
@@ -158,7 +186,7 @@ impl RenderObject for RenderMaterialShape {
             };
             let paint = Paint::stroke(side.color, side.width);
             match shape.rrect(inner) {
-                Some(rrect) => ctx.canvas().draw_rrect(rrect, &paint),
+                Some(rounded) => ctx.canvas().draw_rrect(rounded, &paint),
                 None => ctx.canvas().draw_oval(MaterialShape::circle(inner), &paint),
             }
         }
@@ -199,7 +227,11 @@ impl RenderObject for RenderMaterialShape {
         proxy::proxy_dry_layout(ctx, constraints)
     }
 
-    fn compute_distance_to_actual_baseline(&self, ctx: &BaselineCtx<'_>, baseline: TextBaseline) -> Option<f64> {
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
         proxy::proxy_baseline(ctx, baseline)
     }
 
@@ -209,7 +241,9 @@ impl RenderObject for RenderMaterialShape {
 }
 
 fn deflate_radius(r: BorderRadius, delta: f64) -> BorderRadius {
-    let d = |radius: molt_core::Radius| molt_core::Radius::elliptical((radius.x - delta).max(0.0), (radius.y - delta).max(0.0));
+    let d = |radius: molt_core::Radius| {
+        molt_core::Radius::elliptical((radius.x - delta).max(0.0), (radius.y - delta).max(0.0))
+    };
     BorderRadius::only(d(r.top_left), d(r.top_right), d(r.bottom_right), d(r.bottom_left))
 }
 
@@ -375,7 +409,10 @@ impl StatelessWidget for Material {
             .text_style
             .clone()
             .unwrap_or_else(|| theme.text_theme.body_medium.clone());
-        let child = self.child.clone().unwrap_or_else(|| SizedBox::shrink().into_widget());
+        let child = self
+            .child
+            .clone()
+            .unwrap_or_else(|| SizedBox::shrink().into_widget());
         let contents = DefaultTextStyle::new(style, child).into_widget();
         if self.kind == MaterialType::Transparency {
             return contents;

@@ -10,12 +10,12 @@ use molt_widgets::{
 };
 
 use crate::button_style::MaterialTapTargetSize;
+use crate::shape::MaterialShape;
 use crate::state::{WidgetState, WidgetStateProperty, WidgetStates};
 use crate::theme::Theme;
 use crate::toggleable::{
-    TOGGLE_DURATION, ToggleShell, animate_toward, control_states, store_states, tick, toggle_overlay,
+    TOGGLE_DURATION, ToggleShell, animate_toward, control_states, store_states, themed_overlay, tick,
 };
-use crate::shape::MaterialShape;
 
 /// Side of the checkbox square, Flutter's `Checkbox.width`.
 pub const CHECKBOX_SIZE: f64 = 18.0;
@@ -123,8 +123,7 @@ impl Checkbox {
         match self.value {
             Some(false) => Some(true),
             Some(true) if self.tristate => None,
-            Some(true) => Some(false),
-            None => Some(false),
+            Some(true) | None => Some(false),
         }
     }
 }
@@ -195,7 +194,11 @@ impl State<Checkbox> for CheckboxState {
             let on_surface = scheme.on_surface;
             WidgetStateProperty::resolve_with(move |s: WidgetStates| {
                 if s.is_disabled() {
-                    if s.is_selected() { on_surface.scale_alpha(0.38) } else { Color::TRANSPARENT }
+                    if s.is_selected() {
+                        on_surface.scale_alpha(0.38)
+                    } else {
+                        Color::TRANSPARENT
+                    }
                 } else if s.is_selected() {
                     primary
                 } else {
@@ -223,13 +226,17 @@ impl State<Checkbox> for CheckboxState {
                     .as_ref()
                     .map(|p| p.resolve(states.with(WidgetState::Selected)))
             })
-            .unwrap_or(if states.is_disabled() { scheme.surface } else { scheme.on_primary });
-        let overlay = theme
-            .checkbox_theme
-            .overlay_color
-            .clone()
-            .map(|p| WidgetStateProperty::resolve_with(move |s: WidgetStates| p.resolve(s.set(WidgetState::Selected, selected))))
-            .unwrap_or_else(|| toggle_overlay(selected, scheme.primary, scheme.on_surface));
+            .unwrap_or(if states.is_disabled() {
+                scheme.surface
+            } else {
+                scheme.on_primary
+            });
+        let overlay = themed_overlay(
+            theme.checkbox_theme.overlay_color.as_ref(),
+            selected,
+            scheme.primary,
+            scheme.on_surface,
+        );
 
         let painter = CheckboxPainter {
             value: widget.value,
@@ -317,13 +324,20 @@ impl CheckboxPainter {
     fn draw_dash(canvas: &mut Canvas, origin: Offset, t: f64, paint: &Paint) {
         let at = |x: f64| Offset::new(origin.dx + CHECKBOX_SIZE * x, origin.dy + CHECKBOX_SIZE * 0.5);
         let mid = at(0.5);
-        canvas.draw_line(Offset::lerp(mid, at(0.2), t), Offset::lerp(mid, at(0.8), t), paint);
+        canvas.draw_line(
+            Offset::lerp(mid, at(0.2), t),
+            Offset::lerp(mid, at(0.8), t),
+            paint,
+        );
     }
 }
 
 impl CustomPainter for CheckboxPainter {
     fn paint(&self, canvas: &mut Canvas, size: Size) {
-        let origin = Offset::new((size.width - CHECKBOX_SIZE) / 2.0, (size.height - CHECKBOX_SIZE) / 2.0);
+        let origin = Offset::new(
+            (size.width - CHECKBOX_SIZE) / 2.0,
+            (size.height - CHECKBOX_SIZE) / 2.0,
+        );
         let mark = Paint::stroke(self.check_color, STROKE_WIDTH);
         let t = self.t;
         if t <= 0.5 {

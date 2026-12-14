@@ -227,11 +227,7 @@ struct Flattened {
 
 impl Flattened {
     fn new(span: &TextSpan, base_style: &TextStyle, text_scale_factor: f64) -> Self {
-        let scale = if text_scale_factor.is_finite() && text_scale_factor > 0.0 {
-            text_scale_factor
-        } else {
-            1.0
-        };
+        let scale = sanitize_scale(text_scale_factor);
         let root = match &span.style {
             Some(own) => base_style.merge(own),
             None => base_style.clone(),
@@ -304,6 +300,8 @@ pub struct Paragraph {
     /// `top_trim`.
     top_trim: f64,
     bottom_trim: f64,
+    /// The text scale factor in use, for the strut's font size.
+    text_scale: f64,
 }
 
 impl Paragraph {
@@ -338,6 +336,7 @@ impl Paragraph {
             placeholder_dimensions: Vec::new(),
             top_trim: 0.0,
             bottom_trim: 0.0,
+            text_scale: sanitize_scale(text_scale_factor),
             style: style.clone(),
             layout: Layout::new(),
             shaped_with: None,
@@ -565,7 +564,7 @@ impl Paragraph {
             .style
             .strut_style
             .as_ref()
-            .map(|strut| resolve_strut(fonts, strut, &self.styles[0], chain));
+            .map(|strut| resolve_strut(fonts, strut, &self.styles[0], self.text_scale, chain));
         let force_strut = strut.as_ref().is_some_and(|s| s.force);
         let boxes = self.inline_boxes(fonts, chain);
         let mut builder = fonts
@@ -1607,7 +1606,13 @@ fn shape_ellipsis(
 ) -> ShapedEllipsis {
     let style = style_at(styles, style_index);
     let default_family = fonts.default_family().map(str::to_owned);
-    let families = family_list(style, default_family.as_deref());
+    let fallbacks = fonts.fallback_families().to_vec();
+    let chain = FamilyChain {
+        default_family: default_family.as_deref(),
+        fallbacks: &fallbacks,
+    };
+    let families = family_list(style, chain);
+    let settings = FontSettings::new(style);
     let brush = u32::try_from(style_index).unwrap_or(0);
     let mut layout: Layout<u32> = Layout::new();
     {
@@ -1615,7 +1620,7 @@ fn shape_ellipsis(
             .layout_cx
             .ranged_builder(&mut fonts.font_cx, text, 1.0, false);
         builder.set_base_direction(direction);
-        for property in properties(style, &families, brush) {
+        for property in properties(style, &families, &settings, brush, None) {
             builder.push_default(property);
         }
         builder.build_into(&mut layout, text);
@@ -1679,6 +1684,11 @@ fn shape_ellipsis(
 /// The style at `index`, or the root style for an index out of range.
 fn style_at(styles: &[ResolvedStyle], index: usize) -> &ResolvedStyle {
     styles.get(index).unwrap_or(&styles[0])
+}
+
+/// A text scale factor that is not finite and positive counts as 1.
+fn sanitize_scale(factor: f64) -> f64 {
+    if factor.is_finite() && factor > 0.0 { factor } else { 1.0 }
 }
 
 /// Negative and NaN widths count as zero.
@@ -1828,32 +1838,80 @@ fn wave(x0: f64, x1: f64, center_y: f64, thickness: f64) -> Path {
     path
 }
 
-/// The family fallback list for a style: its own family, then the default
-/// family, then generic sans-serif.
-fn family_list<'a>(style: &'a ResolvedStyle, default_family: Option<&'a str>) -> Vec<FontFamilyName<'a>> {
-    let mut families = Vec::with_capacity(3);
+/// The collection-wide part of every family list: the default family and
+/// the collection's fallback families.
+#[derive(Clone, Copy)]
+struct FamilyChain<'a> {
+    default_family: Option<&'a str>,
+    fallbacks: &'a [String],
+}
+
+/// The family fallback list for a style: its own family, its own fallback
+/// list, the default family, the collection's fallback families, then
+/// generic sans-serif. Each name appears once.
+fn family_list<'a>(style: &'a ResolvedStyle, chain: FamilyChain<'a>) -> Vec<FontFamilyName<'a>> {
+    let mut names: Vec<&'a str> = Vec::new();
+    let mut add = |name: &'a str| {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    };
     if let Some(family) = style.font_family.as_deref() {
-        families.push(FontFamilyName::Named(Cow::Borrowed(family)));
+        add(family);
     }
-    if let Some(family) = default_family
-        && style.font_family.as_deref() != Some(family)
-    {
-        families.push(FontFamilyName::Named(Cow::Borrowed(family)));
+    for family in &style.font_family_fallback {
+        add(family);
     }
+    if let Some(family) = chain.default_family {
+        add(family);
+    }
+    for family in chain.fallbacks {
+        add(family);
+    }
+    let mut families: Vec<FontFamilyName<'a>> = names
+        .into_iter()
+        .map(|n| FontFamilyName::Named(Cow::Borrowed(n)))
+        .collect();
     families.push(FontFamilyName::Generic(GenericFamily::SansSerif));
     families
 }
 
-/// The parley properties for a style.
+/// A style's OpenType feature and variation settings in parley's types.
+struct FontSettings {
+    features: Vec<parley::setting::FontFeature>,
+    variations: Vec<parley::setting::FontVariation>,
+}
+
+impl FontSettings {
+    fn new(style: &ResolvedStyle) -> Self {
+        Self {
+            features: style
+                .font_features
+                .iter()
+                .map(|f| parley::setting::FontFeature::new(Tag::from_bytes(f.tag), f.value))
+                .collect(),
+            variations: style
+                .font_variations
+                .iter()
+                .map(|v| parley::setting::FontVariation::new(Tag::from_bytes(v.axis), to_f32(v.value)))
+                .collect(),
+        }
+    }
+}
+
+/// The parley properties for a style. `line_height` overrides the one the
+/// style asks for.
 fn properties<'a>(
     style: &ResolvedStyle,
     families: &'a [FontFamilyName<'a>],
+    settings: &'a FontSettings,
     brush: u32,
-) -> [StyleProperty<'a, u32>; 8] {
-    let line_height = match style.height {
+    line_height: Option<LineHeight>,
+) -> [StyleProperty<'a, u32>; 10] {
+    let line_height = line_height.unwrap_or(match style.height {
         Some(multiple) => LineHeight::FontSizeRelative(to_f32(multiple)),
         None => LineHeight::NORMAL,
-    };
+    });
     let font_style = match style.font_style {
         FontStyle::Normal => parley::FontStyle::Normal,
         FontStyle::Italic => parley::FontStyle::Italic,
@@ -1866,8 +1924,89 @@ fn properties<'a>(
         StyleProperty::LetterSpacing(to_f32(style.letter_spacing)),
         StyleProperty::WordSpacing(to_f32(style.word_spacing)),
         StyleProperty::LineHeight(line_height),
+        StyleProperty::FontFeatures(parley::FontFeatures::List(Cow::Borrowed(&settings.features))),
+        StyleProperty::FontVariations(parley::FontVariations::List(Cow::Borrowed(&settings.variations))),
         StyleProperty::Brush(brush),
     ]
+}
+
+/// The ascent and descent of the font `style` shapes with, measured on a
+/// shaped digit. Without fonts, Noto-like proportions of the font size.
+fn font_extents(fonts: &mut FontCollection, style: &ResolvedStyle, chain: FamilyChain<'_>) -> (f64, f64) {
+    let families = family_list(style, chain);
+    let settings = FontSettings::new(style);
+    let mut layout: Layout<u32> = Layout::new();
+    {
+        let mut builder = fonts
+            .layout_cx
+            .ranged_builder(&mut fonts.font_cx, "0", 1.0, false);
+        for property in properties(style, &families, &settings, 0, None) {
+            builder.push_default(property);
+        }
+        builder.build_into(&mut layout, "0");
+    }
+    layout.break_all_lines(None);
+    let found = layout.lines().next().and_then(|line| {
+        line.items().find_map(|item| match item {
+            PositionedLayoutItem::GlyphRun(run) => {
+                let m = run.run().font_metrics();
+                Some((to_f64(m.ascent), to_f64(m.descent)))
+            }
+            PositionedLayoutItem::InlineBox(_) => None,
+        })
+    });
+    found.unwrap_or((style.font_size * 0.8, style.font_size * 0.2))
+}
+
+/// A strut resolved against the paragraph's root style.
+struct ResolvedStrut {
+    /// The root style parley lays out with.
+    style: ResolvedStyle,
+    line_height: LineHeight,
+    force: bool,
+}
+
+/// Fills the strut's unset fields from `root` and works out its line
+/// height: `height * size` (or the font's ascent plus descent) plus
+/// `leading * size`. `scale` is the paragraph's text scale factor.
+fn resolve_strut(
+    fonts: &mut FontCollection,
+    strut: &StrutStyle,
+    root: &ResolvedStyle,
+    scale: f64,
+    chain: FamilyChain<'_>,
+) -> ResolvedStrut {
+    let mut style = root.clone();
+    if let Some(family) = &strut.font_family {
+        style.font_family = Some(family.clone());
+    }
+    if let Some(fallback) = &strut.font_family_fallback {
+        style.font_family_fallback.clone_from(fallback);
+    }
+    if let Some(size) = strut.font_size.filter(|s| s.is_finite() && *s > 0.0) {
+        style.font_size = size * scale;
+    }
+    if let Some(weight) = strut.font_weight {
+        style.font_weight = weight;
+    }
+    if let Some(font_style) = strut.font_style {
+        style.font_style = font_style;
+    }
+    let size = style.font_size;
+    let content = match strut.height.filter(|h| h.is_finite() && *h >= 0.0) {
+        Some(height) => height * size,
+        None => {
+            let (ascent, descent) = font_extents(fonts, &style, chain);
+            ascent + descent
+        }
+    };
+    let leading = strut.leading.filter(|l| l.is_finite()).map_or(0.0, |l| l.max(0.0) * size);
+    style.height = None;
+    ResolvedStrut {
+        style,
+        line_height: LineHeight::Absolute(to_f32(content + leading)),
+        force: strut.force_strut_height,
+    }
 }
 
 /// The bounds of a run whose pen positions span `min_x..max_x`, relative to

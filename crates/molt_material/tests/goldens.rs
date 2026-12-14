@@ -8,8 +8,9 @@ use molt_core::{Affine, CrossAxisAlignment, EdgeInsets, MainAxisSize, Size};
 use molt_harness::{assert_golden, render_scene_to_rgba};
 use molt_material::{
     AppBar, Badge, Card, Checkbox, Chip, CircularProgressIndicator, Divider, ElevatedButton, FilledButton,
-    FloatingActionButton, Icon, IconButton, Icons, LinearProgressIndicator, ListTile, MaterialApp, NavigationBar,
-    NavigationDestination, OutlinedButton, Radio, Scaffold, Slider, Switch, TextButton, ThemeData,
+    FloatingActionButton, Icon, IconButton, Icons, LinearProgressIndicator, ListTile, MaterialApp,
+    NavigationBar, NavigationDestination, OutlinedButton, Radio, Scaffold, Slider, Switch, TextButton,
+    ThemeData,
 };
 use molt_widgets::testing::WidgetTester;
 use molt_widgets::{Column, IntoWidget, Padding, Row, SizedBox, Text, Widget};
@@ -50,11 +51,21 @@ fn column(children: Vec<Widget>) -> Widget {
 
 fn buttons() -> Widget {
     let enabled = row(vec![
-        ElevatedButton::new(Text::new("Elevated")).on_pressed(|_| {}).into_widget(),
-        FilledButton::new(Text::new("Filled")).on_pressed(|_| {}).into_widget(),
-        FilledButton::tonal(Text::new("Tonal")).on_pressed(|_| {}).into_widget(),
-        OutlinedButton::new(Text::new("Outlined")).on_pressed(|_| {}).into_widget(),
-        TextButton::new(Text::new("Text")).on_pressed(|_| {}).into_widget(),
+        ElevatedButton::new(Text::new("Elevated"))
+            .on_pressed(|_| {})
+            .into_widget(),
+        FilledButton::new(Text::new("Filled"))
+            .on_pressed(|_| {})
+            .into_widget(),
+        FilledButton::tonal(Text::new("Tonal"))
+            .on_pressed(|_| {})
+            .into_widget(),
+        OutlinedButton::new(Text::new("Outlined"))
+            .on_pressed(|_| {})
+            .into_widget(),
+        TextButton::new(Text::new("Text"))
+            .on_pressed(|_| {})
+            .into_widget(),
     ]);
     let disabled = row(vec![
         ElevatedButton::new(Text::new("Elevated")).into_widget(),
@@ -64,15 +75,29 @@ fn buttons() -> Widget {
         TextButton::new(Text::new("Text")).into_widget(),
     ]);
     let with_icons = row(vec![
-        FilledButton::icon(Icon::new(Icons::add()), Text::new("Add")).on_pressed(|_| {}).into_widget(),
-        OutlinedButton::icon(Icon::new(Icons::edit()), Text::new("Edit")).on_pressed(|_| {}).into_widget(),
-        TextButton::icon(Icon::new(Icons::delete()), Text::new("Delete")).on_pressed(|_| {}).into_widget(),
+        FilledButton::icon(Icon::new(Icons::add()), Text::new("Add"))
+            .on_pressed(|_| {})
+            .into_widget(),
+        OutlinedButton::icon(Icon::new(Icons::edit()), Text::new("Edit"))
+            .on_pressed(|_| {})
+            .into_widget(),
+        TextButton::icon(Icon::new(Icons::delete()), Text::new("Delete"))
+            .on_pressed(|_| {})
+            .into_widget(),
     ]);
     let icon_buttons = row(vec![
-        IconButton::new(Icon::new(Icons::favorite())).on_pressed(|_| {}).into_widget(),
-        IconButton::filled(Icon::new(Icons::settings())).on_pressed(|_| {}).into_widget(),
-        IconButton::filled_tonal(Icon::new(Icons::search())).on_pressed(|_| {}).into_widget(),
-        IconButton::outlined(Icon::new(Icons::star())).on_pressed(|_| {}).into_widget(),
+        IconButton::new(Icon::new(Icons::favorite()))
+            .on_pressed(|_| {})
+            .into_widget(),
+        IconButton::filled(Icon::new(Icons::settings()))
+            .on_pressed(|_| {})
+            .into_widget(),
+        IconButton::filled_tonal(Icon::new(Icons::search()))
+            .on_pressed(|_| {})
+            .into_widget(),
+        IconButton::outlined(Icon::new(Icons::star()))
+            .on_pressed(|_| {})
+            .into_widget(),
         IconButton::new(Icon::new(Icons::favorite())).into_widget(),
         IconButton::filled(Icon::new(Icons::settings())).into_widget(),
         IconButton::outlined(Icon::new(Icons::star())).into_widget(),
@@ -109,7 +134,9 @@ fn selection() -> Widget {
             .into_widget(),
     ]);
     let progress = row(vec![
-        SizedBox::new(200.0, 4.0).child(LinearProgressIndicator::value(0.6)).into_widget(),
+        SizedBox::new(200.0, 4.0)
+            .child(LinearProgressIndicator::value(0.6))
+            .into_widget(),
         CircularProgressIndicator::value(0.7).into_widget(),
     ]);
     page(column(vec![checks, radios, switches, sliders, progress]))
@@ -122,8 +149,12 @@ fn scaffold() -> Widget {
                 .leading(IconButton::new(Icon::new(Icons::menu())).on_pressed(|_| {}))
                 .title(Text::new("Inbox"))
                 .actions([
-                    IconButton::new(Icon::new(Icons::search())).on_pressed(|_| {}).into_widget(),
-                    IconButton::new(Icon::new(Icons::more_vert())).on_pressed(|_| {}).into_widget(),
+                    IconButton::new(Icon::new(Icons::search()))
+                        .on_pressed(|_| {})
+                        .into_widget(),
+                    IconButton::new(Icon::new(Icons::more_vert()))
+                        .on_pressed(|_| {})
+                        .into_widget(),
                 ]),
         )
         .body(Padding::new(EdgeInsets::all(16.0)).child(Text::new("Nothing new today.")))
@@ -158,7 +189,9 @@ fn card_list() -> Widget {
     );
     let chips = row(vec![
         Chip::new(Text::new("Chip")).into_widget(),
-        Chip::new(Text::new("Starred")).avatar(Icon::new(Icons::star())).into_widget(),
+        Chip::new(Text::new("Starred"))
+            .avatar(Icon::new(Icons::star()))
+            .into_widget(),
         Chip::new(Text::new("Remove")).on_deleted(|_| {}).into_widget(),
     ]);
     let cards = row(vec![
@@ -170,9 +203,15 @@ fn card_list() -> Widget {
 
 fn fab_navigation() -> Widget {
     let fabs = row(vec![
-        FloatingActionButton::small(Icon::new(Icons::add())).on_pressed(|_| {}).into_widget(),
-        FloatingActionButton::new(Icon::new(Icons::add())).on_pressed(|_| {}).into_widget(),
-        FloatingActionButton::large(Icon::new(Icons::add())).on_pressed(|_| {}).into_widget(),
+        FloatingActionButton::small(Icon::new(Icons::add()))
+            .on_pressed(|_| {})
+            .into_widget(),
+        FloatingActionButton::new(Icon::new(Icons::add()))
+            .on_pressed(|_| {})
+            .into_widget(),
+        FloatingActionButton::large(Icon::new(Icons::add()))
+            .on_pressed(|_| {})
+            .into_widget(),
         FloatingActionButton::extended(Some(Icon::new(Icons::edit()).into_widget()), Text::new("Compose"))
             .on_pressed(|_| {})
             .into_widget(),
@@ -207,8 +246,43 @@ macro_rules! golden_pair {
     };
 }
 
-golden_pair!(button_gallery_light, button_gallery_dark, "buttons", 640, 260, buttons());
-golden_pair!(selection_controls_light, selection_controls_dark, "selection", 480, 300, selection());
-golden_pair!(scaffold_app_bar_light, scaffold_app_bar_dark, "scaffold", 360, 400, scaffold());
-golden_pair!(card_list_tiles_light, card_list_tiles_dark, "card_list", 400, 380, card_list());
-golden_pair!(fab_navigation_bar_light, fab_navigation_bar_dark, "fab_navigation", 420, 260, fab_navigation());
+golden_pair!(
+    button_gallery_light,
+    button_gallery_dark,
+    "buttons",
+    640,
+    260,
+    buttons()
+);
+golden_pair!(
+    selection_controls_light,
+    selection_controls_dark,
+    "selection",
+    480,
+    300,
+    selection()
+);
+golden_pair!(
+    scaffold_app_bar_light,
+    scaffold_app_bar_dark,
+    "scaffold",
+    360,
+    400,
+    scaffold()
+);
+golden_pair!(
+    card_list_tiles_light,
+    card_list_tiles_dark,
+    "card_list",
+    400,
+    380,
+    card_list()
+);
+golden_pair!(
+    fab_navigation_bar_light,
+    fab_navigation_bar_dark,
+    "fab_navigation",
+    420,
+    260,
+    fab_navigation()
+);

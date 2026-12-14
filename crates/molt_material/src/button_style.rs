@@ -233,7 +233,10 @@ mod tests {
         let s = ButtonStyle::new().with_elevation(WidgetStateProperty::resolve_with(|s| {
             if s.is_pressed() { 8.0 } else { 1.0 }
         }));
-        assert_eq!(s.resolve(WidgetStates::NONE.with(WidgetState::Pressed)).elevation, 8.0);
+        assert_eq!(
+            s.resolve(WidgetStates::NONE.with(WidgetState::Pressed)).elevation,
+            8.0
+        );
         assert_eq!(s.resolve(WidgetStates::NONE).elevation, 1.0);
     }
 }

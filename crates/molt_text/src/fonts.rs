@@ -35,6 +35,9 @@ pub struct FontCollection {
     /// Blobs handed out so far, by parley blob id and face index.
     blobs: HashMap<(u64, u32), FontBlob>,
     default_family: Option<String>,
+    /// Families tried, in order, after a style's own families and the
+    /// default family.
+    fallback_families: Vec<String>,
 }
 
 impl FontCollection {
@@ -58,6 +61,7 @@ impl FontCollection {
             sources: HashMap::new(),
             blobs: HashMap::new(),
             default_family: None,
+            fallback_families: Vec::new(),
         }
     }
 
@@ -105,6 +109,24 @@ impl FontCollection {
     /// The family used where a style names none.
     pub fn default_family(&self) -> Option<&str> {
         self.default_family.as_deref()
+    }
+
+    /// Sets the families tried, in order, for characters that a style's
+    /// family, its own fallback list and the default family all lack,
+    /// before any other registered font. Names of families that are not
+    /// registered are skipped at layout.
+    ///
+    /// parley picks the font per character from the ordered family list
+    /// it is given, so this is an ordered chain: the first family in it
+    /// that has a glyph for a character shapes it.
+    pub fn set_fallback_families<S: Into<String>>(&mut self, families: impl IntoIterator<Item = S>) {
+        self.fallback_families = families.into_iter().map(Into::into).collect();
+        self.generation += 1;
+    }
+
+    /// The fallback families, in order.
+    pub fn fallback_families(&self) -> &[String] {
+        &self.fallback_families
     }
 
     /// Identity and generation, used by paragraphs to know whether they must

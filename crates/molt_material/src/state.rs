@@ -207,13 +207,12 @@ mod tests {
 
     #[test]
     fn set_operations() {
-        let s = WidgetStates::NONE.with(WidgetState::Hovered).with(WidgetState::Pressed);
+        let s = WidgetStates::NONE
+            .with(WidgetState::Hovered)
+            .with(WidgetState::Pressed);
         assert!(s.is_hovered() && s.is_pressed() && !s.is_focused());
         assert!(!s.without(WidgetState::Hovered).is_hovered());
-        assert_eq!(
-            WidgetStates::of([WidgetState::Hovered, WidgetState::Pressed]),
-            s
-        );
+        assert_eq!(WidgetStates::of([WidgetState::Hovered, WidgetState::Pressed]), s);
         assert!(WidgetStates::NONE.is_empty());
     }
 

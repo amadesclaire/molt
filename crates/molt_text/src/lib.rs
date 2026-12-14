@@ -50,12 +50,18 @@ pub use molt_core::TextDirection;
 pub use paragraph::{LineMetrics, Paragraph, PositionedGlyphRun, TextAffinity, TextBox, TextPosition};
 pub use render_editable::{
     CARET_GAP, DEFAULT_OBSCURING_CHARACTER, DEFAULT_SELECTION_COLOR, EditableConfig, RenderEditable,
-    RenderEditableChange,
+    RenderEditableChange, TextSelectionPoint,
 };
-pub use render_paragraph::{ELLIPSIS, ParagraphConfig, RenderParagraph, RenderParagraphChange, TextOverflow};
-pub use span::TextSpan;
+pub use render_paragraph::{
+    ELLIPSIS, ParagraphConfig, ParagraphLayoutOptions, RenderParagraph, RenderParagraphChange, TextOverflow,
+};
+pub use span::{
+    PLACEHOLDER_CHAR, PlaceholderAlignment, PlaceholderDimensions, PlaceholderSpan, TextSpan,
+};
 pub use style::{
-    FontStyle, FontWeight, ParagraphStyle, TextAlign, TextDecoration, TextDecorationStyle, TextStyle,
+    FontFeature, FontStyle, FontVariation, FontWeight, ParagraphStyle, Shadow, StrutStyle, TextAlign,
+    TextDecoration, TextDecorationStyle, TextHeightBehavior, TextLeadingDistribution, TextStyle,
+    TextStyleApply, TextWidthBasis,
 };
 pub use undo::{UNDO_THROTTLE, UndoHistory};
 
@@ -69,3 +75,5 @@ mod render_editable_tests;
 mod render_tests;
 #[cfg(all(test, feature = "test-fonts"))]
 mod tests;
+#[cfg(all(test, feature = "test-fonts"))]
+mod explore_tests;

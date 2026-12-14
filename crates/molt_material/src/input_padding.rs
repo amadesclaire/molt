@@ -41,7 +41,11 @@ impl RenderObject for RenderInputPadding {
 
     fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
         let size = ctx.size();
-        if !(position.dx >= 0.0 && position.dy >= 0.0 && position.dx < size.width && position.dy < size.height) {
+        if !(position.dx >= 0.0
+            && position.dy >= 0.0
+            && position.dx < size.width
+            && position.dy < size.height)
+        {
             return false;
         }
         let Some(child) = ctx.children().next() else {
@@ -80,14 +84,20 @@ impl RenderObject for RenderInputPadding {
     }
 
     fn compute_dry_layout(&self, ctx: &mut IntrinsicCtx<'_>, constraints: BoxConstraints) -> Size {
-        let child = ctx.child().map_or(Size::ZERO, |c| ctx.child_dry_layout(c, constraints));
+        let child = ctx
+            .child()
+            .map_or(Size::ZERO, |c| ctx.child_dry_layout(c, constraints));
         constraints.constrain(Size::new(
             child.width.max(self.min_size.width),
             child.height.max(self.min_size.height),
         ))
     }
 
-    fn compute_distance_to_actual_baseline(&self, ctx: &BaselineCtx<'_>, baseline: TextBaseline) -> Option<f64> {
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
         let child = ctx.child()?;
         Some(ctx.child_baseline(child, baseline)? + ctx.child_offset(child).dy)
     }
@@ -120,7 +130,9 @@ impl RenderObjectWidget for InputPadding {
     type Render = RenderInputPadding;
 
     fn create_render_object(&self, _cx: &mut BuildCx<'_>) -> RenderInputPadding {
-        RenderInputPadding { min_size: self.min_size }
+        RenderInputPadding {
+            min_size: self.min_size,
+        }
     }
 
     fn update_render_object(&self, _cx: &mut BuildCx<'_>, render: &mut RenderMut<'_, RenderInputPadding>) {

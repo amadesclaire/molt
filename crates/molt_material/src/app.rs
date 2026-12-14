@@ -4,7 +4,9 @@
 use std::rc::Rc;
 
 use molt_core::TextDirection;
-use molt_widgets::{BuildCx, DefaultKeyboardActions, DefaultTextStyle, Directionality, IntoWidget, StatelessWidget, Widget};
+use molt_widgets::{
+    BuildCx, DefaultKeyboardActions, DefaultTextStyle, Directionality, IntoWidget, StatelessWidget, Widget,
+};
 
 use crate::color_scheme::Brightness;
 use crate::theme::{AnimatedTheme, ThemeData};

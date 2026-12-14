@@ -120,8 +120,14 @@ impl FloatingActionButton {
     pub fn effective_style(&self, theme: &ThemeData) -> ButtonStyle {
         let t = &theme.floating_action_button_theme;
         let s = &theme.color_scheme;
-        let background = self.background_color.or(t.background_color).unwrap_or(s.primary_container);
-        let foreground = self.foreground_color.or(t.foreground_color).unwrap_or(s.on_primary_container);
+        let background = self
+            .background_color
+            .or(t.background_color)
+            .unwrap_or(s.primary_container);
+        let foreground = self
+            .foreground_color
+            .or(t.foreground_color)
+            .unwrap_or(s.on_primary_container);
         let rest = self.elevation.or(t.elevation).unwrap_or(6.0);
         let hover = t.hover_elevation.unwrap_or(8.0);
         let focus = t.focus_elevation.unwrap_or(6.0);

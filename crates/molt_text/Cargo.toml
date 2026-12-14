@@ -13,6 +13,7 @@ workspace = true
 [features]
 default = ["test-fonts"]
 # Bundles Noto Sans Regular and Bold (SIL OFL 1.1, see assets/fonts/OFL.txt)
+# and Noto Sans Hebrew Regular (SIL OFL 1.1, assets/fonts/OFL-NotoSansHebrew.txt)
 # as `molt_text::test_fonts`, for deterministic tests and goldens.
 test-fonts = []
 

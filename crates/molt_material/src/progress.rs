@@ -8,7 +8,8 @@ use molt_animation::{AnimationController, Cubic, Curve, Interval, curves};
 use molt_core::{BoxConstraints, Color, Offset, Rect, Size, TextDirection};
 use molt_paint::{Canvas, Paint, StrokeCap};
 use molt_widgets::{
-    BuildCx, ConstrainedBox, CustomPaint, CustomPainter, Directionality, IntoWidget, State, StatefulWidget, Widget,
+    BuildCx, ConstrainedBox, CustomPaint, CustomPainter, Directionality, IntoWidget, State, StatefulWidget,
+    Widget,
 };
 
 use crate::theme::Theme;
@@ -170,9 +171,14 @@ impl State<LinearProgressIndicator> for ProgressIndicatorState {
                 .unwrap_or(scheme.secondary_container),
             rtl,
         };
-        ConstrainedBox::new(BoxConstraints::new(f64::INFINITY, f64::INFINITY, height, f64::INFINITY))
-            .child(CustomPaint::new(painter))
-            .into_widget()
+        ConstrainedBox::new(BoxConstraints::new(
+            f64::INFINITY,
+            f64::INFINITY,
+            height,
+            f64::INFINITY,
+        ))
+        .child(CustomPaint::new(painter))
+        .into_widget()
     }
 }
 
@@ -197,11 +203,14 @@ impl LinearProgressPainter {
     pub fn indeterminate_bars(t: f64, width: f64) -> [(f64, f64); 2] {
         let ms = |v: f64| v / 1800.0;
         let line1_head = Interval::with_curve(0.0, ms(750.0), Cubic::new(0.2, 0.0, 0.8, 1.0)).transform(t);
-        let line1_tail = Interval::with_curve(ms(333.0), ms(333.0 + 750.0), Cubic::new(0.4, 0.0, 1.0, 1.0)).transform(t);
+        let line1_tail =
+            Interval::with_curve(ms(333.0), ms(333.0 + 750.0), Cubic::new(0.4, 0.0, 1.0, 1.0)).transform(t);
         let line2_head =
-            Interval::with_curve(ms(1000.0), ms(1000.0 + 567.0), Cubic::new(0.0, 0.0, 0.65, 1.0)).transform(t);
+            Interval::with_curve(ms(1000.0), ms(1000.0 + 567.0), Cubic::new(0.0, 0.0, 0.65, 1.0))
+                .transform(t);
         let line2_tail =
-            Interval::with_curve(ms(1267.0), ms(1267.0 + 533.0), Cubic::new(0.10, 0.0, 0.45, 1.0)).transform(t);
+            Interval::with_curve(ms(1267.0), ms(1267.0 + 533.0), Cubic::new(0.10, 0.0, 0.45, 1.0))
+                .transform(t);
         [
             (width * line1_tail, width * (line1_head - line1_tail)),
             (width * line2_tail, width * (line2_head - line2_tail)),
@@ -211,13 +220,19 @@ impl LinearProgressPainter {
 
 impl CustomPainter for LinearProgressPainter {
     fn paint(&self, canvas: &mut Canvas, size: Size) {
-        canvas.draw_rect(Rect::from_origin_size(Offset::ZERO, size), &Paint::fill(self.background_color));
+        canvas.draw_rect(
+            Rect::from_origin_size(Offset::ZERO, size),
+            &Paint::fill(self.background_color),
+        );
         let mut bar = |x: f64, w: f64| {
             if w <= 0.0 {
                 return;
             }
             let left = if self.rtl { size.width - x - w } else { x };
-            canvas.draw_rect(Rect::from_ltwh(left, 0.0, w, size.height), &Paint::fill(self.color));
+            canvas.draw_rect(
+                Rect::from_ltwh(left, 0.0, w, size.height),
+                &Paint::fill(self.color),
+            );
         };
         match self.value {
             Some(v) => bar(0.0, v.clamp(0.0, 1.0) * size.width),
@@ -370,12 +385,11 @@ impl CustomPainter for CircularProgressPainter {
         if let Some(bg) = self.background_color {
             canvas.draw_arc(rect, 0.0, 2.0 * PI, false, &Paint::stroke(bg, self.stroke_width));
         }
-        let (start, sweep, cap) = match self.value {
-            Some(v) => (-PI / 2.0, v.clamp(0.0, 1.0) * 2.0 * PI, StrokeCap::Butt),
-            None => {
-                let (start, sweep) = Self::indeterminate_arc(self.animation);
-                (start, sweep, StrokeCap::Square)
-            }
+        let (start, sweep, cap) = if let Some(v) = self.value {
+            (-PI / 2.0, v.clamp(0.0, 1.0) * 2.0 * PI, StrokeCap::Butt)
+        } else {
+            let (start, sweep) = Self::indeterminate_arc(self.animation);
+            (start, sweep, StrokeCap::Square)
         };
         if sweep > 0.0 {
             canvas.draw_arc(

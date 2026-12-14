@@ -79,6 +79,8 @@ pub struct BuildOwner {
     pub(crate) scroll: crate::scrollable::ScrollRegistry,
     /// Semantics action callbacks by element.
     pub(crate) semantics_handlers: HashMap<ElementId, crate::semantics::SemanticsHandlers>,
+    /// Post-build callbacks and after-layout hooks.
+    pub(crate) hooks: crate::hooks::FrameHooks,
 }
 
 /// How many build and layout rounds one [`BuildOwner::pump`] runs at most
@@ -126,6 +128,7 @@ impl BuildOwner {
             focus: crate::focus::FocusManager::default(),
             scroll: crate::scrollable::ScrollRegistry::default(),
             semantics_handlers: HashMap::new(),
+            hooks: crate::hooks::FrameHooks::default(),
         }
     }
 
@@ -351,6 +354,7 @@ impl BuildOwner {
             let mut work = self.apply_scroll_dimensions();
             work |= self.fulfil_sliver_requests();
             work |= self.fulfil_layout_builder_requests();
+            work |= self.run_after_layout_hooks();
             self.dispatch_scroll_notifications();
             work |= self.needs_build();
             if !work {
@@ -430,6 +434,7 @@ impl BuildOwner {
         // Focus changes made during the build (attachments, autofocus,
         // removals) notify their widgets, which may need another pass.
         for _ in 0..4 {
+            self.run_post_build_callbacks();
             self.apply_focus_changes();
             if !self.needs_build() {
                 break;

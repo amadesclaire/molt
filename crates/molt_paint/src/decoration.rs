@@ -5,9 +5,9 @@
 //! `_BoxDecorationPainter` and `Border.paint`. Painting only uses the
 //! existing [`Canvas`] operations.
 
-use molt_core::{BorderRadius, Color, EdgeInsets, Offset, RRect, Radius, Rect, Size};
+use molt_core::{BorderRadius, Color, EdgeInsets, Offset, RRect, Radius, Rect, Size, TextDirection};
 
-use crate::{BlendMode, Canvas, GradientSpec, Paint, Path, PathEl};
+use crate::{BlendMode, Canvas, DecorationImage, GradientSpec, Paint, Path, PathEl};
 
 /// Whether a border side is drawn.
 ///
@@ -502,8 +502,7 @@ impl Default for BoxShadow {
 
 /// How to paint a box: background color, border, rounded corners, shadows.
 ///
-/// Mirrors Flutter's `BoxDecoration`, without images so far. A
-/// `border_radius` only applies to [`BoxShape::Rectangle`]. Flutter asserts
+/// Mirrors Flutter's `BoxDecoration`. A `border_radius` only applies to [`BoxShape::Rectangle`]. Flutter asserts
 /// that a circle has none. Here it is ignored.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoxDecoration {
@@ -527,6 +526,9 @@ pub struct BoxDecoration {
     pub box_shadow: Vec<BoxShadow>,
     /// Rectangle or circle.
     pub shape: BoxShape,
+    /// An image painted over the background color or gradient and under
+    /// the border, clipped to the shape.
+    pub image: Option<DecorationImage>,
 }
 
 impl BoxDecoration {
@@ -540,6 +542,7 @@ impl BoxDecoration {
             border_radius: None,
             box_shadow: Vec::new(),
             shape: BoxShape::Rectangle,
+            image: None,
         }
     }
 
@@ -591,6 +594,12 @@ impl BoxDecoration {
         self
     }
 
+    /// Returns a copy with a background image.
+    pub fn with_image(mut self, image: DecorationImage) -> Self {
+        self.image = Some(image);
+        self
+    }
+
     /// Interpolates two decorations, Flutter's `BoxDecoration.lerp`.
     ///
     /// - Both missing gives `None`.
@@ -613,6 +622,8 @@ impl BoxDecoration {
     ///   - `background_blend_mode`: switches at `t = 0.5` like the shape.
     ///     Flutter drops it (the result has none); switching keeps the
     ///     ends of an animation looking like the ends.
+    ///   - `image`: switches at `t = 0.5`, as in Flutter. Images are not
+    ///     cross-faded.
     pub fn lerp(a: Option<&Self>, b: Option<&Self>, t: f64) -> Option<Self> {
         let (a, b) = match (a, b) {
             (None, None) => return None,
@@ -644,10 +655,10 @@ impl BoxDecoration {
             (Some(a), None) => Some(a * (1.0 - t)),
             (Some(a), Some(b)) => Some(BorderRadius::lerp(a, b, t)),
         };
-        let (shape, background_blend_mode) = if t < 0.5 {
-            (a.shape, a.background_blend_mode)
+        let (shape, background_blend_mode, image) = if t < 0.5 {
+            (a.shape, a.background_blend_mode, &a.image)
         } else {
-            (b.shape, b.background_blend_mode)
+            (b.shape, b.background_blend_mode, &b.image)
         };
         Some(Self {
             color,
@@ -657,6 +668,7 @@ impl BoxDecoration {
             border_radius,
             box_shadow: BoxShadow::lerp_list(&a.box_shadow, &b.box_shadow, t),
             shape,
+            image: image.clone(),
         })
     }
 
@@ -666,7 +678,8 @@ impl BoxDecoration {
     /// The color and every gradient color have their alpha multiplied by
     /// `factor` (clamped to `0.0..=1.0`), the border is
     /// [`Border::scale`]d, the corner radii are multiplied by `factor` and
-    /// every shadow is [`BoxShadow::scale`]d. The shape and blend mode stay.
+    /// every shadow is [`BoxShadow::scale`]d. The shape, blend mode and
+    /// image stay.
     pub fn scale(&self, factor: f64) -> Self {
         Self {
             color: self.color.map(|c| c.scale_alpha_clamped(lerp_t(factor))),
@@ -676,6 +689,7 @@ impl BoxDecoration {
             border_radius: self.border_radius.map(|r| r * factor),
             box_shadow: self.box_shadow.iter().map(|s| s.scale(factor)).collect(),
             shape: self.shape,
+            image: self.image.clone(),
         }
     }
 
@@ -688,7 +702,7 @@ impl BoxDecoration {
     /// Paints the decoration to fill `rect`.
     ///
     /// Ported from Flutter's `_BoxDecorationPainter.paint`: shadows first,
-    /// then the background, then the border. Each shadow and the background
+    /// then the background, then the image, then the border. Each shadow and the background
     /// are drawn in the decoration's shape: a rectangle, a rounded rectangle
     /// when there is a non-zero `border_radius`, or a circle centered in the
     /// rectangle whose diameter is its shorter side.
@@ -723,15 +737,36 @@ impl BoxDecoration {
     /// A side with [`BorderStyle::None`] or zero width paints nothing and
     /// counts as zero width when the other sides are mitered against it.
     pub fn paint(&self, canvas: &mut Canvas, rect: Rect) {
+        self.paint_with_direction(canvas, rect, None);
+    }
+
+    /// Like [`paint`](Self::paint), with the text direction a
+    /// [`DecorationImage::match_text_direction`] image needs: Flutter's
+    /// `BoxPainter.paint` with an `ImageConfiguration`.
+    pub fn paint_with_direction(&self, canvas: &mut Canvas, rect: Rect, text_direction: Option<TextDirection>) {
         for shadow in &self.box_shadow {
             self.paint_box(canvas, shadow.bounds(rect), &shadow.to_paint());
         }
         if let Some(paint) = self.background_paint(rect) {
             self.paint_box(canvas, rect, &paint);
         }
+        self.paint_image(canvas, rect, text_direction);
         if let Some(border) = &self.border {
             border.paint(canvas, rect, self.shape, self.effective_radius());
         }
+    }
+
+    /// Flutter's `_paintBackgroundImage`: the image clipped to a circle or
+    /// a rounded rectangle, unclipped in a plain rectangle.
+    fn paint_image(&self, canvas: &mut Canvas, rect: Rect, text_direction: Option<TextDirection>) {
+        let Some(image) = &self.image else {
+            return;
+        };
+        let clip = match (self.shape, self.effective_radius()) {
+            (BoxShape::Rectangle, None) => None,
+            _ => Some(self.clip_path(rect)),
+        };
+        image.paint(canvas, rect, clip.as_ref(), text_direction);
     }
 
     /// Whether `position`, in the box's local coordinates, hits the

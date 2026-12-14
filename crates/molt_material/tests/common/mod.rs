@@ -85,7 +85,8 @@ fn map_rect(t: Affine, r: Rect) -> Rect {
 
 fn map_rrect(t: Affine, r: RRect) -> RRect {
     let [a, _, _, d, _, _] = t.coeffs();
-    let scale = |radius: molt_core::Radius| molt_core::Radius::elliptical(radius.x * a.abs(), radius.y * d.abs());
+    let scale =
+        |radius: molt_core::Radius| molt_core::Radius::elliptical(radius.x * a.abs(), radius.y * d.abs());
     RRect {
         rect: map_rect(t, r.rect),
         top_left: scale(r.top_left),
@@ -115,8 +116,26 @@ fn walk(list: &DisplayList, base: Affine, out: &mut Vec<Drawn>) {
                     stack.push(base);
                 }
             }
-            DrawOp::Transform(m) => t = t * *m,
+            DrawOp::Transform(m) => t *= *m,
             DrawOp::DrawRect { rect, paint } => out.push(Drawn::Rect(map_rect(t, *rect), paint.clone())),
+            // A blurred fill is a layer of a shape shadow (see
+            // `molt_material::paint_shape_shadow`): reported as a shadow
+            // whose elevation is four times the blur sigma, so the ambient
+            // layer reads as the elevation itself.
+            DrawOp::DrawRRect { rrect, paint } if paint.mask_blur_sigma.is_some() => {
+                out.push(Drawn::Shadow(
+                    map_rect(t, rrect.rect),
+                    paint.color,
+                    4.0 * paint.mask_blur_sigma.unwrap_or(0.0),
+                ));
+            }
+            DrawOp::DrawOval { rect, paint } if paint.mask_blur_sigma.is_some() => {
+                out.push(Drawn::Shadow(
+                    map_rect(t, *rect),
+                    paint.color,
+                    4.0 * paint.mask_blur_sigma.unwrap_or(0.0),
+                ));
+            }
             DrawOp::DrawRRect { rrect, paint } => out.push(Drawn::RRect(map_rrect(t, *rrect), paint.clone())),
             DrawOp::DrawOval { rect, paint } => out.push(Drawn::Oval(map_rect(t, *rect), paint.clone())),
             DrawOp::DrawPath { path, paint } => {
@@ -124,7 +143,11 @@ fn walk(list: &DisplayList, base: Affine, out: &mut Vec<Drawn>) {
                 out.push(Drawn::Path(p.bounds(), p, paint.clone()));
             }
             DrawOp::DrawLine { p1, p2, paint } => {
-                out.push(Drawn::Line(t.transform_point(*p1), t.transform_point(*p2), paint.clone()));
+                out.push(Drawn::Line(
+                    t.transform_point(*p1),
+                    t.transform_point(*p2),
+                    paint.clone(),
+                ));
             }
             DrawOp::DrawArc {
                 rect,
@@ -139,7 +162,10 @@ fn walk(list: &DisplayList, base: Affine, out: &mut Vec<Drawn>) {
                 paint: paint.clone(),
             }),
             DrawOp::DrawShadow {
-                path, color, elevation, ..
+                path,
+                color,
+                elevation,
+                ..
             } => out.push(Drawn::Shadow(path.transform(&t).bounds(), *color, *elevation)),
             DrawOp::DrawGlyphRun { origin, paint, .. } => {
                 out.push(Drawn::Glyphs(t.transform_point(*origin), paint.color));
@@ -175,19 +201,20 @@ pub fn same_color(a: Color, b: Color) -> bool {
 
 /// Ops whose color matches `color` to 8 bits.
 pub fn with_color(ops: &[Drawn], color: Color) -> Vec<Drawn> {
-    ops.iter().filter(|d| same_color(d.color(), color)).cloned().collect()
+    ops.iter()
+        .filter(|d| same_color(d.color(), color))
+        .cloned()
+        .collect()
 }
 
 /// The width of `text` laid out in `style` by the bundled fonts, found by
 /// pumping a bare `Text`.
 pub fn text_width(style: molt_text::TextStyle, text: &str) -> f64 {
     let mut t = WidgetTester::new();
-    t.pump_widget(
-        molt_widgets::Directionality::new(
-            molt_core::TextDirection::Ltr,
-            Align::new(molt_core::Alignment::TOP_LEFT).child(molt_widgets::Text::new(text).style(style)),
-        ),
-    )
+    t.pump_widget(molt_widgets::Directionality::new(
+        molt_core::TextDirection::Ltr,
+        Align::new(molt_core::Alignment::TOP_LEFT).child(molt_widgets::Text::new(text).style(style)),
+    ))
     .unwrap();
     let e = t.find_by_type::<molt_widgets::RichText>()[0];
     t.size(e).unwrap().width

@@ -8,7 +8,9 @@ use std::rc::Rc;
 
 use molt_core::{Affine, Color, Offset, RRect, Radius, Rect, Size, TextDirection};
 use molt_paint::{Canvas, Paint, Path, StrokeCap, StrokeJoin};
-use molt_widgets::{BuildCx, CustomPaint, CustomPainter, Directionality, IntoWidget, SizedBox, StatelessWidget, Widget};
+use molt_widgets::{
+    BuildCx, CustomPaint, CustomPainter, Directionality, IntoWidget, SizedBox, StatelessWidget, Widget,
+};
 
 use crate::icon_theme::IconTheme;
 
@@ -232,7 +234,10 @@ impl Icons {
     pub fn home() -> IconData {
         let mut path = polyline(&[(3.5, 11.5), (12.0, 4.0), (20.5, 11.5)]);
         add_polyline(&mut path, &[(6.0, 9.5), (6.0, 20.0), (18.0, 20.0), (18.0, 9.5)]);
-        add_polyline(&mut path, &[(10.0, 20.0), (10.0, 14.0), (14.0, 14.0), (14.0, 20.0)]);
+        add_polyline(
+            &mut path,
+            &[(10.0, 20.0), (10.0, 14.0), (14.0, 14.0), (14.0, 20.0)],
+        );
         IconData::stroked(path, 2.0)
     }
 
@@ -376,8 +381,8 @@ pub struct IconPainter {
 
 impl CustomPainter for IconPainter {
     fn paint(&self, canvas: &mut Canvas, size: Size) {
-        let side = size.shortest_side();
-        let rect = Rect::from_center(size.center(), side, side);
+        let extent = size.shortest_side();
+        let rect = Rect::from_center(size.center(), extent, extent);
         self.icon.paint(canvas, rect, self.color, self.mirror);
     }
 
@@ -433,7 +438,8 @@ impl StatelessWidget for Icon {
             Some(color) => color,
             None => theme.effective_color(),
         };
-        let mirror = self.icon.match_text_direction && Directionality::maybe_of(cx) == Some(TextDirection::Rtl);
+        let mirror =
+            self.icon.match_text_direction && Directionality::maybe_of(cx) == Some(TextDirection::Rtl);
         SizedBox::new(size, size)
             .child(CustomPaint::new(IconPainter {
                 icon: Rc::clone(&self.icon),
@@ -485,7 +491,10 @@ mod tests {
                 if !path.is_empty() {
                     let b = path.bounds();
                     assert!(
-                        b.left >= bounds.left && b.top >= bounds.top && b.right <= bounds.right && b.bottom <= bounds.bottom,
+                        b.left >= bounds.left
+                            && b.top >= bounds.top
+                            && b.right <= bounds.right
+                            && b.bottom <= bounds.bottom,
                         "{b:?}"
                     );
                 }

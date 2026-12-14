@@ -208,6 +208,7 @@ impl ColorScheme {
     /// example primary is tone 40 in light and 80 in dark). The newer
     /// `DynamicScheme` contrast adjustments Flutter applies on top of the
     /// tones are not ported, so a few roles can differ by a tone step.
+    #[allow(clippy::too_many_lines, reason = "one table of defaults or one widget tree")]
     pub fn from_seed(seed: Color, brightness: Brightness) -> Self {
         let hct = Hct::from_color(seed);
         let primary = TonalPalette::new(hct.hue, 36.0);
@@ -224,7 +225,8 @@ impl ColorScheme {
         let e = |t| error.tone(t);
         let fixed = |pal: &dyn Fn(f64) -> Color| (pal(90.0), pal(80.0), pal(10.0), pal(30.0));
         let (primary_fixed, primary_fixed_dim, on_primary_fixed, on_primary_fixed_variant) = fixed(&p);
-        let (secondary_fixed, secondary_fixed_dim, on_secondary_fixed, on_secondary_fixed_variant) = fixed(&s);
+        let (secondary_fixed, secondary_fixed_dim, on_secondary_fixed, on_secondary_fixed_variant) =
+            fixed(&s);
         let (tertiary_fixed, tertiary_fixed_dim, on_tertiary_fixed, on_tertiary_fixed_variant) = fixed(&t3);
         match brightness {
             Brightness::Light => Self {
@@ -417,7 +419,10 @@ mod tests {
         ] {
             for brightness in [Brightness::Light, Brightness::Dark] {
                 let s = ColorScheme::from_seed(seed, brightness);
-                assert!(contrast_ratio(s.on_primary, s.primary) >= 4.5, "{seed:?} {brightness:?}");
+                assert!(
+                    contrast_ratio(s.on_primary, s.primary) >= 4.5,
+                    "{seed:?} {brightness:?}"
+                );
                 assert!(contrast_ratio(s.on_surface, s.surface) >= 4.5);
                 assert!(contrast_ratio(s.on_primary_container, s.primary_container) >= 4.5);
                 assert!(contrast_ratio(s.on_secondary_container, s.secondary_container) >= 4.5);

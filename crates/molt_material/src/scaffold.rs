@@ -52,7 +52,12 @@ impl MultiChildLayoutDelegate for ScaffoldLayout {
             cx.position_child("bottom_navigation_bar", Offset::new(0.0, content_bottom));
         }
         if cx.has_child("body") {
-            let c = BoxConstraints::new(size.width, size.width, 0.0, (content_bottom - content_top).max(0.0));
+            let c = BoxConstraints::new(
+                size.width,
+                size.width,
+                0.0,
+                (content_bottom - content_top).max(0.0),
+            );
             cx.layout_child("body", c);
             cx.position_child("body", Offset::new(0.0, content_top));
         }

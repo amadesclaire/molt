@@ -6,15 +6,16 @@ use molt_animation::{AnimationController, Curve, curves};
 use molt_core::{Color, Offset, RRect, Radius, Rect, Size};
 use molt_paint::{Canvas, Paint};
 use molt_widgets::{
-    BuildCx, Callback, CustomPainter, EventCx, FocusHandle, IntoWidget, State, StatefulWidget, ValueCallback, Widget,
+    BuildCx, Callback, CustomPainter, EventCx, FocusHandle, IntoWidget, State, StatefulWidget, ValueCallback,
+    Widget,
 };
 
 use crate::button_style::MaterialTapTargetSize;
 use crate::state::{WidgetState, WidgetStateProperty, WidgetStates};
 use crate::theme::Theme;
 use crate::toggleable::{
-    RADIAL_REACTION_RADIUS, TOGGLE_DURATION, ToggleShell, animate_toward, control_states, store_states, tick,
-    toggle_overlay,
+    RADIAL_REACTION_RADIUS, TOGGLE_DURATION, ToggleShell, animate_toward, control_states, store_states,
+    themed_overlay, tick,
 };
 
 /// Width of the track.
@@ -138,7 +139,11 @@ impl StatefulWidget for Switch {
     fn create_state(&self) -> SwitchState {
         SwitchState {
             states: WidgetStates::NONE,
-            position: AnimationController::new(TOGGLE_DURATION).with_value(if self.value { 1.0 } else { 0.0 }),
+            position: AnimationController::new(TOGGLE_DURATION).with_value(if self.value {
+                1.0
+            } else {
+                0.0
+            }),
         }
     }
 }
@@ -147,7 +152,11 @@ impl StatefulWidget for Switch {
 fn default_colors(scheme: &crate::ColorScheme, s: WidgetStates) -> (Color, Color, Color) {
     if s.is_disabled() {
         if s.is_selected() {
-            (scheme.surface, scheme.on_surface.scale_alpha(0.12), Color::TRANSPARENT)
+            (
+                scheme.surface,
+                scheme.on_surface.scale_alpha(0.12),
+                Color::TRANSPARENT,
+            )
         } else {
             (
                 scheme.on_surface.scale_alpha(0.38),
@@ -191,25 +200,32 @@ impl State<Switch> for SwitchState {
         let switch_theme = &theme.switch_theme;
         let colors_for = |s: WidgetStates| {
             let (thumb, track, outline) = default_colors(scheme, s);
-            let pick = |own: Option<&WidgetStateProperty<Color>>, themed: Option<&WidgetStateProperty<Color>>, d| {
-                own.or(themed).map_or(d, |p| p.resolve(s))
-            };
+            let pick = |own: Option<&WidgetStateProperty<Color>>,
+                        themed: Option<&WidgetStateProperty<Color>>,
+                        d| { own.or(themed).map_or(d, |p| p.resolve(s)) };
             (
-                pick(widget.thumb_color.as_ref(), switch_theme.thumb_color.as_ref(), thumb),
-                pick(widget.track_color.as_ref(), switch_theme.track_color.as_ref(), track),
+                pick(
+                    widget.thumb_color.as_ref(),
+                    switch_theme.thumb_color.as_ref(),
+                    thumb,
+                ),
+                pick(
+                    widget.track_color.as_ref(),
+                    switch_theme.track_color.as_ref(),
+                    track,
+                ),
                 pick(None, switch_theme.track_outline_color.as_ref(), outline),
             )
         };
         let on = colors_for(states.with(WidgetState::Selected));
         let off = colors_for(states.without(WidgetState::Selected));
         let selected = widget.value;
-        let overlay = switch_theme
-            .overlay_color
-            .clone()
-            .map(|p| {
-                WidgetStateProperty::resolve_with(move |s: WidgetStates| p.resolve(s.set(WidgetState::Selected, selected)))
-            })
-            .unwrap_or_else(|| toggle_overlay(selected, scheme.primary, scheme.on_surface));
+        let overlay = themed_overlay(
+            switch_theme.overlay_color.as_ref(),
+            selected,
+            scheme.primary,
+            scheme.on_surface,
+        );
         let painter = SwitchPainter {
             t: self.position.value(),
             pressed: states.is_pressed(),
@@ -285,7 +301,10 @@ impl CustomPainter for SwitchPainter {
         if outline_color.a > 0.0 {
             let inner = track.deflate(OUTLINE_WIDTH / 2.0);
             let radius = Radius::circular(inner.height() / 2.0);
-            canvas.draw_rrect(RRect::from_rect_and_radius(inner, radius), &Paint::stroke(outline_color, OUTLINE_WIDTH));
+            canvas.draw_rrect(
+                RRect::from_rect_and_radius(inner, radius),
+                &Paint::stroke(outline_color, OUTLINE_WIDTH),
+            );
         }
 
         let center = Self::thumb_center(size, t);

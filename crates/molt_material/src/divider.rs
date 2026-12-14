@@ -1,7 +1,9 @@
 //! Flutter's `Divider` and `VerticalDivider`.
 
 use molt_core::{Color, EdgeInsetsDirectional};
-use molt_widgets::{BuildCx, Center, ColoredBox, IntoWidget, PaddingDirectional, SizedBox, StatelessWidget, Widget};
+use molt_widgets::{
+    BuildCx, Center, ColoredBox, IntoWidget, PaddingDirectional, SizedBox, StatelessWidget, Widget,
+};
 
 use crate::theme::Theme;
 
@@ -85,14 +87,21 @@ fn resolve(
 
 impl StatelessWidget for Divider {
     fn build(&self, cx: &mut BuildCx<'_>) -> Widget {
-        let (space, thickness, indent, end_indent, color) =
-            resolve(cx, self.height, self.thickness, self.indent, self.end_indent, self.color);
+        let (space, thickness, indent, end_indent, color) = resolve(
+            cx,
+            self.height,
+            self.thickness,
+            self.indent,
+            self.end_indent,
+            self.color,
+        );
         SizedBox::new(f64::INFINITY, space)
-            .child(Center::new().child(
-                PaddingDirectional::new(EdgeInsetsDirectional::from_steb(indent, 0.0, end_indent, 0.0)).child(
-                    SizedBox::new(f64::INFINITY, thickness).child(ColoredBox::new(color)),
+            .child(
+                Center::new().child(
+                    PaddingDirectional::new(EdgeInsetsDirectional::from_steb(indent, 0.0, end_indent, 0.0))
+                        .child(SizedBox::new(f64::INFINITY, thickness).child(ColoredBox::new(color))),
                 ),
-            ))
+            )
             .into_widget()
     }
 }
@@ -140,14 +149,21 @@ impl VerticalDivider {
 
 impl StatelessWidget for VerticalDivider {
     fn build(&self, cx: &mut BuildCx<'_>) -> Widget {
-        let (space, thickness, indent, end_indent, color) =
-            resolve(cx, self.width, self.thickness, self.indent, self.end_indent, self.color);
+        let (space, thickness, indent, end_indent, color) = resolve(
+            cx,
+            self.width,
+            self.thickness,
+            self.indent,
+            self.end_indent,
+            self.color,
+        );
         SizedBox::new(space, f64::INFINITY)
-            .child(Center::new().child(
-                PaddingDirectional::new(EdgeInsetsDirectional::from_steb(0.0, indent, 0.0, end_indent)).child(
-                    SizedBox::new(thickness, f64::INFINITY).child(ColoredBox::new(color)),
+            .child(
+                Center::new().child(
+                    PaddingDirectional::new(EdgeInsetsDirectional::from_steb(0.0, indent, 0.0, end_indent))
+                        .child(SizedBox::new(thickness, f64::INFINITY).child(ColoredBox::new(color))),
                 ),
-            ))
+            )
             .into_widget()
     }
 }

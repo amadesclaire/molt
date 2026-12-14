@@ -5,8 +5,8 @@ use std::rc::Rc;
 use molt_core::{BoxConstraints, Color, CrossAxisAlignment, EdgeInsetsDirectional, MainAxisSize};
 use molt_text::TextStyle;
 use molt_widgets::{
-    BuildCx, Callback, Column, ConstrainedBox, DefaultTextStyle, EventCx, Expanded, IntoWidget, PaddingDirectional,
-    Row, StatelessWidget, Widget,
+    BuildCx, Callback, Column, ConstrainedBox, DefaultTextStyle, EventCx, Expanded, IntoWidget,
+    PaddingDirectional, Row, StatelessWidget, Widget,
 };
 
 use crate::icon_theme::{IconTheme, IconThemeData};
@@ -172,7 +172,10 @@ impl StatelessWidget for ListTile {
         let lt = &theme.list_tile_theme;
         let dense = self.dense.or(lt.dense).unwrap_or(false);
         let disabled = scheme.on_surface.scale_alpha(0.38);
-        let selected_color = self.selected_color.or(lt.selected_color).unwrap_or(scheme.primary);
+        let selected_color = self
+            .selected_color
+            .or(lt.selected_color)
+            .unwrap_or(scheme.primary);
         let (title_color, subtitle_color, icon_color) = if !self.enabled {
             (disabled, disabled, disabled)
         } else if self.selected {
@@ -180,15 +183,25 @@ impl StatelessWidget for ListTile {
         } else {
             (
                 self.text_color.or(lt.text_color).unwrap_or(scheme.on_surface),
-                self.text_color.or(lt.text_color).unwrap_or(scheme.on_surface_variant),
-                self.icon_color.or(lt.icon_color).unwrap_or(scheme.on_surface_variant),
+                self.text_color
+                    .or(lt.text_color)
+                    .unwrap_or(scheme.on_surface_variant),
+                self.icon_color
+                    .or(lt.icon_color)
+                    .unwrap_or(scheme.on_surface_variant),
             )
         };
         let text = &theme.text_theme;
         let title_style: TextStyle = lt
             .title_text_style
             .clone()
-            .unwrap_or_else(|| if dense { text.body_medium.clone() } else { text.body_large.clone() })
+            .unwrap_or_else(|| {
+                if dense {
+                    text.body_medium.clone()
+                } else {
+                    text.body_large.clone()
+                }
+            })
             .with_color(title_color);
         let subtitle_style: TextStyle = lt
             .subtitle_text_style
@@ -196,7 +209,9 @@ impl StatelessWidget for ListTile {
             .unwrap_or_else(|| text.body_medium.clone())
             .with_color(subtitle_color);
         let trailing_style = text.label_small.clone().with_color(subtitle_color);
-        let icons = |child: Widget| IconTheme::merge(IconThemeData::new().with_color(icon_color), child).into_widget();
+        let icons = |child: Widget| {
+            IconTheme::merge(IconThemeData::new().with_color(icon_color), child).into_widget()
+        };
 
         let mut row = Vec::new();
         if let Some(leading) = &self.leading {
@@ -229,7 +244,10 @@ impl StatelessWidget for ListTile {
         }
         let gap = lt.horizontal_title_gap.unwrap_or(LIST_TILE_TITLE_GAP);
         let height = Self::default_height(dense, self.subtitle.is_some(), self.is_three_line);
-        let padding = self.content_padding.or(lt.content_padding).unwrap_or(LIST_TILE_PADDING);
+        let padding = self
+            .content_padding
+            .or(lt.content_padding)
+            .unwrap_or(LIST_TILE_PADDING);
         let padding = EdgeInsetsDirectional {
             top: padding.top.max(LIST_TILE_MIN_VERTICAL_PADDING),
             bottom: padding.bottom.max(LIST_TILE_MIN_VERTICAL_PADDING),
@@ -240,9 +258,11 @@ impl StatelessWidget for ListTile {
         } else {
             CrossAxisAlignment::Center
         };
-        let content = ConstrainedBox::new(BoxConstraints::new(0.0, f64::INFINITY, height, f64::INFINITY)).child(
-            PaddingDirectional::new(padding).child(Row::new(row).spacing(gap).cross_axis_alignment(cross)),
-        );
+        let content = ConstrainedBox::new(BoxConstraints::new(0.0, f64::INFINITY, height, f64::INFINITY))
+            .child(
+                PaddingDirectional::new(padding)
+                    .child(Row::new(row).spacing(gap).cross_axis_alignment(cross)),
+            );
 
         let mut ink = InkWell::new().child(content);
         if self.enabled {
@@ -271,7 +291,9 @@ impl StatelessWidget for ListTile {
         if background.a > 0.0 {
             Material::new().color(background).child(ink).into_widget()
         } else {
-            Material::of_type(MaterialType::Transparency).child(ink).into_widget()
+            Material::of_type(MaterialType::Transparency)
+                .child(ink)
+                .into_widget()
         }
     }
 }

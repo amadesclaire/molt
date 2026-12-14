@@ -6,7 +6,8 @@ use molt_animation::AnimationController;
 use molt_core::{Color, Offset, Size};
 use molt_paint::{Canvas, Paint};
 use molt_widgets::{
-    BuildCx, Callback, CustomPainter, EventCx, FocusHandle, IntoWidget, State, StatefulWidget, ValueCallback, Widget,
+    BuildCx, Callback, CustomPainter, EventCx, FocusHandle, IntoWidget, State, StatefulWidget, ValueCallback,
+    Widget,
 };
 
 use crate::button_style::MaterialTapTargetSize;
@@ -14,7 +15,7 @@ use crate::shape::MaterialShape;
 use crate::state::{WidgetState, WidgetStateProperty, WidgetStates};
 use crate::theme::Theme;
 use crate::toggleable::{
-    TOGGLE_DURATION, ToggleShell, animate_toward, control_states, store_states, tick, toggle_overlay,
+    TOGGLE_DURATION, ToggleShell, animate_toward, control_states, store_states, themed_overlay, tick,
 };
 
 /// Radius of the ring, Flutter's `_kOuterRadius`.
@@ -87,7 +88,11 @@ impl<T: Clone + PartialEq + 'static> Radio<T> {
     /// Sets the selected color for every state.
     pub fn active_color(mut self, color: Color) -> Self {
         self.fill_color = Some(WidgetStateProperty::resolve_with(move |s: WidgetStates| {
-            if s.is_selected() { color } else { Color::TRANSPARENT }
+            if s.is_selected() {
+                color
+            } else {
+                Color::TRANSPARENT
+            }
         }));
         self
     }
@@ -141,7 +146,11 @@ impl<T: Clone + PartialEq + 'static> StatefulWidget for Radio<T> {
     fn create_state(&self) -> RadioState {
         RadioState {
             states: WidgetStates::NONE,
-            position: AnimationController::new(TOGGLE_DURATION).with_value(if self.selected() { 1.0 } else { 0.0 }),
+            position: AnimationController::new(TOGGLE_DURATION).with_value(if self.selected() {
+                1.0
+            } else {
+                0.0
+            }),
         }
     }
 }
@@ -163,7 +172,10 @@ impl<T: Clone + PartialEq + 'static> State<Radio<T>> for RadioState {
         let enabled = widget.on_changed.is_some();
         let selected = widget.selected();
         let states = control_states(self.states, enabled, selected);
-        let fill = widget.fill_color.clone().or_else(|| theme.radio_theme.fill_color.clone());
+        let fill = widget
+            .fill_color
+            .clone()
+            .or_else(|| theme.radio_theme.fill_color.clone());
         let default_color = |s: WidgetStates| {
             if s.is_disabled() {
                 scheme.on_surface.scale_alpha(0.38)
@@ -181,14 +193,12 @@ impl<T: Clone + PartialEq + 'static> State<Radio<T>> for RadioState {
         };
         let active = resolve(states.with(WidgetState::Selected));
         let inactive = resolve(states.without(WidgetState::Selected));
-        let overlay = theme
-            .radio_theme
-            .overlay_color
-            .clone()
-            .map(|p| {
-                WidgetStateProperty::resolve_with(move |s: WidgetStates| p.resolve(s.set(WidgetState::Selected, selected)))
-            })
-            .unwrap_or_else(|| toggle_overlay(selected, scheme.primary, scheme.on_surface));
+        let overlay = themed_overlay(
+            theme.radio_theme.overlay_color.as_ref(),
+            selected,
+            scheme.primary,
+            scheme.on_surface,
+        );
 
         let on_tap = widget.on_changed.clone().map(|f| {
             let next = if selected && widget.toggleable {

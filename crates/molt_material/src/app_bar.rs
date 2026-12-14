@@ -4,8 +4,8 @@
 use molt_core::{BoxConstraints, Color, MainAxisSize, Offset, Size, TextDirection};
 use molt_text::TextStyle;
 use molt_widgets::{
-    BuildCx, Center, ConstrainedBox, CustomMultiChildLayout, DefaultTextStyle, Directionality, IntoWidget, LayoutId,
-    MultiChildLayoutCx, MultiChildLayoutDelegate, Row, SizedBox, StatelessWidget, Widget,
+    BuildCx, Center, ConstrainedBox, CustomMultiChildLayout, DefaultTextStyle, Directionality, IntoWidget,
+    LayoutId, MultiChildLayoutCx, MultiChildLayoutDelegate, Row, SizedBox, StatelessWidget, Widget,
 };
 
 use std::rc::Rc;
@@ -55,7 +55,8 @@ impl MultiChildLayoutDelegate for ToolbarLayout {
             cx.position_child("trailing", Offset::new(x, (size.height - s.height) / 2.0));
         }
         if cx.has_child("middle") {
-            let max_width = (size.width - leading_width - trailing_width - self.middle_spacing * 2.0).max(0.0);
+            let max_width =
+                (size.width - leading_width - trailing_width - self.middle_spacing * 2.0).max(0.0);
             let c = BoxConstraints::new(0.0, max_width, 0.0, size.height);
             let s = cx.layout_child("middle", c);
             let start_margin = leading_width + self.middle_spacing;
@@ -156,17 +157,27 @@ impl AppBar {
 }
 
 impl StatelessWidget for AppBar {
+    #[allow(clippy::too_many_lines, reason = "one table of defaults or one widget tree")]
     fn build(&self, cx: &mut BuildCx<'_>) -> Widget {
         let theme = Theme::of(cx);
         let scheme = &theme.color_scheme;
         let at = &theme.app_bar_theme;
-        let background = self.background_color.or(at.background_color).unwrap_or(scheme.surface);
-        let foreground = self.foreground_color.or(at.foreground_color).unwrap_or(scheme.on_surface);
+        let background = self
+            .background_color
+            .or(at.background_color)
+            .unwrap_or(scheme.surface);
+        let foreground = self
+            .foreground_color
+            .or(at.foreground_color)
+            .unwrap_or(scheme.on_surface);
         let actions_color = self
             .foreground_color
             .or(at.foreground_color)
             .unwrap_or(scheme.on_surface_variant);
-        let height = self.toolbar_height.or(at.toolbar_height).unwrap_or(TOOLBAR_HEIGHT);
+        let height = self
+            .toolbar_height
+            .or(at.toolbar_height)
+            .unwrap_or(TOOLBAR_HEIGHT);
         let title_style = self
             .title_text_style
             .clone()
@@ -179,13 +190,19 @@ impl StatelessWidget for AppBar {
         // Flutter's Material 3 app bar does with an `IconButtonTheme`.
         let leading_theme = {
             let disabled = scheme.on_surface.scale_alpha(0.38);
-            let color = WidgetStateProperty::resolve_with(move |s: crate::WidgetStates| {
-                if s.is_disabled() { disabled } else { foreground }
-            });
+            let color =
+                WidgetStateProperty::resolve_with(
+                    move |s: crate::WidgetStates| {
+                        if s.is_disabled() { disabled } else { foreground }
+                    },
+                );
             let ours = ButtonStyle::new()
                 .with_foreground_color(color.clone())
                 .with_icon_color(color);
-            let style = theme.icon_button_style.as_ref().map_or(ours.clone(), |user| user.merge(&ours));
+            let style = theme
+                .icon_button_style
+                .as_ref()
+                .map_or(ours.clone(), |user| user.merge(&ours));
             Rc::new(ThemeData {
                 icon_button_style: Some(style),
                 ..(*theme).clone()
@@ -213,7 +230,9 @@ impl StatelessWidget for AppBar {
             children.push(
                 LayoutId::new(
                     "middle",
-                    DefaultTextStyle::new(title_style, title.clone()).soft_wrap(false).max_lines(1),
+                    DefaultTextStyle::new(title_style, title.clone())
+                        .soft_wrap(false)
+                        .max_lines(1),
                 )
                 .into_widget(),
             );

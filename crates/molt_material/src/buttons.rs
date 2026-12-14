@@ -7,8 +7,8 @@ use std::rc::Rc;
 use molt_core::{BoxConstraints, Clip, Color, EdgeInsets, MainAxisSize, Size};
 use molt_paint::BorderSide;
 use molt_widgets::{
-    Align, BuildCx, Callback, ConstrainedBox, EventCx, FocusHandle, IntoWidget, Padding, Row, SizedBox, State,
-    StatefulWidget, StatelessWidget, Widget,
+    Align, BuildCx, Callback, ConstrainedBox, EventCx, FocusHandle, IntoWidget, Padding, Row, SizedBox,
+    State, StatefulWidget, StatelessWidget, Widget,
 };
 
 use crate::button_style::ButtonStyle;
@@ -98,7 +98,12 @@ impl StatefulWidget for ButtonStyleButton {
 /// The size constraints of a resolved style, Flutter's
 /// `ButtonStyleButton` effective constraints (without visual density).
 pub fn button_constraints(min: Size, max: Size, fixed: Option<Size>) -> BoxConstraints {
-    let mut c = BoxConstraints::new(min.width, max.width.max(min.width), min.height, max.height.max(min.height));
+    let mut c = BoxConstraints::new(
+        min.width,
+        max.width.max(min.width),
+        min.height,
+        max.height.max(min.height),
+    );
     if let Some(fixed) = fixed {
         let size = c.constrain(fixed);
         if size.width.is_finite() {
@@ -129,13 +134,17 @@ impl State<ButtonStyleButton> for ButtonStyleButtonState {
                 .child(widget.child.clone()),
         );
         let themed = IconTheme::merge(
-            IconThemeData::new().with_color(r.icon_color).with_size(r.icon_size),
+            IconThemeData::new()
+                .with_color(r.icon_color)
+                .with_size(r.icon_size),
             content,
         );
         let handle = cx.handle::<Self>();
         let selected = widget.selected;
         let overlay = widget.style.overlay_color.clone().map(|p| {
-            WidgetStateProperty::resolve_with(move |s: WidgetStates| p.resolve(s.set(WidgetState::Selected, selected)))
+            WidgetStateProperty::resolve_with(move |s: WidgetStates| {
+                p.resolve(s.set(WidgetState::Selected, selected))
+            })
         });
         let mut ink = InkWell::new().shape(r.shape).child(themed);
         ink.overlay_color = overlay;
@@ -170,6 +179,7 @@ impl State<ButtonStyleButton> for ButtonStyleButtonState {
 // ---------------------------------------------------------------------------
 // Defaults.
 
+#[allow(clippy::unnecessary_wraps, reason = "fills the optional fields of a style")]
 fn by_state<T: Clone + 'static>(f: impl Fn(WidgetStates) -> T + 'static) -> Option<WidgetStateProperty<T>> {
     Some(WidgetStateProperty::resolve_with(f))
 }
@@ -258,7 +268,13 @@ pub fn filled_button_defaults(theme: &ThemeData) -> ButtonStyle {
         foreground_color: fg(scheme, scheme.on_primary),
         icon_color: fg(scheme, scheme.on_primary),
         overlay_color: Some(state_layer(scheme.on_primary)),
-        elevation: by_state(|s| if !s.is_disabled() && s.is_hovered() && !s.is_pressed() { 1.0 } else { 0.0 }),
+        elevation: by_state(|s| {
+            if !s.is_disabled() && s.is_hovered() && !s.is_pressed() {
+                1.0
+            } else {
+                0.0
+            }
+        }),
         ..base_style(&theme.text_theme, scheme, theme)
     }
 }
@@ -278,7 +294,11 @@ pub fn filled_tonal_button_defaults(theme: &ThemeData) -> ButtonStyle {
 /// Flutter's `_OutlinedButtonDefaultsM3`.
 pub fn outlined_button_defaults(theme: &ThemeData) -> ButtonStyle {
     let scheme = &theme.color_scheme;
-    let (outline, primary, disabled) = (scheme.outline, scheme.primary, scheme.on_surface.scale_alpha(0.12));
+    let (outline, primary, disabled) = (
+        scheme.outline,
+        scheme.primary,
+        scheme.on_surface.scale_alpha(0.12),
+    );
     ButtonStyle {
         background_color: Some(WidgetStateProperty::all(Color::TRANSPARENT)),
         foreground_color: fg(scheme, scheme.primary),

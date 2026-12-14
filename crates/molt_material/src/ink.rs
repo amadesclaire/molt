@@ -13,9 +13,9 @@ use molt_animation::{AnimationController, Curve, Interval, curves};
 use molt_core::{Color, Offset, Rect, Size};
 use molt_paint::{BorderSide, Canvas, Paint};
 use molt_widgets::{
-    ActivateIntent, BuildCx, Callback, CustomPaint, CustomPainter, EventCx, FocusHandle, FocusableActionDetector,
-    GestureDetector, HitTestBehavior, IntoWidget, MouseCursor, SizedBox, State, StateHandle, StatefulWidget,
-    TapDownDetails, ValueCallback, Widget,
+    ActivateIntent, BuildCx, Callback, CustomPaint, CustomPainter, EventCx, FocusHandle,
+    FocusableActionDetector, GestureDetector, HitTestBehavior, IntoWidget, MouseCursor, SizedBox, State,
+    StateHandle, StatefulWidget, TapDownDetails, ValueCallback, Widget,
 };
 
 use crate::shape::MaterialShape;
@@ -68,7 +68,8 @@ impl Ripple {
         self.radius.duration = RIPPLE_RADIUS_DURATION;
         self.radius.forward(None);
         self.fade_in.forward(None);
-        self.fade_out.animate_to(1.0, Some(RIPPLE_FADE_OUT_DURATION), curves::LINEAR);
+        self.fade_out
+            .animate_to(1.0, Some(RIPPLE_FADE_OUT_DURATION), curves::LINEAR);
     }
 
     fn cancel(&mut self) {
@@ -76,7 +77,8 @@ impl Ripple {
         let fade_out_value = 1.0 - self.fade_in.value();
         self.fade_out.set_value(fade_out_value);
         if fade_out_value < 1.0 {
-            self.fade_out.animate_to(1.0, Some(RIPPLE_CANCEL_DURATION), curves::LINEAR);
+            self.fade_out
+                .animate_to(1.0, Some(RIPPLE_CANCEL_DURATION), curves::LINEAR);
         }
     }
 
@@ -84,7 +86,10 @@ impl Ripple {
         let a = self.radius.tick(elapsed);
         let b = self.fade_in.tick(elapsed);
         let c = self.fade_out.tick(elapsed);
-        (a.changed || b.changed || c.changed, a.animating || b.animating || c.animating)
+        (
+            a.changed || b.changed || c.changed,
+            a.animating || b.animating || c.animating,
+        )
     }
 
     fn is_done(&self) -> bool {
@@ -96,8 +101,11 @@ impl Ripple {
         if self.fade_in.is_animating() {
             self.fade_in.value()
         } else {
-            1.0 - Interval::new(RIPPLE_RADIUS_DURATION.as_secs_f64() / RIPPLE_FADE_OUT_DURATION.as_secs_f64(), 1.0)
-                .transform(self.fade_out.value())
+            1.0 - Interval::new(
+                RIPPLE_RADIUS_DURATION.as_secs_f64() / RIPPLE_FADE_OUT_DURATION.as_secs_f64(),
+                1.0,
+            )
+            .transform(self.fade_out.value())
         }
     }
 
@@ -161,17 +169,18 @@ pub struct InkPainter {
 impl CustomPainter for InkPainter {
     fn paint(&self, canvas: &mut Canvas, size: Size) {
         let rect = Rect::from_origin_size(Offset::ZERO, size);
-        let visible = self.highlights.iter().any(|c| c.a > 0.0) || self.ripples.iter().any(|r| r.color.a > 0.0);
+        let visible =
+            self.highlights.iter().any(|c| c.a > 0.0) || self.ripples.iter().any(|r| r.color.a > 0.0);
         if visible {
             canvas.save();
             match self.shape.rrect(rect) {
-                Some(rrect) => canvas.clip_rrect(rrect),
+                Some(rounded) => canvas.clip_rrect(rounded),
                 None => canvas.clip_path(&self.shape.path(rect)),
             }
             for &color in &self.highlights {
                 if color.a > 0.0 {
                     match self.shape.rrect(rect) {
-                        Some(rrect) => canvas.draw_rrect(rrect, &Paint::fill(color)),
+                        Some(rounded) => canvas.draw_rrect(rounded, &Paint::fill(color)),
                         None => canvas.draw_oval(MaterialShape::circle(rect), &Paint::fill(color)),
                     }
                 }
@@ -190,7 +199,7 @@ impl CustomPainter for InkPainter {
             let inner = rect.deflate(side.width / 2.0);
             let paint = Paint::stroke(side.color, side.width);
             match self.shape.rrect(inner) {
-                Some(rrect) => canvas.draw_rrect(rrect, &paint),
+                Some(rounded) => canvas.draw_rrect(rounded, &paint),
                 None => canvas.draw_oval(MaterialShape::circle(inner), &paint),
             }
         }
@@ -566,10 +575,17 @@ impl State<InkWell> for InkWellState {
             highlights,
             ripples: self.ripples.iter().map(Ripple::snapshot).collect(),
             radius: widget.radius,
-            focus_ring: if self.states.is_focused() { widget.focus_ring } else { None },
+            focus_ring: if self.states.is_focused() {
+                widget.focus_ring
+            } else {
+                None
+            },
         };
-        let child = widget.child.clone().unwrap_or_else(|| SizedBox::shrink().into_widget());
-        let painted = CustomPaint::new(painter).child(child);
+        let child = widget
+            .child
+            .clone()
+            .unwrap_or_else(|| SizedBox::shrink().into_widget());
+        let ink_layer = CustomPaint::new(painter).child(child);
 
         let handle = cx.handle::<Self>();
         let enabled = widget.enabled();
@@ -620,12 +636,16 @@ impl State<InkWell> for InkWellState {
                 });
             }
         }
-        let detector = detector.child(painted);
+        let detector = detector.child(ink_layer);
 
         let mut focusable = FocusableActionDetector::new(detector)
             .enabled(enabled && widget.can_request_focus)
             .autofocus(widget.autofocus)
-            .cursor(if enabled { widget.mouse_cursor } else { MouseCursor::Defer });
+            .cursor(if enabled {
+                widget.mouse_cursor
+            } else {
+                MouseCursor::Defer
+            });
         if let Some(node) = widget.focus_node {
             focusable = focusable.focus_node(node);
         }
@@ -645,7 +665,9 @@ impl State<InkWell> for InkWellState {
         let notify = widget.on_states_changed.clone();
         let user = widget.on_focus_change.clone();
         focusable = focusable.on_focus_change(move |cx, focused| {
-            update(cx, handle, notify.as_ref(), |s| s.set_highlight(HighlightKind::Focus, focused));
+            update(cx, handle, notify.as_ref(), |s| {
+                s.set_highlight(HighlightKind::Focus, focused);
+            });
             if let Some(user) = &user {
                 user(cx, focused);
             }
@@ -653,7 +675,9 @@ impl State<InkWell> for InkWellState {
         let notify = widget.on_states_changed.clone();
         let user = widget.on_hover.clone();
         focusable = focusable.on_show_hover_highlight(move |cx, hovered| {
-            update(cx, handle, notify.as_ref(), |s| s.set_highlight(HighlightKind::Hover, hovered));
+            update(cx, handle, notify.as_ref(), |s| {
+                s.set_highlight(HighlightKind::Hover, hovered);
+            });
             if let Some(user) = &user {
                 user(cx, hovered);
             }

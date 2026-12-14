@@ -37,7 +37,11 @@ fn delinearized(rgb_component: f64) -> f64 {
 fn lab_f(t: f64) -> f64 {
     let e = 216.0 / 24389.0;
     let kappa = 24389.0 / 27.0;
-    if t > e { t.cbrt() } else { (kappa * t + 16.0) / 116.0 }
+    if t > e {
+        t.cbrt()
+    } else {
+        (kappa * t + 16.0) / 116.0
+    }
 }
 
 fn lab_invf(ft: f64) -> f64 {
@@ -346,8 +350,8 @@ impl Hct {
 fn find_by_j(hue: f64, chroma: f64, lstar: f64, vc: &ViewingConditions) -> Option<Color> {
     let mut low: f64 = 0.0;
     let mut high: f64 = 100.0;
-    let mut best_dl = 1000.0;
-    let mut best_de = 1000.0;
+    let mut best_delta_l = 1000.0;
+    let mut best_delta_e = 1000.0;
     let mut best: Option<Color> = None;
     while (low - high).abs() > 0.01 {
         let mid = low + (high - low) / 2.0;
@@ -357,13 +361,13 @@ fn find_by_j(hue: f64, chroma: f64, lstar: f64, vc: &ViewingConditions) -> Optio
         if dl < 0.2 {
             let cam_clipped = Cam16::from_color(clipped, vc);
             let de = cam_clipped.distance(&Cam16::from_jch(cam_clipped.j, cam_clipped.chroma, hue, vc));
-            if de <= 1.0 && de <= best_de {
-                best_dl = dl;
-                best_de = de;
+            if de <= 1.0 && de <= best_delta_e {
+                best_delta_l = dl;
+                best_delta_e = de;
                 best = Some(clipped);
             }
         }
-        if best_dl == 0.0 && best_de == 0.0 {
+        if best_delta_l == 0.0 && best_delta_e == 0.0 {
             break;
         }
         if clipped_lstar < lstar {
@@ -421,7 +425,10 @@ mod tests {
         let back = Hct::to_color(hct.hue, hct.chroma, hct.tone);
         let [r, g, b, _] = back.to_rgba8();
         let [sr, sg, sb, _] = seed.to_rgba8();
-        assert!(r.abs_diff(sr) <= 2 && g.abs_diff(sg) <= 2 && b.abs_diff(sb) <= 2, "{back:?}");
+        assert!(
+            r.abs_diff(sr) <= 2 && g.abs_diff(sg) <= 2 && b.abs_diff(sb) <= 2,
+            "{back:?}"
+        );
     }
 
     #[test]
@@ -452,7 +459,10 @@ mod tests {
         let hue = Hct::from_color(Color::from_argb32(0xFF67_50A4)).hue;
         let c = TonalPalette::new(hue, 48.0).tone(40.0);
         let [r, g, b, _] = c.to_rgba8();
-        assert!(r.abs_diff(0x67) <= 3 && g.abs_diff(0x50) <= 3 && b.abs_diff(0xA4) <= 3, "{c:?}");
+        assert!(
+            r.abs_diff(0x67) <= 3 && g.abs_diff(0x50) <= 3 && b.abs_diff(0xA4) <= 3,
+            "{c:?}"
+        );
     }
 
     #[test]

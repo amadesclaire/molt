@@ -10,6 +10,9 @@
 //! - [`Shader`], [`Gradient`], [`GradientSpec`], [`ColorStop`], [`TileMode`]:
 //!   gradients, in local coordinates or relative to a box
 //! - [`Image`]: decoded RGBA8 pixels
+//! - [`paint_image`], [`ImagePaintOptions`], [`ImageRepeat`], [`ColorFilter`],
+//!   [`DecorationImage`]: Flutter's `paintImage`, fitting, tiling and
+//!   nine-patch drawing of images into boxes
 //! - [`shadow_layers`], [`ShadowLayer`]: the model behind `draw_shadow`
 //! - [`PaintError`]: why a paint value could not be built
 //! - [`Path`], [`PathEl`], [`PathFillType`]: vector paths, with hit testing
@@ -26,6 +29,7 @@ mod display_list;
 mod error;
 mod gradient;
 mod image;
+mod image_painting;
 mod paint;
 mod path;
 mod shadow;
@@ -37,6 +41,9 @@ pub use display_list::{DisplayList, DrawOp};
 pub use error::PaintError;
 pub use gradient::{ColorStop, Gradient, GradientSpec, Shader, TileMode};
 pub use image::Image;
+pub use image_painting::{
+    ColorFilter, DecorationImage, ImagePaintOptions, ImageRepeat, image_tile_rects, nine_patch_rects, paint_image,
+};
 pub use paint::{BlendMode, FilterQuality, Paint, PaintStyle, StrokeCap, StrokeJoin};
 pub use path::{FLATTEN_TOLERANCE, Path, PathEl, PathFillType};
 pub use shadow::{AMBIENT_ALPHA, SPOT_ALPHA, ShadowLayer, shadow_layers};

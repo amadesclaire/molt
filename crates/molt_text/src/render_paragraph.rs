@@ -3,15 +3,17 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use molt_core::{BoxConstraints, Offset, Rect, Size, TextDirection};
+use molt_core::{BoxConstraints, Color, Offset, Rect, Size, TextDirection};
+use molt_paint::{BlendMode, ColorStop, Gradient, Paint, TileMode};
 use molt_render::{
-    BaselineCtx, IntrinsicCtx, LayoutCtx, PaintCtx, RenderId, RenderObject, RenderTree, TextBaseline,
+    BaselineCtx, HitTestCtx, IntrinsicCtx, LayoutCtx, PaintCtx, RenderId, RenderObject, RenderTree,
+    TextBaseline,
 };
 
 use crate::fonts::FontCollection;
 use crate::paragraph::{ContentChange, Paragraph, TextPosition};
-use crate::span::TextSpan;
-use crate::style::{ParagraphStyle, TextAlign, TextStyle};
+use crate::span::{PlaceholderAlignment, PlaceholderDimensions, PlaceholderSpan, TextSpan};
+use crate::style::{ParagraphStyle, StrutStyle, TextAlign, TextHeightBehavior, TextStyle, TextWidthBasis};
 
 /// The string a [`TextOverflow::Ellipsis`] paragraph ends a cut off line with.
 pub const ELLIPSIS: &str = "\u{2026}";
@@ -24,10 +26,16 @@ pub enum TextOverflow {
     /// Clip the text to the box.
     #[default]
     Clip,
-    /// Fade the overflowing text out.
+    /// Fade the overflowing text out, and clip.
     ///
-    /// Clips like [`Clip`](Self::Clip) for now: the fade needs a gradient
-    /// shader mask, which the render tree cannot apply yet.
+    /// As in Flutter: when the text is too wide, its end edge (right for
+    /// left-to-right text, left for right-to-left) fades to transparent
+    /// over the width of an ellipsis in the root style; otherwise, when it
+    /// is too tall, the bottom fades over half the ellipsis' height. The
+    /// fade is a gradient drawn over the text with
+    /// [`BlendMode::DstIn`](molt_paint::BlendMode::DstIn) inside a layer
+    /// (Flutter uses `modulate`, which gives the same result for a white
+    /// gradient).
     Fade,
     /// End the last visible line with an ellipsis (`\u{2026}`), and clip.
     ///
@@ -125,11 +133,20 @@ impl ParagraphConfig {
 
     /// The paragraph style these settings lay out with.
     pub fn paragraph_style(&self) -> ParagraphStyle {
+        self.paragraph_style_with(&ParagraphLayoutOptions::default())
+    }
+
+    /// The paragraph style with `options` applied.
+    fn paragraph_style_with(&self, options: &ParagraphLayoutOptions) -> ParagraphStyle {
         ParagraphStyle {
+            strut_style: options.strut_style.clone(),
+            text_height_behavior: options.text_height_behavior,
+            text_width_basis: options.text_width_basis,
             text_align: self.text_align,
             text_direction: self.text_direction,
             max_lines: self.max_lines,
             ellipsis: (self.overflow == TextOverflow::Ellipsis).then(|| ELLIPSIS.to_owned()),
+            ..ParagraphStyle::default()
         }
     }
 
@@ -138,14 +155,33 @@ impl ParagraphConfig {
         self.soft_wrap || self.overflow == TextOverflow::Ellipsis
     }
 
-    fn build_paragraph(&self) -> Paragraph {
+    fn build_paragraph(&self, options: &ParagraphLayoutOptions) -> Paragraph {
         Paragraph::new_scaled(
             &self.text,
-            &self.paragraph_style(),
+            &self.paragraph_style_with(options),
             &self.base_style,
             self.text_scale_factor,
         )
     }
+}
+
+/// Layout settings of a [`RenderParagraph`] beyond [`ParagraphConfig`]:
+/// Flutter's `strutStyle`, `textHeightBehavior` and `textWidthBasis`.
+///
+/// Kept apart from [`ParagraphConfig`] so that code building that struct
+/// field by field keeps compiling. Set them with
+/// [`RenderParagraph::set_layout_options`] or
+/// [`RenderParagraph::set_layout_options_in`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParagraphLayoutOptions {
+    /// A minimum line height. See [`StrutStyle`].
+    pub strut_style: Option<StrutStyle>,
+    /// Whether height multiples apply above the first line and below the
+    /// last.
+    pub text_height_behavior: TextHeightBehavior,
+    /// Whether the paragraph is as wide as its parent allows or as its
+    /// longest line.
+    pub text_width_basis: TextWidthBasis,
 }
 
 /// What a new [`ParagraphConfig`] invalidates, like Flutter's
@@ -161,8 +197,24 @@ pub enum RenderParagraphChange {
     Layout,
 }
 
-/// Shows a [`TextSpan`], like Flutter's `RenderParagraph`. A leaf: children
-/// are ignored.
+/// Shows a [`TextSpan`], like Flutter's `RenderParagraph`.
+///
+/// # Inline children
+///
+/// The span's [placeholders](TextSpan::placeholder) are filled by this
+/// node's children, in order: the first child goes in the first
+/// placeholder, and so on, as with Flutter's `WidgetSpan`s. Before the text
+/// is laid out every child is laid out with loose constraints up to the
+/// box's max width (unbounded height), and a child in a
+/// [`PlaceholderAlignment::Baseline`] placeholder reports its baseline.
+/// After the text is laid out each child is placed at the top left of its
+/// placeholder's box. Children whose placeholder was cut off by the line
+/// limit or an ellipsis, and children beyond the number of placeholders,
+/// are laid out but neither painted nor hit tested. As in current Flutter,
+/// children are not scaled by the text scale factor. Intrinsic sizes and
+/// dry layout measure children through their intrinsics and dry layout;
+/// with no dry baseline in molt, baseline-aligned children sit on the
+/// baseline by their bottom edge there.
 ///
 /// # Fonts
 ///
@@ -180,16 +232,19 @@ pub enum RenderParagraphChange {
 /// when [`soft_wrap`](ParagraphConfig::soft_wrap) is off and the overflow is
 /// not an ellipsis), the paragraph then takes the width its text needs
 /// clamped to the constraints' width range (see
-/// [`Paragraph::layout_with_min_width`]), and the size is that width and the
-/// text height, constrained. Text taller or wider than the size, or cut off
-/// by the line limit, is overflow: [`did_overflow_width`](Self::did_overflow_width)
-/// and [`did_overflow_height`](Self::did_overflow_height).
+/// [`Paragraph::layout_with_min_width`] and
+/// [`ParagraphLayoutOptions::text_width_basis`]), and the size is that
+/// width and the text height, constrained. Text taller or wider than the
+/// size, or cut off by the line limit, is overflow:
+/// [`did_overflow_width`](Self::did_overflow_width) and
+/// [`did_overflow_height`](Self::did_overflow_height).
 ///
 /// # Paint and hit testing
 ///
 /// Overflowing text is clipped to the box unless the overflow mode is
-/// [`TextOverflow::Visible`]. The whole box is hit, as in Flutter's
-/// `hitTestSelf`.
+/// [`TextOverflow::Visible`], and faded with [`TextOverflow::Fade`]. The
+/// whole box is hit, as in Flutter's `hitTestSelf`, after the inline
+/// children.
 ///
 /// # Updating
 ///
@@ -200,28 +255,78 @@ pub enum RenderParagraphChange {
 #[derive(Debug)]
 pub struct RenderParagraph {
     config: ParagraphConfig,
+    options: ParagraphLayoutOptions,
     paragraph: Paragraph,
     missing_fonts: bool,
     did_overflow_width: bool,
     did_overflow_height: bool,
+    /// The fade gradient in box coordinates, for [`TextOverflow::Fade`].
+    overflow_shader: Option<Gradient>,
+    /// Where each child was placed at the last layout, by child order;
+    /// `None` for a child that is not shown.
+    child_offsets: Vec<Option<Offset>>,
 }
 
 impl RenderParagraph {
     /// A paragraph showing `config`.
     pub fn new(config: ParagraphConfig) -> Self {
-        let paragraph = config.build_paragraph();
+        let options = ParagraphLayoutOptions::default();
+        let paragraph = config.build_paragraph(&options);
         Self {
             config,
+            options,
             paragraph,
             missing_fonts: false,
             did_overflow_width: false,
             did_overflow_height: false,
+            overflow_shader: None,
+            child_offsets: Vec::new(),
         }
+    }
+
+    /// Returns this paragraph with `options`.
+    #[must_use]
+    pub fn with_layout_options(mut self, options: ParagraphLayoutOptions) -> Self {
+        self.set_layout_options(options);
+        self
     }
 
     /// What this paragraph shows.
     pub fn config(&self) -> &ParagraphConfig {
         &self.config
+    }
+
+    /// The strut, text height behavior and width basis in use.
+    pub fn layout_options(&self) -> &ParagraphLayoutOptions {
+        &self.options
+    }
+
+    /// Switches to `options`. Returns whether they changed, in which case
+    /// the paragraph needs a new layout: use
+    /// [`set_layout_options_in`](Self::set_layout_options_in) to mark it.
+    pub fn set_layout_options(&mut self, options: ParagraphLayoutOptions) -> bool {
+        if self.options == options {
+            return false;
+        }
+        self.options = options;
+        self.paragraph = self.config.build_paragraph(&self.options);
+        true
+    }
+
+    /// Switches the paragraph at `id` to `options`, marking it as needing
+    /// layout when they changed. `None` if `id` is not a `RenderParagraph`.
+    pub fn set_layout_options_in(
+        tree: &mut RenderTree,
+        id: RenderId,
+        options: ParagraphLayoutOptions,
+    ) -> Option<bool> {
+        if tree.object::<Self>(id)?.options == options {
+            return Some(false);
+        }
+        tree.update::<Self>(id, |p| {
+            p.set_layout_options(options);
+        });
+        Some(true)
     }
 
     /// The laid out paragraph.
@@ -238,6 +343,7 @@ impl RenderParagraph {
             || old.max_lines != new.max_lines
             || old.text_scale_factor != new.text_scale_factor
             || (old.overflow == TextOverflow::Ellipsis) != (new.overflow == TextOverflow::Ellipsis)
+            || (old.overflow == TextOverflow::Fade) != (new.overflow == TextOverflow::Fade)
         {
             return RenderParagraphChange::Layout;
         }
@@ -265,14 +371,14 @@ impl RenderParagraph {
                     .paragraph
                     .restyle(&new.text, &new.base_style, new.text_scale_factor)
                 {
-                    self.paragraph = new.build_paragraph();
+                    self.paragraph = new.build_paragraph(&self.options);
                     self.config = new;
                     return RenderParagraphChange::Layout;
                 }
                 self.config = new;
             }
             RenderParagraphChange::Layout => {
-                self.paragraph = new.build_paragraph();
+                self.paragraph = new.build_paragraph(&self.options);
                 self.config = new;
             }
         }
@@ -329,6 +435,18 @@ impl RenderParagraph {
         self.did_overflow_width || self.did_overflow_height
     }
 
+    /// The gradient a [`TextOverflow::Fade`] paragraph that overflowed
+    /// fades its text with, in this box's coordinates.
+    pub fn overflow_shader(&self) -> Option<&Gradient> {
+        self.overflow_shader.as_ref()
+    }
+
+    /// Where each child was placed at the last layout, in child order, or
+    /// `None` for a child that is not shown.
+    pub fn child_offsets(&self) -> &[Option<Offset>] {
+        &self.child_offsets
+    }
+
     /// Whether paint clips to the box.
     fn needs_clipping(&self) -> bool {
         self.has_visual_overflow() && self.config.overflow != TextOverflow::Visible
@@ -366,16 +484,56 @@ impl RenderParagraph {
         }
     }
 
-    /// The paragraph shaped with `fonts`: this one when it already is,
-    /// otherwise a shaped copy.
-    fn shaped<'p>(&'p self, fonts: &mut FontCollection) -> Cow<'p, Paragraph> {
-        if self.paragraph.is_shaped_with(fonts) {
+    /// The placeholders of the text, in order.
+    fn placeholder_spans(&self) -> Vec<PlaceholderSpan> {
+        self.config.text.placeholders()
+    }
+
+    /// Placeholder sizes measured from the children with `measure`, for
+    /// intrinsics and dry layout. Baselines are unknown there.
+    fn measured_dimensions(
+        &self,
+        ctx: &mut IntrinsicCtx<'_>,
+        mut measure: impl FnMut(&mut IntrinsicCtx<'_>, RenderId) -> Size,
+    ) -> Vec<PlaceholderDimensions> {
+        let count = self.paragraph.placeholder_count();
+        let children: Vec<RenderId> = ctx.children().take(count).collect();
+        children
+            .into_iter()
+            .map(|child| PlaceholderDimensions {
+                size: measure(ctx, child),
+                baseline_offset: None,
+            })
+            .collect()
+    }
+
+    /// The paragraph shaped with `fonts` and `dims`: this one when it
+    /// already is, otherwise a shaped copy.
+    fn shaped<'p>(&'p self, fonts: &mut FontCollection, dims: Option<&[PlaceholderDimensions]>) -> Cow<'p, Paragraph> {
+        let same_dims = dims.is_none_or(|d| d == self.paragraph.placeholder_dimensions());
+        if same_dims && self.paragraph.is_shaped_with(fonts) {
             Cow::Borrowed(&self.paragraph)
         } else {
             let mut copy = self.paragraph.clone();
+            if let Some(dims) = dims {
+                copy.set_placeholder_dimensions(dims);
+            }
             copy.layout(fonts, f64::INFINITY);
             Cow::Owned(copy)
         }
+    }
+
+    /// An intrinsic width: the children measured with `child_width`.
+    fn intrinsic_width(
+        &self,
+        ctx: &mut IntrinsicCtx<'_>,
+        child_width: impl Fn(&mut IntrinsicCtx<'_>, RenderId) -> f64,
+        read: impl Fn(&Paragraph) -> f64,
+    ) -> f64 {
+        let dims = (self.paragraph.placeholder_count() > 0)
+            .then(|| self.measured_dimensions(ctx, |ctx, child| Size::new(child_width(ctx, child), 0.0)));
+        ctx.service_mut::<FontCollection>()
+            .map_or(0.0, |fonts| read(&self.shaped(fonts, dims.as_deref())))
     }
 
     /// A copy of the paragraph laid out as `perform_layout` would lay it out
@@ -383,8 +541,14 @@ impl RenderParagraph {
     /// `None` without fonts. The tree caches what intrinsic queries return,
     /// so each width is measured once per layout.
     fn scratch(&self, ctx: &mut IntrinsicCtx<'_>, min_width: f64, max_width: f64) -> Option<Paragraph> {
+        let child_constraints = BoxConstraints::new(0.0, max_width, 0.0, f64::INFINITY);
+        let dims = (self.paragraph.placeholder_count() > 0)
+            .then(|| self.measured_dimensions(ctx, |ctx, child| ctx.child_dry_layout(child, child_constraints)));
         let fonts = ctx.service_mut::<FontCollection>()?;
         let mut copy = self.paragraph.clone();
+        if let Some(dims) = dims {
+            copy.set_placeholder_dimensions(&dims);
+        }
         copy.layout_with_min_width(fonts, min_width, self.line_width(max_width));
         Some(copy)
     }
@@ -392,24 +556,91 @@ impl RenderParagraph {
     fn intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {
         self.scratch(ctx, width, width).map_or(0.0, |p| p.height())
     }
+
+    /// The fade gradient for an overflowing box of `size`, as Flutter's
+    /// `RenderParagraph.performLayout` builds it.
+    fn fade_shader(&self, fonts: &mut FontCollection, size: Size) -> Gradient {
+        let root = match &self.config.text.style {
+            Some(own) => self.config.base_style.merge(own),
+            None => self.config.base_style.clone(),
+        };
+        let mut ellipsis = Paragraph::new_scaled(
+            &TextSpan::text(ELLIPSIS),
+            &ParagraphStyle::new().with_text_direction(self.config.text_direction),
+            &root,
+            self.config.text_scale_factor,
+        );
+        ellipsis.layout(fonts, f64::INFINITY);
+        let (from, to) = if self.did_overflow_width {
+            let fade = ellipsis.width();
+            match self.config.text_direction {
+                TextDirection::Rtl => (Offset::new(fade, 0.0), Offset::ZERO),
+                TextDirection::Ltr => (
+                    Offset::new(size.width - fade, 0.0),
+                    Offset::new(size.width, 0.0),
+                ),
+            }
+        } else {
+            let end = size.height;
+            (Offset::new(0.0, end - ellipsis.height() / 2.0), Offset::new(0.0, end))
+        };
+        Gradient::linear(
+            from,
+            to,
+            ColorStop::evenly_spaced(&[Color::WHITE, Color::WHITE.with_alpha(0.0)]),
+            TileMode::Clamp,
+        )
+    }
 }
 
 impl RenderObject for RenderParagraph {
     fn perform_layout(&mut self, ctx: &mut LayoutCtx<'_>, constraints: BoxConstraints) -> Size {
+        // Inline children first, as Flutter's `layoutInlineChildren`.
+        let children = ctx.children();
+        let placeholders = self.placeholder_spans();
+        let child_constraints = BoxConstraints::new(0.0, constraints.max_width, 0.0, f64::INFINITY);
+        let mut dims = Vec::with_capacity(placeholders.len());
+        for (i, &child) in children.iter().enumerate() {
+            let size = ctx.layout_child(child, child_constraints);
+            if let Some(span) = placeholders.get(i) {
+                let baseline_offset = if span.alignment == PlaceholderAlignment::Baseline {
+                    ctx.child_baseline(child, span.baseline.unwrap_or(TextBaseline::Alphabetic))
+                } else {
+                    None
+                };
+                dims.push(PlaceholderDimensions { size, baseline_offset });
+            }
+        }
         let max_width = self.line_width(constraints.max_width);
         let Some(fonts) = ctx.service_mut::<FontCollection>() else {
             self.missing_fonts = true;
             self.did_overflow_width = false;
             self.did_overflow_height = false;
+            self.overflow_shader = None;
+            self.child_offsets = vec![None; children.len()];
+            for &child in &children {
+                ctx.position_child(child, Offset::ZERO);
+            }
             return constraints.smallest();
         };
         self.missing_fonts = false;
+        self.paragraph.set_placeholder_dimensions(&dims);
         self.paragraph
             .layout_with_min_width(fonts, constraints.min_width, max_width);
         let text_size = Size::new(self.paragraph.width(), self.paragraph.height());
         let size = constraints.constrain(text_size);
         self.did_overflow_width = size.width < text_size.width;
         self.did_overflow_height = size.height < text_size.height || self.paragraph.did_exceed_max_lines();
+        self.overflow_shader = (self.has_visual_overflow() && self.config.overflow == TextOverflow::Fade)
+            .then(|| self.fade_shader(fonts, size));
+        // Flutter's `positionInlineChildren`: the laid out boxes in order.
+        let boxes = self.paragraph.placeholder_boxes();
+        self.child_offsets = (0..children.len())
+            .map(|i| boxes.get(i).map(|b| b.rect.top_left()))
+            .collect();
+        for (&child, offset) in children.iter().zip(&self.child_offsets) {
+            ctx.position_child(child, offset.unwrap_or(Offset::ZERO));
+        }
         size
     }
 
@@ -419,15 +650,55 @@ impl RenderObject for RenderParagraph {
         }
         let size = ctx.size();
         let clip = self.needs_clipping();
-        let canvas = ctx.canvas();
-        if clip {
-            canvas.save();
-            canvas.clip_rect(Rect::from_ltwh(offset.dx, offset.dy, size.width, size.height));
+        let bounds = Rect::from_ltwh(offset.dx, offset.dy, size.width, size.height);
+        let shader = self.overflow_shader.as_ref().filter(|_| clip);
+        {
+            let canvas = ctx.canvas();
+            if clip {
+                // As in Flutter, the layer limits what the fade blends with
+                // to the text, not what is under it.
+                if shader.is_some() {
+                    canvas.save_layer(Some(bounds), 1.0);
+                } else {
+                    canvas.save();
+                }
+                canvas.clip_rect(bounds);
+            }
+            self.paragraph.paint(canvas, offset);
         }
-        self.paragraph.paint(canvas, offset);
+        let children: Vec<RenderId> = ctx.children().collect();
+        for (&child, child_offset) in children.iter().zip(&self.child_offsets) {
+            if let Some(child_offset) = child_offset {
+                ctx.paint_child(child, offset + *child_offset);
+            }
+        }
         if clip {
+            let canvas = ctx.canvas();
+            if let Some(gradient) = shader {
+                canvas.translate(offset.dx, offset.dy);
+                let paint = Paint::fill(Color::WHITE)
+                    .with_shader(gradient.clone())
+                    .with_blend_mode(BlendMode::DstIn);
+                canvas.draw_rect(Rect::from_ltwh(0.0, 0.0, size.width, size.height), &paint);
+            }
             canvas.restore();
         }
+    }
+
+    fn hit_test(&self, ctx: &mut HitTestCtx<'_>, position: Offset) -> bool {
+        if !ctx.size().contains(position) {
+            return false;
+        }
+        let children: Vec<RenderId> = ctx.children().collect();
+        for (&child, child_offset) in children.iter().zip(&self.child_offsets).rev() {
+            if let Some(child_offset) = child_offset
+                && ctx.hit_test_child(child, position - *child_offset)
+            {
+                break;
+            }
+        }
+        ctx.add_self(position);
+        true
     }
 
     fn hit_test_self(&self, _position: Offset) -> bool {
@@ -435,13 +706,19 @@ impl RenderObject for RenderParagraph {
     }
 
     fn compute_min_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, _height: f64) -> f64 {
-        ctx.service_mut::<FontCollection>()
-            .map_or(0.0, |fonts| self.shaped(fonts).min_intrinsic_width())
+        self.intrinsic_width(
+            ctx,
+            |ctx, child| ctx.child_min_intrinsic_width(child, f64::INFINITY),
+            Paragraph::min_intrinsic_width,
+        )
     }
 
     fn compute_max_intrinsic_width(&self, ctx: &mut IntrinsicCtx<'_>, _height: f64) -> f64 {
-        ctx.service_mut::<FontCollection>()
-            .map_or(0.0, |fonts| self.shaped(fonts).max_intrinsic_width())
+        self.intrinsic_width(
+            ctx,
+            |ctx, child| ctx.child_max_intrinsic_width(child, f64::INFINITY),
+            Paragraph::max_intrinsic_width,
+        )
     }
 
     fn compute_min_intrinsic_height(&self, ctx: &mut IntrinsicCtx<'_>, width: f64) -> f64 {

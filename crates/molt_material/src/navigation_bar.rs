@@ -4,11 +4,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use molt_animation::{AnimationController, Curve, curves};
-use molt_core::{Color, CrossAxisAlignment, MainAxisAlignment, MainAxisSize, Offset, RRect, Radius, Rect, Size};
+use molt_core::{
+    Color, CrossAxisAlignment, MainAxisAlignment, MainAxisSize, Offset, RRect, Radius, Rect, Size,
+};
 use molt_paint::{Canvas, Paint};
 use molt_widgets::{
-    BuildCx, Center, Column, CustomPaint, CustomPainter, DefaultTextStyle, EventCx, Expanded, IntoWidget, Row,
-    SizedBox, State, StatefulWidget, Text, ValueCallback, Widget,
+    BuildCx, Center, Column, CustomPaint, CustomPainter, DefaultTextStyle, EventCx, Expanded, IntoWidget,
+    Row, SizedBox, State, StatefulWidget, Text, ValueCallback, Widget,
 };
 
 use crate::icon_theme::{IconTheme, IconThemeData};
@@ -186,6 +188,7 @@ impl State<NavigationBar> for NavigationBarState {
         }
     }
 
+    #[allow(clippy::too_many_lines, reason = "one table of defaults or one widget tree")]
     fn build(&mut self, widget: &NavigationBar, cx: &mut BuildCx<'_>) -> Widget {
         self.sync_len(widget);
         let theme = Theme::of(cx);
@@ -202,27 +205,29 @@ impl State<NavigationBar> for NavigationBarState {
             let resolved_states = states.set(crate::WidgetState::Selected, selected);
             let label_style = nt.label_text_style.as_ref().map_or_else(
                 || {
-                    theme
-                        .text_theme
-                        .label_medium
-                        .clone()
-                        .with_color(if selected { scheme.on_surface } else { scheme.on_surface_variant })
+                    theme.text_theme.label_medium.clone().with_color(if selected {
+                        scheme.on_surface
+                    } else {
+                        scheme.on_surface_variant
+                    })
                 },
                 |p| p.resolve(resolved_states),
             );
             let icon_data = nt.icon_theme.as_ref().map_or_else(
                 || {
-                    IconThemeData::new()
-                        .with_size(24.0)
-                        .with_color(if selected {
-                            scheme.on_secondary_container
-                        } else {
-                            scheme.on_surface_variant
-                        })
+                    IconThemeData::new().with_size(24.0).with_color(if selected {
+                        scheme.on_secondary_container
+                    } else {
+                        scheme.on_surface_variant
+                    })
                 },
                 |p| p.resolve(resolved_states),
             );
-            let overlay_base = if selected { scheme.on_surface } else { scheme.on_surface_variant };
+            let overlay_base = if selected {
+                scheme.on_surface
+            } else {
+                scheme.on_surface_variant
+            };
             let overlay = if states.is_pressed() {
                 overlay_base.scale_alpha(0.1)
             } else if states.is_hovered() {
@@ -274,7 +279,12 @@ impl State<NavigationBar> for NavigationBarState {
         let row = Row::new(items.collect::<Vec<_>>());
         let height = widget.height.or(nt.height).unwrap_or(NAVIGATION_BAR_HEIGHT);
         let mut material = Material::new()
-            .color(widget.background_color.or(nt.background_color).unwrap_or(scheme.surface_container))
+            .color(
+                widget
+                    .background_color
+                    .or(nt.background_color)
+                    .unwrap_or(scheme.surface_container),
+            )
             .elevation(nt.elevation.unwrap_or(3.0))
             .shadow_color(nt.shadow_color.unwrap_or(Color::TRANSPARENT))
             .child(SizedBox::new(f64::INFINITY, height).child(row));
@@ -322,7 +332,10 @@ impl CustomPainter for IndicatorPainter {
         }
         if self.overlay.a > 0.0 {
             let full = Rect::from_origin_size(Offset::ZERO, size);
-            canvas.draw_rrect(RRect::from_rect_and_radius(full, radius), &Paint::fill(self.overlay));
+            canvas.draw_rrect(
+                RRect::from_rect_and_radius(full, radius),
+                &Paint::fill(self.overlay),
+            );
         }
     }
 

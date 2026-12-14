@@ -13,8 +13,8 @@ use std::time::Duration;
 use common::{Drawn, app, drawn, same_color};
 use molt_core::{Offset, Rect, Size};
 use molt_material::{
-    Checkbox, CheckboxState, CircularProgressIndicator, ColorScheme, LinearProgressIndicator, Radio, RadioState,
-    Slider, Switch, SwitchState,
+    Checkbox, CheckboxState, CircularProgressIndicator, ColorScheme, LinearProgressIndicator, Radio,
+    RadioState, Slider, Switch, SwitchState,
 };
 use molt_paint::PaintStyle;
 use molt_widgets::testing::WidgetTester;
@@ -51,7 +51,8 @@ fn live_checkbox(tristate: bool, log: Rc<RefCell<Vec<Option<bool>>>>) -> Widget 
 fn checkbox_sizes_and_unchecked_paint() {
     let s = scheme();
     let mut t = WidgetTester::new();
-    t.pump_widget(app(Checkbox::new(false).on_changed(|_, _| {}))).unwrap();
+    t.pump_widget(app(Checkbox::new(false).on_changed(|_, _| {})))
+        .unwrap();
     let e = t.find_by_type::<Checkbox>()[0];
     assert_eq!(t.rect(e).unwrap(), Rect::from_ltwh(0.0, 0.0, 48.0, 48.0));
     let ops = drawn(&t);
@@ -66,7 +67,8 @@ fn checkbox_sizes_and_unchecked_paint() {
 fn checkbox_checked_paint() {
     let s = scheme();
     let mut t = WidgetTester::new();
-    t.pump_widget(app(Checkbox::new(true).on_changed(|_, _| {}))).unwrap();
+    t.pump_widget(app(Checkbox::new(true).on_changed(|_, _| {})))
+        .unwrap();
     let ops = drawn(&t);
     assert!(has(&ops, |d| matches!(d, Drawn::RRect(r, p)
         if r.rect == Rect::from_ltwh(15.0, 15.0, 18.0, 18.0) && p.style == PaintStyle::Fill
@@ -90,7 +92,8 @@ fn checkbox_checked_paint() {
 fn checkbox_tristate_mixed_shows_dash() {
     let s = scheme();
     let mut t = WidgetTester::new();
-    t.pump_widget(app(Checkbox::tristate(None).on_changed(|_, _| {}))).unwrap();
+    t.pump_widget(app(Checkbox::tristate(None).on_changed(|_, _| {})))
+        .unwrap();
     let ops = drawn(&t);
     assert!(has(&ops, |d| matches!(d, Drawn::Line(a, b, p)
         if same_color(p.color, s.on_primary) && *a == Offset::new(15.0 + 3.6, 24.0) && *b == Offset::new(15.0 + 14.4, 24.0))));
@@ -149,17 +152,22 @@ fn checkbox_space_and_enter_toggle_when_focused() {
 fn checkbox_hover_and_focus_state_layers() {
     let s = scheme();
     let mut t = WidgetTester::new();
-    t.pump_widget(app(Checkbox::new(false).on_changed(|_, _| {}))).unwrap();
+    t.pump_widget(app(Checkbox::new(false).on_changed(|_, _| {})))
+        .unwrap();
     t.hover_at(Offset::new(24.0, 24.0));
     t.pump_and_settle().unwrap();
     // A 40 x 40 circle, on-surface at 8% while unchecked.
     let hover = s.on_surface.scale_alpha(0.08);
     assert!(has(&drawn(&t), |d| matches!(d, Drawn::Oval(r, p)
         if *r == Rect::from_ltwh(4.0, 4.0, 40.0, 40.0) && same_color(p.color, hover))));
-    t.pump_widget(app(Checkbox::new(true).on_changed(|_, _| {}))).unwrap();
+    t.pump_widget(app(Checkbox::new(true).on_changed(|_, _| {})))
+        .unwrap();
     t.pump_and_settle().unwrap();
     let hover = s.primary.scale_alpha(0.08);
-    assert!(has(&drawn(&t), |d| matches!(d, Drawn::Oval(_, p) if same_color(p.color, hover))));
+    assert!(has(
+        &drawn(&t),
+        |d| matches!(d, Drawn::Oval(_, p) if same_color(p.color, hover))
+    ));
 }
 
 #[test]
@@ -169,26 +177,35 @@ fn disabled_checkbox_ignores_taps_and_greys_out() {
     t.pump_widget(app(Checkbox::new(false))).unwrap();
     assert_eq!(t.tap_at(Offset::new(24.0, 24.0)), 0);
     let grey = s.on_surface.scale_alpha(0.38);
-    assert!(has(&drawn(&t), |d| matches!(d, Drawn::RRect(_, p) if same_color(p.color, grey))));
+    assert!(has(
+        &drawn(&t),
+        |d| matches!(d, Drawn::RRect(_, p) if same_color(p.color, grey))
+    ));
     t.pump_widget(app(Checkbox::new(true))).unwrap();
     t.pump_and_settle().unwrap();
-    assert!(has(&drawn(&t), |d| matches!(d, Drawn::RRect(_, p) if p.style == PaintStyle::Fill && same_color(p.color, grey))));
+    assert!(has(
+        &drawn(&t),
+        |d| matches!(d, Drawn::RRect(_, p) if p.style == PaintStyle::Fill && same_color(p.color, grey))
+    ));
 }
 
 #[test]
 fn radio_paints_ring_and_dot() {
     let s = scheme();
     let mut t = WidgetTester::new();
-    t.pump_widget(app(Radio::new(1, Some(2)).on_changed(|_, _| {}))).unwrap();
+    t.pump_widget(app(Radio::new(1, Some(2)).on_changed(|_, _| {})))
+        .unwrap();
     let e = t.find_by_type::<Radio<i32>>()[0];
     assert_eq!(t.rect(e).unwrap().size(), Size::new(48.0, 48.0));
     let ops = drawn(&t);
     assert!(has(&ops, |d| matches!(d, Drawn::Oval(r, p)
         if *r == Rect::from_ltwh(16.0, 16.0, 16.0, 16.0) && p.style == PaintStyle::Stroke
             && same_color(p.color, s.on_surface_variant))));
-    assert!(!has(&ops, |d| d.is_fill() && same_color(d.color(), s.on_surface_variant)));
+    assert!(!has(&ops, |d| d.is_fill()
+        && same_color(d.color(), s.on_surface_variant)));
 
-    t.pump_widget(app(Radio::new(2, Some(2)).on_changed(|_, _| {}))).unwrap();
+    t.pump_widget(app(Radio::new(2, Some(2)).on_changed(|_, _| {})))
+        .unwrap();
     t.pump_and_settle().unwrap();
     let ops = drawn(&t);
     assert!(has(&ops, |d| matches!(d, Drawn::Oval(r, p)
@@ -229,7 +246,10 @@ fn toggleable_radio_clears_the_group() {
     let got = Rc::new(Cell::new(Some(9)));
     let g = Rc::clone(&got);
     let mut t = WidgetTester::new();
-    t.pump_widget(app(Radio::new(1, Some(1)).toggleable(true).on_changed(move |_, v| g.set(v)))).unwrap();
+    t.pump_widget(app(Radio::new(1, Some(1))
+        .toggleable(true)
+        .on_changed(move |_, v| g.set(v))))
+        .unwrap();
     t.tap_at(Offset::new(24.0, 24.0));
     assert_eq!(got.get(), None);
 }
@@ -238,7 +258,8 @@ fn toggleable_radio_clears_the_group() {
 fn switch_geometry_off_and_on() {
     let s = scheme();
     let mut t = WidgetTester::new();
-    t.pump_widget(app(Switch::new(false).on_changed(|_, _| {}))).unwrap();
+    t.pump_widget(app(Switch::new(false).on_changed(|_, _| {})))
+        .unwrap();
     let e = t.find_by_type::<Switch>()[0];
     assert_eq!(t.rect(e).unwrap(), Rect::from_ltwh(0.0, 0.0, 60.0, 48.0));
     let ops = drawn(&t);
@@ -251,7 +272,8 @@ fn switch_geometry_off_and_on() {
     assert!(has(&ops, |d| matches!(d, Drawn::Oval(r, p)
         if *r == Rect::from_ltwh(12.0, 16.0, 16.0, 16.0) && same_color(p.color, s.outline))));
 
-    t.pump_widget(app(Switch::new(true).on_changed(|_, _| {}))).unwrap();
+    t.pump_widget(app(Switch::new(true).on_changed(|_, _| {})))
+        .unwrap();
     t.pump_and_settle().unwrap();
     let ops = drawn(&t);
     assert!(has(&ops, |d| matches!(d, Drawn::RRect(r, p)
@@ -294,7 +316,8 @@ fn switch_toggles_by_tap_and_key_and_slides() {
 #[test]
 fn pressed_switch_thumb_grows_to_28() {
     let mut t = WidgetTester::new();
-    t.pump_widget(app(Switch::new(true).on_changed(|_, _| {}))).unwrap();
+    t.pump_widget(app(Switch::new(true).on_changed(|_, _| {})))
+        .unwrap();
     let mut g = t.start_gesture(Offset::new(40.0, 24.0));
     t.pump().unwrap();
     t.pump_duration(Duration::from_millis(200)).unwrap();
@@ -309,7 +332,12 @@ fn pressed_switch_thumb_grows_to_28() {
 }
 
 /// A 300 wide slider keeping its value; returns the change log.
-fn live_slider(t: &mut WidgetTester, value: f64, divisions: Option<u32>, label: bool) -> Rc<RefCell<Vec<f64>>> {
+fn live_slider(
+    t: &mut WidgetTester,
+    value: f64,
+    divisions: Option<u32>,
+    label: bool,
+) -> Rc<RefCell<Vec<f64>>> {
     let log = Rc::new(RefCell::new(Vec::new()));
     let l = Rc::clone(&log);
     t.pump_widget(app(SizedBox::new(300.0, 48.0).child(StatefulBuilder::new(
@@ -405,7 +433,10 @@ fn slider_arrow_keys_step() {
     t.pump().unwrap();
     let got = log.borrow().clone();
     assert_eq!(got.len(), 3);
-    assert!((got[0] - 0.55).abs() < 1e-9 && (got[1] - 0.5).abs() < 1e-9 && (got[2] - 0.45).abs() < 1e-9, "{got:?}");
+    assert!(
+        (got[0] - 0.55).abs() < 1e-9 && (got[1] - 0.5).abs() < 1e-9 && (got[2] - 0.45).abs() < 1e-9,
+        "{got:?}"
+    );
 
     let mut t = WidgetTester::new();
     let log = live_slider(&mut t, 0.5, Some(4), false);
@@ -436,7 +467,10 @@ fn slider_value_indicator_shows_while_dragging() {
 fn linear_progress_determinate() {
     let s = scheme();
     let mut t = WidgetTester::new();
-    t.pump_widget(app(SizedBox::new(200.0, 100.0).child(molt_widgets::Align::new(molt_core::Alignment::TOP_LEFT).child(LinearProgressIndicator::value(0.3))))).unwrap();
+    t.pump_widget(app(SizedBox::new(200.0, 100.0).child(
+        molt_widgets::Align::new(molt_core::Alignment::TOP_LEFT).child(LinearProgressIndicator::value(0.3)),
+    )))
+    .unwrap();
     let e = t.find_by_type::<LinearProgressIndicator>()[0];
     assert_eq!(t.size(e).unwrap(), Size::new(200.0, 4.0));
     let ops = drawn(&t);
@@ -451,7 +485,10 @@ fn linear_progress_determinate() {
 fn linear_progress_indeterminate_runs_forever() {
     let s = scheme();
     let mut t = WidgetTester::new();
-    t.pump_widget(app(SizedBox::new(200.0, 4.0).child(LinearProgressIndicator::new()))).unwrap();
+    t.pump_widget(app(
+        SizedBox::new(200.0, 4.0).child(LinearProgressIndicator::new())
+    ))
+    .unwrap();
     assert!(t.owner().has_active_tickers());
     t.pump().unwrap();
     let bars = |t: &WidgetTester| {
@@ -468,7 +505,10 @@ fn linear_progress_indeterminate_runs_forever() {
     assert!(!a.is_empty() && a != b, "{a:?} {b:?}");
     assert!(t.pump_and_settle_with(Duration::from_millis(16), 20).is_err());
     // A value stops the animation.
-    t.pump_widget(app(SizedBox::new(200.0, 4.0).child(LinearProgressIndicator::value(1.0)))).unwrap();
+    t.pump_widget(app(
+        SizedBox::new(200.0, 4.0).child(LinearProgressIndicator::value(1.0))
+    ))
+    .unwrap();
     t.pump().unwrap();
     assert!(!t.owner().has_active_tickers());
 }
@@ -488,13 +528,17 @@ fn indeterminate_linear_bars_follow_flutter_curves() {
 fn circular_progress_determinate_and_indeterminate() {
     let s = scheme();
     let mut t = WidgetTester::new();
-    t.pump_widget(app(CircularProgressIndicator::value(0.25))).unwrap();
+    t.pump_widget(app(CircularProgressIndicator::value(0.25)))
+        .unwrap();
     let e = t.find_by_type::<CircularProgressIndicator>()[0];
     assert_eq!(t.size(e).unwrap(), Size::new(36.0, 36.0));
     let ops = drawn(&t);
-    assert!(has(&ops, |d| matches!(d, Drawn::Arc { rect, start, sweep, paint }
+    assert!(has(
+        &ops,
+        |d| matches!(d, Drawn::Arc { rect, start, sweep, paint }
         if *rect == Rect::from_ltwh(2.0, 2.0, 32.0, 32.0) && *start == -PI / 2.0 && (*sweep - PI / 2.0).abs() < 1e-12
-            && paint.stroke_width == 4.0 && same_color(paint.color, s.primary))));
+            && paint.stroke_width == 4.0 && same_color(paint.color, s.primary))
+    ));
 
     t.pump_widget(app(CircularProgressIndicator::new())).unwrap();
     assert!(t.owner().has_active_tickers());

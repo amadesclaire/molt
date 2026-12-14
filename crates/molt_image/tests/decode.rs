@@ -1,6 +1,9 @@
 //! Decoding, resizing, caching and loading, on fixtures encoded in the test
 //! with the same crates that decode them (or by hand).
 
+// Fixture helpers outside `#[test]` functions unwrap too.
+#![allow(clippy::unwrap_used, reason = "fixture helpers fail the test on bad input")]
+
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Duration;
@@ -342,19 +345,20 @@ fn bmp_round_trips() {
 
 // ------------------------------------------------------- errors, fuzzing
 
-fn assert_clean_error(result: Result<DecodedImage, ImageError>, what: &str) {
-    if let Err(ImageError::Decode { message, .. }) = &result {
+fn assert_clean_error(result: &Result<DecodedImage, ImageError>, what: &str) {
+    if let Err(ImageError::Decode { message, .. }) = result {
         assert_ne!(message, "decoder panicked", "{what}");
     }
 }
 
-/// Every prefix of `bytes` decodes to an error or, for the full length, to
-/// an image, and no decoder panics (the panic backstop is not hit).
-fn assert_truncations_fail_cleanly(bytes: &[u8]) {
+/// No prefix of `bytes` makes a decoder panic (the panic backstop is not
+/// hit), every prefix shorter than `needed` bytes is an error, and the
+/// whole of `bytes` decodes.
+fn assert_truncations_fail_cleanly(bytes: &[u8], needed: usize) {
     for len in 0..bytes.len() {
         let result = decode(&bytes[..len]);
-        assert!(result.is_err(), "prefix of {len} bytes decoded");
-        assert_clean_error(result, &format!("prefix {len}"));
+        assert!(len >= needed || result.is_err(), "prefix of {len} bytes decoded");
+        assert_clean_error(&result, &format!("prefix {len}"));
         let peeked = peek_size(&bytes[..len]);
         if let Err(ImageError::Decode { message, .. }) = &peeked {
             assert_ne!(message, "decoder panicked");
@@ -365,7 +369,9 @@ fn assert_truncations_fail_cleanly(bytes: &[u8]) {
 
 #[test]
 fn truncated_png_never_panics() {
-    assert_truncations_fail_cleanly(&png_rgba(2, 2, &PATTERN));
+    // The decoder accepts a PNG whose final IEND chunk (12 bytes) is cut.
+    let bytes = png_rgba(2, 2, &PATTERN);
+    assert_truncations_fail_cleanly(&bytes, bytes.len() - 12);
 }
 
 #[test]
@@ -375,7 +381,7 @@ fn truncated_jpeg_never_panics() {
     // check that nothing panics.
     let bytes = jpeg(8, 8, &[90u8, 120, 200].repeat(64));
     for len in 0..bytes.len() {
-        assert_clean_error(decode(&bytes[..len]), &format!("prefix {len}"));
+        assert_clean_error(&decode(&bytes[..len]), &format!("prefix {len}"));
         let _ = peek_size(&bytes[..len]);
     }
     for len in 0..100 {
@@ -387,10 +393,15 @@ fn truncated_jpeg_never_panics() {
 fn truncated_gif_and_webp_never_panic() {
     let gif = two_frame_gif(gif::DisposalMethod::Background, None);
     for len in 0..gif.len() {
-        assert_clean_error(decode(&gif[..len]), &format!("gif prefix {len}"));
+        assert_clean_error(&decode(&gif[..len]), &format!("gif prefix {len}"));
     }
-    assert_truncations_fail_cleanly(&webp_lossless(2, 2, &PATTERN));
-    assert_truncations_fail_cleanly(&bmp(2, 2, &PATTERN));
+    let webp = webp_lossless(2, 2, &PATTERN);
+    // The last byte of this lossless bitstream holds only padding bits.
+    assert_truncations_fail_cleanly(&webp, webp.len() - 1);
+    // A BMP is complete once its 16 bytes of pixel rows are.
+    let bmp = bmp(2, 2, &PATTERN);
+    let offset = usize::from(u16::from_le_bytes([bmp[10], bmp[11]]));
+    assert_truncations_fail_cleanly(&bmp, offset + 16);
 }
 
 #[test]
@@ -422,7 +433,7 @@ fn garbage_is_an_error() {
             let mut bytes = signature.to_vec();
             bytes.extend(noise(n));
             let result = decode(&bytes);
-            assert_clean_error(result.clone(), "noise");
+            assert_clean_error(&result, "noise");
             assert!(result.is_err() || ImageFormat::detect(&bytes) == Some(ImageFormat::Jpeg));
         }
     }
@@ -431,7 +442,7 @@ fn garbage_is_an_error() {
     for i in 0..valid.len() {
         let mut bytes = valid.clone();
         bytes[i] ^= 0xA5;
-        assert_clean_error(decode(&bytes), &format!("flipped byte {i}"));
+        assert_clean_error(&decode(&bytes), &format!("flipped byte {i}"));
     }
 }
 
@@ -443,7 +454,7 @@ fn huge_declared_size_is_refused_without_allocating() {
     bytes[20..24].copy_from_slice(&100_000u32.to_be_bytes());
     let result = decode(&bytes);
     assert!(result.is_err());
-    assert_clean_error(result, "huge");
+    assert_clean_error(&result, "huge");
 }
 
 // ------------------------------------------------------------- peek_size
@@ -455,9 +466,12 @@ fn peek_size_reads_headers_of_every_format() {
     assert_eq!(peek_size(&two_frame_gif(gif::DisposalMethod::Keep, None)).unwrap(), (4, 4));
     assert_eq!(peek_size(&webp_lossless(2, 2, &PATTERN)).unwrap(), (2, 2));
     assert_eq!(peek_size(&bmp(2, 2, &PATTERN)).unwrap(), (2, 2));
-    // Only the header is needed: the pixel data may be missing.
+    // The pixel data is not needed: a PNG cut just after its IDAT chunk
+    // header still reports its size.
     let full = png_rgba(3, 5, &[7u8; 60]);
-    assert_eq!(peek_size(&full[..33]).unwrap(), (3, 5));
+    let idat = full.windows(4).position(|w| w == b"IDAT").unwrap();
+    assert_eq!(peek_size(&full[..idat + 4]).unwrap(), (3, 5));
+    assert!(decode(&full[..idat + 4]).is_err());
 }
 
 // ---------------------------------------------------------------- resize

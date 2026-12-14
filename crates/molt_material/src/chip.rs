@@ -114,10 +114,13 @@ impl StatelessWidget for Chip {
         let theme = Theme::of(cx);
         let scheme = &theme.color_scheme;
         let ct = &theme.chip_theme;
-        let label_style = ct
-            .label_style
-            .clone()
-            .unwrap_or_else(|| theme.text_theme.label_large.clone().with_color(scheme.on_surface_variant));
+        let label_style = ct.label_style.clone().unwrap_or_else(|| {
+            theme
+                .text_theme
+                .label_large
+                .clone()
+                .with_color(scheme.on_surface_variant)
+        });
         let icon_color = ct.icon_color.unwrap_or(scheme.primary);
         let delete_color = ct.delete_icon_color.unwrap_or(scheme.on_surface_variant);
         let padding = ct.padding.unwrap_or(EdgeInsets::symmetric(8.0, 0.0));
@@ -127,7 +130,9 @@ impl StatelessWidget for Chip {
         if let Some(avatar) = &self.avatar {
             row.push(
                 IconTheme::merge(
-                    IconThemeData::new().with_color(icon_color).with_size(CHIP_ICON_SIZE),
+                    IconThemeData::new()
+                        .with_color(icon_color)
+                        .with_size(CHIP_ICON_SIZE),
                     SizedBox::new(CHIP_ICON_SIZE, CHIP_ICON_SIZE).child(avatar.clone()),
                 )
                 .into_widget(),
@@ -143,25 +148,28 @@ impl StatelessWidget for Chip {
                 .delete_icon
                 .clone()
                 .unwrap_or_else(|| Icon::new(Icons::close()).into_widget());
-            let mut ink = InkWell::circle().child(
-                IconTheme::merge(
-                    IconThemeData::new().with_color(delete_color).with_size(CHIP_ICON_SIZE),
-                    SizedBox::new(CHIP_ICON_SIZE, CHIP_ICON_SIZE).child(icon),
-                ),
-            );
+            let mut ink = InkWell::circle().child(IconTheme::merge(
+                IconThemeData::new()
+                    .with_color(delete_color)
+                    .with_size(CHIP_ICON_SIZE),
+                SizedBox::new(CHIP_ICON_SIZE, CHIP_ICON_SIZE).child(icon),
+            ));
             ink.on_tap = Some(Rc::clone(on_deleted));
             row.push(ink.into_widget());
         }
-        let content = ConstrainedBox::new(BoxConstraints::new(0.0, f64::INFINITY, CHIP_HEIGHT, CHIP_HEIGHT)).child(
-            Padding::new(padding).child(
-                Row::new(row)
-                    .main_axis_size(MainAxisSize::Min)
-                    .cross_axis_alignment(CrossAxisAlignment::Center),
-            ),
-        );
+        let content = ConstrainedBox::new(BoxConstraints::new(0.0, f64::INFINITY, CHIP_HEIGHT, CHIP_HEIGHT))
+            .child(
+                Padding::new(padding).child(
+                    Row::new(row)
+                        .main_axis_size(MainAxisSize::Min)
+                        .cross_axis_alignment(CrossAxisAlignment::Center),
+                ),
+            );
         let shape = ct
             .shape
-            .unwrap_or(MaterialShape::RoundedRectangle(BorderRadius::circular(CHIP_RADIUS)));
+            .unwrap_or(MaterialShape::RoundedRectangle(BorderRadius::circular(
+                CHIP_RADIUS,
+            )));
         let mut ink = InkWell::new().shape(shape).child(content);
         ink.on_tap.clone_from(&self.on_pressed);
         let on_surface = scheme.on_surface_variant;
@@ -176,7 +184,11 @@ impl StatelessWidget for Chip {
         }));
         ink.can_request_focus = self.on_pressed.is_some();
         let mut material = Material::of_type(MaterialType::Button)
-            .color(self.background_color.or(ct.background_color).unwrap_or(Color::TRANSPARENT))
+            .color(
+                self.background_color
+                    .or(ct.background_color)
+                    .unwrap_or(Color::TRANSPARENT),
+            )
             .shape(shape)
             .child(ink);
         material.side = Some(
