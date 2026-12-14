@@ -68,7 +68,12 @@ impl SelectionHandlePainter {
     pub fn path(kind: SelectionHandleType) -> Path {
         let r = SELECTION_HANDLE_SIZE / 2.0;
         let mut path = Path::new();
-        path.add_oval(Rect::from_ltrb(0.0, 0.0, SELECTION_HANDLE_SIZE, SELECTION_HANDLE_SIZE));
+        path.add_oval(Rect::from_ltrb(
+            0.0,
+            0.0,
+            SELECTION_HANDLE_SIZE,
+            SELECTION_HANDLE_SIZE,
+        ));
         path.add_rect(Rect::from_ltrb(0.0, 0.0, r, r));
         let angle = match kind {
             SelectionHandleType::Left => FRAC_PI_2,
@@ -105,11 +110,10 @@ pub(crate) fn selection_handle(
     on_end: impl Fn(&mut EventCx<'_>) + 'static,
 ) -> Widget {
     let pad = (SELECTION_HANDLE_HIT_SIZE - SELECTION_HANDLE_SIZE) / 2.0;
-    let painted = SizedBox::new(SELECTION_HANDLE_SIZE, SELECTION_HANDLE_SIZE)
-        .child(CustomPaint::new(SelectionHandlePainter { color, kind }).size(Size::new(
-            SELECTION_HANDLE_SIZE,
-            SELECTION_HANDLE_SIZE,
-        )));
+    let painted = SizedBox::new(SELECTION_HANDLE_SIZE, SELECTION_HANDLE_SIZE).child(
+        CustomPaint::new(SelectionHandlePainter { color, kind })
+            .size(Size::new(SELECTION_HANDLE_SIZE, SELECTION_HANDLE_SIZE)),
+    );
     let grab = SizedBox::new(SELECTION_HANDLE_HIT_SIZE, SELECTION_HANDLE_HIT_SIZE)
         .child(molt_widgets::Padding::new(molt_core::EdgeInsets::all(pad)).child(painted));
     let detector = GestureDetector::new()

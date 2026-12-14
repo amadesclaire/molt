@@ -14,6 +14,12 @@ use crate::form::{AutovalidateMode, FormField};
 use crate::input_decorator::InputDecoration;
 use crate::text_field::TextField;
 
+/// Checks a [`TextFormField`]'s text, returning the error.
+pub type TextValidator = Rc<dyn Fn(&str) -> Option<String>>;
+
+/// Receives a [`TextFormField`]'s text on save.
+pub type TextSaver = Rc<dyn Fn(&str)>;
+
 /// A text field that is a form field. Flutter's `TextFormField`.
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools)]
@@ -30,9 +36,9 @@ pub struct TextFormField {
     /// The text style.
     pub style: Option<TextStyle>,
     /// Checks the text, returning the error.
-    pub validator: Option<Rc<dyn Fn(&str) -> Option<String>>>,
+    pub validator: Option<TextValidator>,
     /// Receives the text on save.
-    pub on_saved: Option<Rc<dyn Fn(&str)>>,
+    pub on_saved: Option<TextSaver>,
     /// Called with the text after each user edit.
     pub on_changed: Option<ValueCallback<String>>,
     /// Called with the text on submit.
@@ -203,7 +209,10 @@ impl State<TextFormField> for TextFormFieldState {
         let Some(controller) = self.controller(widget) else {
             return molt_widgets::SizedBox::shrink().into_widget();
         };
-        let initial = widget.initial_value.clone().unwrap_or_else(|| controller.text(cx));
+        let initial = widget
+            .initial_value
+            .clone()
+            .unwrap_or_else(|| controller.text(cx));
         let validator = widget.validator.clone();
         let on_saved = widget.on_saved.clone();
         let w = widget.clone();

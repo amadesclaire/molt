@@ -9,10 +9,11 @@ use molt_core::{Color, Offset};
 use molt_gestures::{PointerButtons, PointerDeviceKind, PointerEvent};
 use molt_text::{TextAlign, TextInputFormatter, TextSelection, TextStyle};
 use molt_widgets::{
-    BuildCx, Callback, EditableText, EditableTextState, EventCx, Focus, FocusHandle, GlobalKey, HitTestBehavior,
-    IgnorePointer, IntoWidget, KeyEventResult, Listener, LogicalKey, KeyEventKind, MouseCursor, MouseRegion, Overlay,
-    OverlayPortal, OverlayPortalController, Positioned, SelectionChangedCause, Stack, State, StateHandle,
-    StatefulWidget, TextEditingController, TextInputAction, TextInputType, ValueCallback, Widget,
+    BuildCx, Callback, EditableText, EditableTextState, EventCx, Focus, FocusHandle, GlobalKey,
+    HitTestBehavior, IgnorePointer, IntoWidget, KeyEventKind, KeyEventResult, Listener, LogicalKey,
+    MouseCursor, MouseRegion, Overlay, OverlayPortal, OverlayPortalController, Positioned,
+    SelectionChangedCause, Stack, State, StateHandle, StatefulWidget, TextEditingController, TextInputAction,
+    TextInputType, ValueCallback, Widget,
 };
 
 use crate::input_decorator::{InputDecoration, InputDecorator};
@@ -333,6 +334,7 @@ struct HandleDrag {
 
 /// The state of a [`TextField`].
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "independent interaction flags")]
 pub struct TextFieldState {
     controller: Option<TextEditingController>,
     focus: Option<FocusHandle>,
@@ -457,7 +459,9 @@ fn overlay_origin(cx: &EventCx<'_>, handle: Handle) -> Offset {
     let owner = cx.owner();
     owner
         .render_object_of(overlay.element())
-        .map_or(Offset::ZERO, |id| owner.render_tree().local_to_global(id, Offset::ZERO))
+        .map_or(Offset::ZERO, |id| {
+            owner.render_tree().local_to_global(id, Offset::ZERO)
+        })
 }
 
 /// Shows `kind` of toolbar, with the handles for touch.
@@ -498,7 +502,9 @@ fn on_pointer_up(cx: &mut EventCx<'_>, handle: Handle, widget: &TextField, event
     };
     handle.set_state(cx, |s| s.down = None);
     let held = event.time_stamp.saturating_sub(time);
-    if (event.position - at).distance() > TAP_SLOP || (event.device != PointerDeviceKind::Mouse && held >= LONG_PRESS) {
+    if (event.position - at).distance() > TAP_SLOP
+        || (event.device != PointerDeviceKind::Mouse && held >= LONG_PRESS)
+    {
         return;
     }
     if event.device == PointerDeviceKind::Mouse && !event.buttons.is_empty() {
@@ -613,7 +619,8 @@ fn toolbar_items(
 /// What the overlay portal shows: a barrier that hides everything on a
 /// press elsewhere, the handles and the toolbar.
 fn overlay_child(cx: &mut BuildCx<'_>, handle: Handle, config: &OverlayConfig) -> Widget {
-    let Some((toolbar, handles, origin)) = handle.read(cx, |s| (s.toolbar, s.handles, s.overlay_origin)) else {
+    let Some((toolbar, handles, origin)) = handle.read(cx, |s| (s.toolbar, s.handles, s.overlay_origin))
+    else {
         return molt_widgets::SizedBox::shrink().into_widget();
     };
     let key = config.key;
@@ -628,9 +635,13 @@ fn overlay_child(cx: &mut BuildCx<'_>, handle: Handle, config: &OverlayConfig) -
         let items = toolbar_items(cx, handle, key, config.read_only, config.obscure);
         if !items.is_empty() {
             let bar = match kind {
-                ToolbarKind::Desktop(at) => DesktopTextSelectionToolbar::new(at - origin, items).into_widget(),
+                ToolbarKind::Desktop(at) => {
+                    DesktopTextSelectionToolbar::new(at - origin, items).into_widget()
+                }
                 ToolbarKind::Mobile => {
-                    let points = editable(cx, key).map(|f| f.selection_endpoints(cx)).unwrap_or_default();
+                    let points = editable(cx, key)
+                        .map(|f| f.selection_endpoints(cx))
+                        .unwrap_or_default();
                     let start = points.first().map_or(Offset::ZERO, |p| p.point) - origin;
                     let end = points.last().map_or(Offset::ZERO, |p| p.point) - origin;
                     let (above, below) = toolbar_anchors(start, end, config.line_height);
@@ -650,7 +661,8 @@ fn handle_widgets(
     field: StateHandle<EditableTextState>,
     config: &OverlayConfig,
 ) -> Vec<Widget> {
-    let (Some(start), Some(end)) = (field.start_handle_layer_link(cx), field.end_handle_layer_link(cx)) else {
+    let (Some(start), Some(end)) = (field.start_handle_layer_link(cx), field.end_handle_layer_link(cx))
+    else {
         return Vec::new();
     };
     let Some(Some(controller)) = handle.read(cx, |s| s.controller) else {
@@ -691,7 +703,11 @@ fn begin_drag(cx: &mut EventCx<'_>, handle: Handle, start_handle: bool, pointer:
         return;
     };
     let points = field.selection_endpoints(cx);
-    let endpoint = if start_handle { points.first() } else { points.last() };
+    let endpoint = if start_handle {
+        points.first()
+    } else {
+        points.last()
+    };
     let Some(endpoint) = endpoint.map(|p| p.point) else {
         return;
     };
@@ -709,7 +725,9 @@ fn begin_drag(cx: &mut EventCx<'_>, handle: Handle, start_handle: bool, pointer:
 /// handle's endpoint, moved by the pointer. The handles never cross: a
 /// move that would collapse or invert the selection is refused.
 fn update_drag(cx: &mut EventCx<'_>, handle: Handle, pointer: Offset, line_height: f64) {
-    let Some((Some(drag), key, Some(controller))) = handle.read(cx, |s| (s.drag, s.editable_key, s.controller)) else {
+    let Some((Some(drag), key, Some(controller))) =
+        handle.read(cx, |s| (s.drag, s.editable_key, s.controller))
+    else {
         return;
     };
     let Some(field) = editable(cx, key) else {
@@ -733,7 +751,11 @@ fn update_drag(cx: &mut EventCx<'_>, handle: Handle, pointer: Offset, line_heigh
         if collapsed && changed {
             // A caret handle moves the caret.
             let sel = controller.selection(cx);
-            field.set_selection(cx, TextSelection::collapsed(sel.extent), SelectionChangedCause::Drag);
+            field.set_selection(
+                cx,
+                TextSelection::collapsed(sel.extent),
+                SelectionChangedCause::Drag,
+            );
         }
         return;
     }
@@ -774,16 +796,19 @@ impl TextFieldState {
 
     /// Picks the widget's controller and focus node, or owned ones.
     fn adopt(&mut self, widget: &TextField, cx: &mut BuildCx<'_>) {
-        self.controller = match widget.controller {
-            Some(c) => Some(c),
-            None => {
-                let text = widget.initial_text.clone().unwrap_or_default();
-                Some(*self.own_controller.get_or_insert_with(|| cx.create_text_editing_controller(text)))
-            }
-        };
+        self.controller = Some(widget.controller.unwrap_or_else(|| {
+            let text = widget.initial_text.clone().unwrap_or_default();
+            *self
+                .own_controller
+                .get_or_insert_with(|| cx.create_text_editing_controller(text))
+        }));
         self.focus = match widget.focus_node {
             Some(f) => Some(f),
-            None => Some(*self.own_focus.get_or_insert_with(|| cx.create_focus_node(Some("TextField")))),
+            None => Some(
+                *self
+                    .own_focus
+                    .get_or_insert_with(|| cx.create_focus_node(Some("TextField"))),
+            ),
         };
         self.listen(cx);
     }
@@ -872,9 +897,11 @@ fn build_field(state: &TextFieldState, widget: &TextField, cx: &mut BuildCx<'_>)
     editable.cursor_radius = widget.cursor_radius;
     editable.enabled = enabled;
     editable.enable_interactive_selection = widget.enable_interactive_selection;
-    editable.mouse_cursor = widget
-        .mouse_cursor
-        .unwrap_or(if enabled { MouseCursor::Text } else { MouseCursor::Basic });
+    editable.mouse_cursor = widget.mouse_cursor.unwrap_or(if enabled {
+        MouseCursor::Text
+    } else {
+        MouseCursor::Basic
+    });
     let user_changed = widget.on_changed.clone();
     editable.on_changed = Some(Rc::new(move |cx: &mut EventCx<'_>, text: String| {
         hide(cx, handle, true);
@@ -883,7 +910,9 @@ fn build_field(state: &TextFieldState, widget: &TextField, cx: &mut BuildCx<'_>)
         }
     }));
     editable.on_submitted.clone_from(&widget.on_submitted);
-    editable.on_editing_complete.clone_from(&widget.on_editing_complete);
+    editable
+        .on_editing_complete
+        .clone_from(&widget.on_editing_complete);
     let field: Widget = editable.into_widget().with_key(state.editable_key);
 
     let decorated = match &widget.decoration {
@@ -917,7 +946,11 @@ fn build_field(state: &TextFieldState, widget: &TextField, cx: &mut BuildCx<'_>)
         handle_color: scheme.primary,
         line_height,
     };
-    let portal = OverlayPortal::new(state.portal, move |cx| overlay_child(cx, handle, &config), decorated);
+    let portal = OverlayPortal::new(
+        state.portal,
+        move |cx| overlay_child(cx, handle, &config),
+        decorated,
+    );
     let focus = Focus::new(portal)
         .can_request_focus(false)
         .skip_traversal(true)
@@ -958,7 +991,11 @@ fn build_field(state: &TextFieldState, widget: &TextField, cx: &mut BuildCx<'_>)
     let stacked = Stack::new([ignore.into_widget(), Positioned::fill(pre_listener).into_widget()])
         .fit(molt_core::StackFit::Passthrough);
     let mouse = MouseRegion::new()
-        .cursor(if enabled { MouseCursor::Text } else { MouseCursor::Defer })
+        .cursor(if enabled {
+            MouseCursor::Text
+        } else {
+            MouseCursor::Defer
+        })
         .on_enter(move |cx, _| {
             handle.set_state(cx, |s| s.hovering = true);
         })

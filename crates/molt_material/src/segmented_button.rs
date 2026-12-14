@@ -137,7 +137,10 @@ impl<T: Clone + PartialEq + 'static> SegmentedButton<T> {
 
     /// Sets `on_selection_changed`.
     #[must_use]
-    pub fn on_selection_changed(mut self, f: impl Fn(&mut molt_widgets::EventCx<'_>, Vec<T>) + 'static) -> Self {
+    pub fn on_selection_changed(
+        mut self,
+        f: impl Fn(&mut molt_widgets::EventCx<'_>, Vec<T>) + 'static,
+    ) -> Self {
         self.on_selection_changed = Some(Rc::new(f));
         self
     }

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use molt_core::TextDirection;
 use molt_widgets::{
-    Builder, BuildCx, DefaultKeyboardActions, DefaultTextStyle, Directionality, GlobalKey, IntoWidget,
+    BuildCx, Builder, DefaultKeyboardActions, DefaultTextStyle, Directionality, GlobalKey, IntoWidget,
     NamedPageBuilder, NavigatorObserver, RouteFactory, RouteSettings, StatelessWidget, Widget,
 };
 
@@ -123,7 +123,11 @@ impl MaterialApp {
 
     /// Adds a named route whose page `builder` builds.
     #[must_use]
-    pub fn route(mut self, name: impl Into<String>, builder: impl Fn(&mut BuildCx<'_>) -> Widget + 'static) -> Self {
+    pub fn route(
+        mut self,
+        name: impl Into<String>,
+        builder: impl Fn(&mut BuildCx<'_>) -> Widget + 'static,
+    ) -> Self {
         self.routes.push((name.into(), Rc::new(builder)));
         self
     }

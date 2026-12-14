@@ -142,7 +142,11 @@ impl TextSelectionToolbarLayoutDelegate {
     pub fn position(&self, size: Size, child: Size) -> Offset {
         let pad = TOOLBAR_SCREEN_PADDING;
         let fits_above = self.anchor_above.dy - pad >= child.height;
-        let anchor = if fits_above { self.anchor_above } else { self.anchor_below };
+        let anchor = if fits_above {
+            self.anchor_above
+        } else {
+            self.anchor_below
+        };
         let max_x = (size.width - 2.0 * pad - child.width).max(0.0);
         let x = (anchor.dx - pad - child.width / 2.0).clamp(0.0, max_x) + pad;
         let y = if fits_above {
@@ -269,7 +273,13 @@ fn toolbar_button(
         .overlay_color(crate::buttons::state_layer(fg))
         .on_tap(move |cx| on_pressed(cx))
         .child(
-            ConstrainedBox::new(BoxConstraints::new(min.width, f64::INFINITY, min.height, f64::INFINITY)).child(
+            ConstrainedBox::new(BoxConstraints::new(
+                min.width,
+                f64::INFINITY,
+                min.height,
+                f64::INFINITY,
+            ))
+            .child(
                 Padding::new(padding).child(
                     Align::new(align)
                         .factors(Some(1.0), Some(1.0))
@@ -307,10 +317,13 @@ impl StatelessWidget for TextSelectionToolbar {
         let bar = Material::of_type(MaterialType::Card)
             .color(toolbar_color(scheme))
             .elevation(1.0)
-            .shape(MaterialShape::RoundedRectangle(BorderRadius::circular(TEXT_SELECTION_TOOLBAR_HEIGHT / 2.0)))
+            .shape(MaterialShape::RoundedRectangle(BorderRadius::circular(
+                TEXT_SELECTION_TOOLBAR_HEIGHT / 2.0,
+            )))
             .clip_behavior(Clip::AntiAlias)
             .child(
-                SizedBox::from_options(None, Some(TEXT_SELECTION_TOOLBAR_HEIGHT)).child(Row::new(buttons).main_axis_size(MainAxisSize::Min)),
+                SizedBox::from_options(None, Some(TEXT_SELECTION_TOOLBAR_HEIGHT))
+                    .child(Row::new(buttons).main_axis_size(MainAxisSize::Min)),
             );
         CustomSingleChildLayout::new(TextSelectionToolbarLayoutDelegate {
             anchor_above: self.anchor_above,

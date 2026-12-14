@@ -8,11 +8,10 @@ use std::rc::Rc;
 use molt_core::{Alignment, BoxConstraints, Color, CrossAxisAlignment, EdgeInsets, Rect};
 use molt_text::TextSelection;
 use molt_widgets::{
-    BuildCx, Column, CompositedTransformFollower, CompositedTransformTarget, ConstrainedBox,
-    EventCx, Focus, FocusHandle, GlobalKey, HitTestBehavior, IntoWidget, KeyEvent, KeyEventKind, KeyEventResult,
-    LayerLink, Listener, LogicalKey, OverlayPortal, OverlayPortalController, Padding, Positioned,
-    SingleChildScrollView, SizedBox, Stack, State, StateHandle, StatefulWidget, Text, TextEditingController,
-    Widget,
+    BuildCx, Column, CompositedTransformFollower, CompositedTransformTarget, ConstrainedBox, EventCx, Focus,
+    FocusHandle, GlobalKey, HitTestBehavior, IntoWidget, KeyEvent, KeyEventKind, KeyEventResult, LayerLink,
+    Listener, LogicalKey, OverlayPortal, OverlayPortalController, Padding, Positioned, SingleChildScrollView,
+    SizedBox, Stack, State, StateHandle, StatefulWidget, Text, TextEditingController, Widget,
 };
 
 use crate::dropdown::keyed_rect;
@@ -249,7 +248,9 @@ fn on_key<T: Clone + 'static>(cx: &mut EventCx<'_>, handle: Handle, event: &KeyE
         LogicalKey::ArrowDown => 1,
         LogicalKey::ArrowUp => -1,
         LogicalKey::Escape => {
-            let visible = handle.read(cx, AutocompleteState::options_visible).unwrap_or(false);
+            let visible = handle
+                .read(cx, AutocompleteState::options_visible)
+                .unwrap_or(false);
             if event.kind == KeyEventKind::Down && visible {
                 handle.set_state(cx, |s| s.hidden = true);
                 sync::<T>(cx, handle);
@@ -300,7 +301,9 @@ impl<T: Clone + 'static> State<Autocomplete<T>> for AutocompleteState {
             })
             .on_editing_complete(move |cx| {
                 let index = handle.read(cx, |s| s.highlighted).unwrap_or(0);
-                let visible = handle.read(cx, AutocompleteState::options_visible).unwrap_or(false);
+                let visible = handle
+                    .read(cx, AutocompleteState::options_visible)
+                    .unwrap_or(false);
                 if visible {
                     choose::<T>(cx, handle, index);
                 }
@@ -328,7 +331,11 @@ impl<T: Clone + 'static> State<Autocomplete<T>> for AutocompleteState {
 /// The options list: elevation 4 Material below the field, as wide as the
 /// field, at most `options_max_height` high. Flutter's
 /// `_AutocompleteOptions`.
-fn options_view<T: Clone + 'static>(cx: &mut BuildCx<'_>, handle: Handle, widget: &Autocomplete<T>) -> Widget {
+fn options_view<T: Clone + 'static>(
+    cx: &mut BuildCx<'_>,
+    handle: Handle,
+    widget: &Autocomplete<T>,
+) -> Widget {
     let Some((controller, highlighted, width, link)) =
         handle.read(cx, |s| (s.controller, s.highlighted, s.width, s.link))
     else {
@@ -351,15 +358,19 @@ fn options_view<T: Clone + 'static>(cx: &mut BuildCx<'_>, handle: Handle, widget
             let row = InkWell::new()
                 .on_tap(move |cx| choose::<T>(cx, handle, i))
                 .child(Padding::new(EdgeInsets::all(16.0)).child(Text::new(label).style(style.clone())));
-            Material::new().color(background)
-                .child(row)
-                .into_widget()
+            Material::new().color(background).child(row).into_widget()
         })
         .collect();
     let list = Material::new().elevation(4.0).color(scheme.surface).child(
-        ConstrainedBox::new(BoxConstraints::new(0.0, f64::INFINITY, 0.0, widget.options_max_height)).child(
-            SingleChildScrollView::new(Column::new(rows).cross_axis_alignment(CrossAxisAlignment::Stretch)),
-        ),
+        ConstrainedBox::new(BoxConstraints::new(
+            0.0,
+            f64::INFINITY,
+            0.0,
+            widget.options_max_height,
+        ))
+        .child(SingleChildScrollView::new(
+            Column::new(rows).cross_axis_alignment(CrossAxisAlignment::Stretch),
+        )),
     );
     let follower = CompositedTransformFollower::new(link)
         .anchors(Alignment::BOTTOM_LEFT, Alignment::TOP_LEFT)

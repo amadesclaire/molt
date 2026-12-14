@@ -12,9 +12,9 @@ use molt_animation::{Curve, curves};
 use molt_core::{Alignment, Color, Offset, Rect};
 use molt_gestures::{PointerButtons, PointerDeviceKind};
 use molt_material::{
-    ColorScheme, DesktopTextSelectionToolbar, Icon, Icons, InputDecoration, InputDecorator, InputDecoratorState,
-    RenderInputDecorator, SelectionHandlePainter, TextField, TextFieldState, TextSelectionToolbar, ThemeData,
-    ToolbarKind,
+    ColorScheme, DesktopTextSelectionToolbar, Icon, Icons, InputDecoration, InputDecorator,
+    InputDecoratorState, RenderInputDecorator, SelectionHandlePainter, TextField, TextFieldState,
+    TextSelectionToolbar, ThemeData, ToolbarKind,
 };
 use molt_text::TextSelection;
 use molt_widgets::testing::WidgetTester;
@@ -54,7 +54,10 @@ fn decorator(t: &WidgetTester) -> ElementId {
 
 fn render(t: &WidgetTester) -> &RenderInputDecorator {
     let id = t.render_id(decorator(t)).unwrap();
-    t.owner().render_tree().object::<RenderInputDecorator>(id).unwrap()
+    t.owner()
+        .render_tree()
+        .object::<RenderInputDecorator>(id)
+        .unwrap()
 }
 
 fn editable(t: &WidgetTester) -> ElementId {
@@ -88,7 +91,8 @@ fn focus_and_pump(t: &mut WidgetTester, fraction: f64) {
     t.show_keyboard(e);
     t.pump().unwrap();
     t.pump().unwrap();
-    t.pump_duration(Duration::from_secs_f64(0.167 * fraction)).unwrap();
+    t.pump_duration(Duration::from_secs_f64(0.167 * fraction))
+        .unwrap();
 }
 
 fn label_width() -> f64 {
@@ -105,8 +109,14 @@ fn filled_label_rests_centered_and_floats_to_the_top() {
     ));
     let w = label_width();
     assert_eq!(t.size(decorator(&t)).unwrap().height, 56.0);
-    assert_rect(render(&t).label_rect().unwrap(), Rect::from_ltrb(12.0, 16.0, 12.0 + w, 40.0));
-    assert_rect(t.global_rect(editable(&t)).unwrap(), Rect::from_ltrb(12.0, 24.0, 288.0, 48.0));
+    assert_rect(
+        render(&t).label_rect().unwrap(),
+        Rect::from_ltrb(12.0, 16.0, 12.0 + w, 40.0),
+    );
+    assert_rect(
+        t.global_rect(editable(&t)).unwrap(),
+        Rect::from_ltrb(12.0, 24.0, 288.0, 48.0),
+    );
 
     focus_and_pump(&mut t, 0.5);
     let value = t.state::<InputDecoratorState, _>(decorator(&t), InputDecoratorState::float_value);
@@ -120,7 +130,10 @@ fn filled_label_rests_centered_and_floats_to_the_top() {
     );
 
     t.pump_and_settle().unwrap();
-    assert_rect(render(&t).label_rect().unwrap(), Rect::from_ltrb(12.0, 8.0, 12.0 + w * 0.75, 26.0));
+    assert_rect(
+        render(&t).label_rect().unwrap(),
+        Rect::from_ltrb(12.0, 8.0, 12.0 + w * 0.75, 26.0),
+    );
     assert_eq!(t.size(decorator(&t)).unwrap().height, 56.0);
 }
 
@@ -131,9 +144,15 @@ fn outlined_label_floats_onto_the_border_and_cuts_a_gap() {
     ));
     let w = label_width();
     assert_eq!(t.size(decorator(&t)).unwrap().height, 56.0);
-    assert_rect(render(&t).label_rect().unwrap(), Rect::from_ltrb(12.0, 16.0, 12.0 + w, 40.0));
+    assert_rect(
+        render(&t).label_rect().unwrap(),
+        Rect::from_ltrb(12.0, 16.0, 12.0 + w, 40.0),
+    );
     assert_eq!(render(&t).gap(), None);
-    assert_rect(t.global_rect(editable(&t)).unwrap(), Rect::from_ltrb(12.0, 16.0, 288.0, 40.0));
+    assert_rect(
+        t.global_rect(editable(&t)).unwrap(),
+        Rect::from_ltrb(12.0, 16.0, 288.0, 40.0),
+    );
 
     focus_and_pump(&mut t, 0.5);
     let c = curves::FAST_OUT_SLOW_IN.transform(0.5);
@@ -143,7 +162,10 @@ fn outlined_label_floats_onto_the_border_and_cuts_a_gap() {
 
     t.pump_and_settle().unwrap();
     // Centered on the 2 px focused border: -18 / 2 + 2 / 2.
-    assert_rect(render(&t).label_rect().unwrap(), Rect::from_ltrb(12.0, -8.0, 12.0 + w * 0.75, 10.0));
+    assert_rect(
+        render(&t).label_rect().unwrap(),
+        Rect::from_ltrb(12.0, -8.0, 12.0 + w * 0.75, 10.0),
+    );
     let (start, open) = render(&t).gap().unwrap();
     assert_eq!(start, 9.0);
     assert!((open - (w * 0.75 + 8.0)).abs() < 1e-9);
@@ -157,7 +179,10 @@ fn outlined_label_floats_onto_the_border_and_cuts_a_gap() {
         .unwrap();
     let text = format!("{border:?}");
     assert!(text.contains("LineTo(Offset { dx: 9.0, dy: 1.0 })"), "{text}");
-    assert!(text.contains(&format!("MoveTo(Offset {{ dx: {:?}, dy: 1.0 }})", 9.0 + open)), "{text}");
+    assert!(
+        text.contains(&format!("MoveTo(Offset {{ dx: {:?}, dy: 1.0 }})", 9.0 + open)),
+        "{text}"
+    );
 }
 
 #[test]
@@ -177,18 +202,26 @@ fn dense_fields_are_48_high() {
 
 #[test]
 fn filled_text_floats_the_label_without_focus() {
-    let t = pumped(host(TextField::new().controller_text("Hi").with_decoration(
-        InputDecoration::filled_variant().label_text("Label"),
-    )));
+    let t =
+        pumped(host(TextField::new().controller_text("Hi").with_decoration(
+            InputDecoration::filled_variant().label_text("Label"),
+        )));
     let w = label_width();
-    assert_rect(render(&t).label_rect().unwrap(), Rect::from_ltrb(12.0, 8.0, 12.0 + w * 0.75, 26.0));
+    assert_rect(
+        render(&t).label_rect().unwrap(),
+        Rect::from_ltrb(12.0, 8.0, 12.0 + w * 0.75, 26.0),
+    );
 }
 
 #[test]
 fn helper_error_and_counter_sit_below_the_container() {
-    let t = pumped(host(TextField::new().max_length(10).with_decoration(
-        InputDecoration::filled_variant().label_text("Label").helper_text("Helper"),
-    )));
+    let t = pumped(host(
+        TextField::new().max_length(10).with_decoration(
+            InputDecoration::filled_variant()
+                .label_text("Label")
+                .helper_text("Helper"),
+        ),
+    ));
     // 56 + 8 gap + 16 line of body small.
     assert_eq!(t.size(decorator(&t)).unwrap().height, 80.0);
     let helper = t.global_rect(t.find_text("Helper")[0]).unwrap();
@@ -196,12 +229,14 @@ fn helper_error_and_counter_sit_below_the_container() {
     let counter = t.global_rect(t.find_text("0/10")[0]).unwrap();
     assert_eq!((counter.right, counter.top), (288.0, 64.0));
 
-    let t = pumped(host(TextField::new().with_decoration(
-        InputDecoration::filled_variant()
-            .label_text("Label")
-            .helper_text("Helper")
-            .error_text("Wrong"),
-    )));
+    let t = pumped(host(
+        TextField::new().with_decoration(
+            InputDecoration::filled_variant()
+                .label_text("Label")
+                .helper_text("Helper")
+                .error_text("Wrong"),
+        ),
+    ));
     assert!(t.find_text("Helper").is_empty());
     let error = t.global_rect(t.find_text("Wrong")[0]).unwrap();
     assert_eq!((error.left, error.top), (12.0, 64.0));
@@ -215,12 +250,14 @@ fn helper_error_and_counter_sit_below_the_container() {
 
 #[test]
 fn prefix_and_suffix_icons_take_48_wide_slots() {
-    let t = pumped(host(TextField::new().with_decoration(
-        InputDecoration::filled_variant()
-            .label_text("Label")
-            .prefix_icon(Icon::new(Icons::search()))
-            .suffix_icon(Icon::new(Icons::close())),
-    )));
+    let t = pumped(host(
+        TextField::new().with_decoration(
+            InputDecoration::filled_variant()
+                .label_text("Label")
+                .prefix_icon(Icon::new(Icons::search()))
+                .suffix_icon(Icon::new(Icons::close())),
+        ),
+    ));
     assert_eq!(t.size(decorator(&t)).unwrap().height, 56.0);
     let icons = t.find_by_type::<Icon>();
     let prefix = t.global_rect(icons[0]).unwrap();
@@ -233,12 +270,14 @@ fn prefix_and_suffix_icons_take_48_wide_slots() {
 
 #[test]
 fn prefix_and_suffix_text_show_once_the_label_floats() {
-    let mut t = pumped(host(TextField::new().with_decoration(
-        InputDecoration::filled_variant()
-            .label_text("Label")
-            .prefix_text("$")
-            .suffix_text("kg"),
-    )));
+    let mut t = pumped(host(
+        TextField::new().with_decoration(
+            InputDecoration::filled_variant()
+                .label_text("Label")
+                .prefix_text("$")
+                .suffix_text("kg"),
+        ),
+    ));
     let input = t.global_rect(editable(&t)).unwrap();
     let dollar = text_width(body_large(), "$");
     let kg = text_width(body_large(), "kg");
@@ -294,9 +333,13 @@ fn on_changed_and_on_submitted_run() {
 
 #[test]
 fn error_state_colors_the_border_label_and_caret() {
-    let mut t = pumped(host(TextField::new().with_decoration(
-        InputDecoration::filled_variant().label_text("Label").error_text("Bad"),
-    )));
+    let mut t = pumped(host(
+        TextField::new().with_decoration(
+            InputDecoration::filled_variant()
+                .label_text("Label")
+                .error_text("Bad"),
+        ),
+    ));
     let e = editable(&t);
     t.show_keyboard(e);
     t.pump_and_settle().unwrap();
@@ -313,21 +356,34 @@ fn error_state_colors_the_border_label_and_caret() {
         .iter()
         .filter(|d| matches!(d, Drawn::Glyphs(..)) && same_color(d.color(), error))
         .count();
-    assert!(glyphs >= 2, "{glyphs} {:?}", ops.iter().filter(|d| matches!(d, Drawn::Glyphs(..))).collect::<Vec<_>>());
+    assert!(
+        glyphs >= 2,
+        "{glyphs} {:?}",
+        ops.iter()
+            .filter(|d| matches!(d, Drawn::Glyphs(..)))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
 fn disabled_field_refuses_focus_and_dims() {
-    let mut t = pumped(host(TextField::new().enabled(false).with_decoration(
-        InputDecoration::filled_variant().label_text("Label"),
-    )));
+    let mut t =
+        pumped(host(TextField::new().enabled(false).with_decoration(
+            InputDecoration::filled_variant().label_text("Label"),
+        )));
     t.tap_at(Offset::new(100.0, 36.0));
     t.pump().unwrap();
     assert!(!field_state(&t, TextFieldState::is_focused));
     let on_surface = scheme().on_surface;
-    let line = drawn(&t).into_iter().find(|d| matches!(d, Drawn::Line(..))).unwrap();
+    let line = drawn(&t)
+        .into_iter()
+        .find(|d| matches!(d, Drawn::Line(..)))
+        .unwrap();
     assert!(same_color(line.color(), on_surface.scale_alpha(0.38)));
-    let fill = drawn(&t).into_iter().find(|d| matches!(d, Drawn::RRect(..))).unwrap();
+    let fill = drawn(&t)
+        .into_iter()
+        .find(|d| matches!(d, Drawn::RRect(..)))
+        .unwrap();
     assert!(same_color(fill.color(), on_surface.scale_alpha(0.04)));
 }
 
@@ -354,7 +410,9 @@ fn tap_anywhere_focuses_and_shows_the_caret() {
 
 #[test]
 fn hover_darkens_the_border() {
-    let mut t = pumped(host(TextField::new().with_decoration(InputDecoration::outlined().label_text("Label"))));
+    let mut t = pumped(host(
+        TextField::new().with_decoration(InputDecoration::outlined().label_text("Label")),
+    ));
     let border = |t: &WidgetTester| {
         drawn(t)
             .into_iter()
@@ -371,7 +429,9 @@ fn hover_darkens_the_border() {
 
 #[test]
 fn obscured_text_hides_copy_and_cut() {
-    let mut t = pumped(host(TextField::new().controller_text("secret").obscure_text(true)));
+    let mut t = pumped(host(
+        TextField::new().controller_text("secret").obscure_text(true),
+    ));
     let e = editable(&t);
     t.show_keyboard(e);
     t.pump().unwrap();
@@ -428,7 +488,10 @@ fn long_press_selects_a_word_and_shows_handles_and_toolbar() {
     t.pump().unwrap();
     assert_eq!(controller(&t).selection(&t), TextSelection::new(6, 11));
     assert!(field_state(&t, TextFieldState::handles_visible));
-    assert_eq!(field_state(&t, TextFieldState::toolbar), Some(ToolbarKind::Mobile));
+    assert_eq!(
+        field_state(&t, TextFieldState::toolbar),
+        Some(ToolbarKind::Mobile)
+    );
     let start = text_width(style.clone(), "hello ");
     let end = text_width(style, "hello world");
     let rects = handle_rects(&t);
@@ -441,8 +504,7 @@ fn long_press_selects_a_word_and_shows_handles_and_toolbar() {
     let material = t
         .find_by_type::<molt_material::Material>()
         .into_iter()
-        .filter(|&m| t.owner().descendants(bar).contains(&m))
-        .last()
+        .rfind(|&m| t.owner().descendants(bar).contains(&m))
         .unwrap();
     let rect = t.global_rect(material).unwrap();
     assert_eq!(rect.top, 44.0);
@@ -476,7 +538,10 @@ fn dragging_the_end_handle_extends_by_glyphs() {
     assert_eq!(controller(&t).selection(&t), TextSelection::new(0, 8));
     // The handle followed.
     let moved = handle_rects(&t)[1];
-    assert!((moved.left - text_width(style, "hello wo")).abs() < 1e-3, "{moved:?}");
+    assert!(
+        (moved.left - text_width(style, "hello wo")).abs() < 1e-3,
+        "{moved:?}"
+    );
 }
 
 #[test]
@@ -565,7 +630,10 @@ fn right_click_opens_the_context_menu_at_the_pointer() {
     let mut g = t.start_gesture_with(at, PointerDeviceKind::Mouse, PointerButtons::SECONDARY);
     g.up(&mut t);
     t.pump().unwrap();
-    assert_eq!(field_state(&t, TextFieldState::toolbar), Some(ToolbarKind::Desktop(at)));
+    assert_eq!(
+        field_state(&t, TextFieldState::toolbar),
+        Some(ToolbarKind::Desktop(at))
+    );
     assert!(!field_state(&t, TextFieldState::handles_visible));
     let menu = t.find_by_type::<DesktopTextSelectionToolbar>()[0];
     let material = t
@@ -587,7 +655,11 @@ fn right_click_opens_the_context_menu_at_the_pointer() {
 #[test]
 fn mouse_selection_shows_no_handles_and_a_press_elsewhere_hides_the_toolbar() {
     let mut t = pumped(bare("hello world"));
-    let mut g = t.start_gesture_with(Offset::new(2.0, 12.0), PointerDeviceKind::Mouse, PointerButtons::PRIMARY);
+    let mut g = t.start_gesture_with(
+        Offset::new(2.0, 12.0),
+        PointerDeviceKind::Mouse,
+        PointerButtons::PRIMARY,
+    );
     g.move_to(&mut t, Offset::new(40.0, 12.0));
     g.up(&mut t);
     t.pump().unwrap();

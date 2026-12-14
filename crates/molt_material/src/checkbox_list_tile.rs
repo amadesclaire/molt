@@ -41,7 +41,13 @@ impl TileParts {
     /// The tile with `control` placed by the affinity (`leading_default`
     /// for [`ListTileControlAffinity::Platform`]) and `secondary` on the
     /// other side.
-    fn tile(&self, control: Widget, leading_default: bool, enabled: bool, on_tap: Option<Rc<dyn Fn(&mut EventCx<'_>)>>) -> ListTile {
+    fn tile(
+        &self,
+        control: Widget,
+        leading_default: bool,
+        enabled: bool,
+        on_tap: Option<molt_widgets::Callback>,
+    ) -> ListTile {
         let leading = match self.affinity {
             ListTileControlAffinity::Leading => true,
             ListTileControlAffinity::Trailing => false,
@@ -52,7 +58,10 @@ impl TileParts {
         } else {
             (self.secondary.clone(), Some(control))
         };
-        let mut tile = ListTile::new().enabled(enabled).selected(self.selected).three_line(self.is_three_line);
+        let mut tile = ListTile::new()
+            .enabled(enabled)
+            .selected(self.selected)
+            .three_line(self.is_three_line);
         tile.leading = lead;
         tile.trailing = trail;
         tile.title.clone_from(&self.title);
@@ -173,8 +182,7 @@ impl CheckboxListTile {
         match self.value {
             Some(false) => Some(true),
             Some(true) if self.tristate => None,
-            Some(true) => Some(false),
-            None => Some(false),
+            Some(true) | None => Some(false),
         }
     }
 }
@@ -191,8 +199,13 @@ impl StatelessWidget for CheckboxListTile {
             checkbox = checkbox.on_changed(move |cx, v| f(cx, v));
         }
         let next = self.next_value();
-        let on_tap = self.on_changed.clone().map(|f| -> Rc<dyn Fn(&mut EventCx<'_>)> { Rc::new(move |cx| f(cx, next)) });
-        self.parts.tile(checkbox.into_widget(), false, enabled, on_tap).into_widget()
+        let on_tap = self
+            .on_changed
+            .clone()
+            .map(|f| -> Rc<dyn Fn(&mut EventCx<'_>)> { Rc::new(move |cx| f(cx, next)) });
+        self.parts
+            .tile(checkbox.into_widget(), false, enabled, on_tap)
+            .into_widget()
     }
 }
 
@@ -243,8 +256,13 @@ impl StatelessWidget for SwitchListTile {
             switch = switch.on_changed(move |cx, v| f(cx, v));
         }
         let next = !self.value;
-        let on_tap = self.on_changed.clone().map(|f| -> Rc<dyn Fn(&mut EventCx<'_>)> { Rc::new(move |cx| f(cx, next)) });
-        self.parts.tile(switch.into_widget(), false, enabled, on_tap).into_widget()
+        let on_tap = self
+            .on_changed
+            .clone()
+            .map(|f| -> Rc<dyn Fn(&mut EventCx<'_>)> { Rc::new(move |cx| f(cx, next)) });
+        self.parts
+            .tile(switch.into_widget(), false, enabled, on_tap)
+            .into_widget()
     }
 }
 
@@ -335,6 +353,8 @@ impl<T: Clone + PartialEq + 'static> StatelessWidget for RadioListTile<T> {
             })
         });
         // Flutter puts the radio first on every platform.
-        self.parts.tile(radio.into_widget(), true, enabled, on_tap).into_widget()
+        self.parts
+            .tile(radio.into_widget(), true, enabled, on_tap)
+            .into_widget()
     }
 }

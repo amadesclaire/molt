@@ -8,13 +8,14 @@ use std::rc::Rc;
 use molt_core::{Color, Offset, RRect, Radius, Rect, Size, TextDirection};
 use molt_paint::{Canvas, Paint};
 use molt_widgets::{
-    BuildCx, CustomPaint, CustomPainter, Directionality, EventCx, GestureDetector, HitTestBehavior, IntoWidget,
-    LayoutBuilder, MouseCursor, MouseRegion, SizedBox, State, StateHandle, StatefulWidget, Widget,
+    BuildCx, CustomPaint, CustomPainter, Directionality, EventCx, GestureDetector, HitTestBehavior,
+    IntoWidget, LayoutBuilder, MouseCursor, MouseRegion, SizedBox, State, StateHandle, StatefulWidget,
+    Widget,
 };
 
 use crate::slider::{
-    SLIDER_ACTIVE_TRACK_EXTRA, SLIDER_HEIGHT, SLIDER_OVERLAY_RADIUS, SLIDER_PREFERRED_WIDTH, SLIDER_THUMB_RADIUS,
-    SLIDER_TRACK_HEIGHT, SLIDER_TRACK_INSET,
+    SLIDER_ACTIVE_TRACK_EXTRA, SLIDER_HEIGHT, SLIDER_OVERLAY_RADIUS, SLIDER_PREFERRED_WIDTH,
+    SLIDER_THUMB_RADIUS, SLIDER_TRACK_HEIGHT, SLIDER_TRACK_INSET,
 };
 use crate::theme::Theme;
 
@@ -249,7 +250,6 @@ impl State<RangeSlider> for RangeSliderState {
             crate::alpha_blend(scheme.on_surface.scale_alpha(0.38), scheme.surface)
         };
         let overlay = match (enabled, self.dragging.is_some(), self.hovered) {
-            (false, _, _) => Color::TRANSPARENT,
             (true, true, _) => active.scale_alpha(0.1),
             (true, false, true) => active.scale_alpha(0.08),
             _ => Color::TRANSPARENT,
@@ -283,7 +283,9 @@ impl State<RangeSlider> for RangeSliderState {
             let (w1, w2, w3, w4, w5) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
             GestureDetector::new()
                 .behavior(HitTestBehavior::Opaque)
-                .on_tap_down(move |cx, d| begin(cx, handle, &w1, fraction_at(d.local_position.dx, width, rtl)))
+                .on_tap_down(move |cx, d| {
+                    begin(cx, handle, &w1, fraction_at(d.local_position.dx, width, rtl));
+                })
                 .on_tap_up(move |cx, _| end(cx, handle, &w2))
                 .on_horizontal_drag_start(move |cx, d| {
                     if handle.read(cx, |s| s.dragging.is_none()).unwrap_or(true) {
@@ -308,7 +310,11 @@ impl State<RangeSlider> for RangeSliderState {
                 .into_widget()
         });
         MouseRegion::new()
-            .cursor(if enabled { MouseCursor::Click } else { MouseCursor::Defer })
+            .cursor(if enabled {
+                MouseCursor::Click
+            } else {
+                MouseCursor::Defer
+            })
             .on_enter(move |cx, _| {
                 handle.set_state(cx, |s| s.hovered = true);
             })
@@ -413,7 +419,13 @@ impl CustomPainter for RangeSliderPainter {
         }
         for c in [s, e] {
             let rect = Rect::from_center(c, 2.0 * SLIDER_THUMB_RADIUS, 2.0 * SLIDER_THUMB_RADIUS);
-            crate::material::paint_shape_shadow(canvas, crate::MaterialShape::Circle, rect, self.shadow_color, 1.0);
+            crate::material::paint_shape_shadow(
+                canvas,
+                crate::MaterialShape::Circle,
+                rect,
+                self.shadow_color,
+                1.0,
+            );
             canvas.draw_circle(c, SLIDER_THUMB_RADIUS, &Paint::fill(self.thumb_color));
         }
     }

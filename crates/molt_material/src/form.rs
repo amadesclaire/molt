@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use molt_widgets::testing::WidgetTester;
 use molt_widgets::{
-    BuildCx, BuildOwner, Callback, ElementId, EventCx, GlobalKey, InheritedWidget, IntoWidget, OwnerContext, State,
-    StateHandle, StatefulWidget, StatelessWidget, Widget,
+    BuildCx, BuildOwner, Callback, ElementId, EventCx, GlobalKey, InheritedWidget, IntoWidget, OwnerContext,
+    State, StateHandle, StatefulWidget, StatelessWidget, Widget,
 };
 
 /// When fields validate on their own. Flutter's `AutovalidateMode`.
@@ -136,7 +136,9 @@ impl InheritedWidget for FormScope {
     }
 
     fn update_should_notify(&self, old: &Self) -> bool {
-        self.generation != old.generation || self.mode != old.mode || self.has_interacted != old.has_interacted
+        self.generation != old.generation
+            || self.mode != old.mode
+            || self.has_interacted != old.has_interacted
     }
 }
 

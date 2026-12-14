@@ -52,7 +52,12 @@ fn tap_text(t: &mut WidgetTester, text: &str) {
 
 fn field_text(t: &WidgetTester, index: usize) -> String {
     let e = t.find_by_type::<EditableText>()[index];
-    let w = t.owner().widget(e).unwrap().downcast_ref::<EditableText>().unwrap();
+    let w = t
+        .owner()
+        .widget(e)
+        .unwrap()
+        .downcast_ref::<EditableText>()
+        .unwrap();
     w.controller.unwrap().text(t)
 }
 
@@ -123,7 +128,10 @@ fn form_validates_saves_and_resets() {
 #[test]
 fn form_autovalidates_always_and_after_interaction() {
     let saved = log();
-    let t = pumped(host(300.0, form(GlobalKey::new(), &saved, AutovalidateMode::Always)));
+    let t = pumped(host(
+        300.0,
+        form(GlobalKey::new(), &saved, AutovalidateMode::Always),
+    ));
     assert_eq!(t.find_text("Required").len(), 1);
 
     let mut t = pumped(host(
@@ -237,6 +245,8 @@ fn dropdown_menu_escape_closes_and_tap_selects() {
     t.tap_at(Offset::new(100.0, 28.0));
     t.pump().unwrap();
     assert!(menu_state(&t, DropdownMenuState::is_open));
+    // The selected entry opens highlighted.
+    assert_eq!(menu_state(&t, DropdownMenuState::highlighted), Some(2));
     t.send_key_down_up(LogicalKey::Escape);
     t.pump().unwrap();
     assert!(!menu_state(&t, DropdownMenuState::is_open));
@@ -260,19 +270,24 @@ fn dropdown_menu_sizes_to_the_widest_entry() {
     ));
     let wide = pumped(host(
         400.0,
-        Align::new(Alignment::TOP_LEFT)
-            .child(DropdownMenu::new(vec![DropdownMenuEntry::new(1, "A much longer entry label")])),
+        Align::new(Alignment::TOP_LEFT).child(DropdownMenu::new(vec![DropdownMenuEntry::new(
+            1,
+            "A much longer entry label",
+        )])),
     ));
     let width = |t: &WidgetTester| t.size(t.find_by_type::<DropdownMenu<i32>>()[0]).unwrap().width;
     assert!(width(&wide) > width(&narrow) + 100.0);
     // Under loose height constraints the field stays 56 high, and the menu
     // opens right below it: 8 of padding, then 48 high items.
     let mut t = narrow;
-    assert_eq!(t.size(t.find_by_type::<DropdownMenu<i32>>()[0]).unwrap().height, 56.0);
+    assert_eq!(
+        t.size(t.find_by_type::<DropdownMenu<i32>>()[0]).unwrap().height,
+        56.0
+    );
     t.tap_at(Offset::new(20.0, 28.0));
     t.pump().unwrap();
     let item = t.global_rect(*t.find_text("A").last().unwrap()).unwrap();
-    assert_eq!(item.center().y, 56.0 + 8.0 + 24.0);
+    assert_eq!(item.center().dy, 56.0 + 8.0 + 24.0);
 }
 
 #[test]
@@ -328,7 +343,10 @@ fn autocomplete_shows_options_and_selects_with_keys() {
     t.send_key_down_up(LogicalKey::ArrowDown);
     t.pump().unwrap();
     let e = t.find_by_type::<Autocomplete<String>>()[0];
-    assert_eq!(t.state::<AutocompleteState, _>(e, AutocompleteState::highlighted), Some(1));
+    assert_eq!(
+        t.state::<AutocompleteState, _>(e, AutocompleteState::highlighted),
+        Some(1)
+    );
     t.send_key_down_up(LogicalKey::Enter);
     t.pump().unwrap();
     assert_eq!(*chosen.borrow(), ["bobcat"]);
@@ -378,7 +396,10 @@ fn segmented(multi: bool, initial: Vec<&'static str>, log: &Log) -> Widget {
 #[test]
 fn segmented_button_single_selection() {
     let changes = log();
-    let mut t = pumped(host(400.0, Align::new(Alignment::TOP_LEFT).child(segmented(false, vec!["week"], &changes))));
+    let mut t = pumped(host(
+        400.0,
+        Align::new(Alignment::TOP_LEFT).child(segmented(false, vec!["week"], &changes)),
+    ));
     let e = t.find_by_type::<SegmentedButton<&str>>()[0];
     assert_eq!(t.size(e).unwrap().height, 48.0);
     // Equal widths.
@@ -402,13 +423,20 @@ fn segmented_button_single_selection() {
     assert_eq!(*changes.borrow(), ["month", "day"]);
     // The selected segment is filled with the secondary container.
     let fill = ThemeData::light().color_scheme.secondary_container;
-    assert!(drawn(&t).iter().any(|d| d.is_fill() && same_color(d.color(), fill)));
+    assert!(
+        drawn(&t)
+            .iter()
+            .any(|d| d.is_fill() && same_color(d.color(), fill))
+    );
 }
 
 #[test]
 fn segmented_button_multi_selection() {
     let changes = log();
-    let mut t = pumped(host(400.0, Align::new(Alignment::TOP_LEFT).child(segmented(true, vec!["day"], &changes))));
+    let mut t = pumped(host(
+        400.0,
+        Align::new(Alignment::TOP_LEFT).child(segmented(true, vec!["day"], &changes)),
+    ));
     tap_text(&mut t, "Week");
     tap_text(&mut t, "Day");
     tap_text(&mut t, "Week");
@@ -485,14 +513,19 @@ fn list_tiles_toggle_on_a_tap_anywhere() {
             .title(Text::new("Radio"))
             .on_changed(move |_, v| c.borrow_mut().push(format!("radio {v:?}")))
             .into_widget(),
-        CheckboxListTile::new(true).title(Text::new("Disabled")).into_widget(),
+        CheckboxListTile::new(true)
+            .title(Text::new("Disabled"))
+            .into_widget(),
     ]);
     let mut t = pumped(host(360.0, tiles));
     tap_text(&mut t, "Check");
     tap_text(&mut t, "Switch");
     tap_text(&mut t, "Radio");
     tap_text(&mut t, "Disabled");
-    assert_eq!(*changes.borrow(), ["check Some(true)", "switch false", "radio Some(1)"]);
+    assert_eq!(
+        *changes.borrow(),
+        ["check Some(true)", "switch false", "radio Some(1)"]
+    );
     // A tap on the far end of a tile (away from the text) works too.
     let check = t.global_rect(t.find_text("Check")[0]).unwrap();
     t.tap_at(Offset::new(200.0, check.center().dy));

@@ -596,7 +596,11 @@ pub(crate) fn resolve(d: &InputDecoration, theme: &ThemeData, s: DecoratorStates
     let scheme = &theme.color_scheme;
     let text = &theme.text_theme;
     let dim = scheme.on_surface.scale_alpha(0.38);
-    let variant = if s.disabled { dim } else { scheme.on_surface_variant };
+    let variant = if s.disabled {
+        dim
+    } else {
+        scheme.on_surface_variant
+    };
     let base_border = d.border.or(it.border).unwrap_or_default();
     let state_border = if s.disabled {
         if s.error {
@@ -629,7 +633,10 @@ pub(crate) fn resolve(d: &InputDecoration, theme: &ThemeData, s: DecoratorStates
                 .or(it.fill_color)
                 .map_or(scheme.on_surface.scale_alpha(0.04), |c| c.scale_alpha(0.38))
         } else {
-            let base = d.fill_color.or(it.fill_color).unwrap_or(scheme.surface_container_highest);
+            let base = d
+                .fill_color
+                .or(it.fill_color)
+                .unwrap_or(scheme.surface_container_highest);
             if s.hovered && !s.focused {
                 let hover = d
                     .hover_color
@@ -658,25 +665,28 @@ pub(crate) fn resolve(d: &InputDecoration, theme: &ThemeData, s: DecoratorStates
     } else {
         4.0 + FLOATING_LABEL_SCALE * label_style.font_size.unwrap_or(16.0)
     };
-    let padding = d.content_padding.or(it.content_padding).unwrap_or(if is_collapsed {
-        EdgeInsets::ZERO
-    } else if base_border.is_outline() {
-        if is_dense {
-            EdgeInsets::ltrb(12.0, 16.0, 12.0, 8.0)
+    let padding = d
+        .content_padding
+        .or(it.content_padding)
+        .unwrap_or(if is_collapsed {
+            EdgeInsets::ZERO
+        } else if base_border.is_outline() {
+            if is_dense {
+                EdgeInsets::ltrb(12.0, 16.0, 12.0, 8.0)
+            } else {
+                EdgeInsets::ltrb(12.0, 20.0, 12.0, 12.0)
+            }
+        } else if filled {
+            if is_dense {
+                EdgeInsets::ltrb(12.0, 4.0, 12.0, 4.0)
+            } else {
+                EdgeInsets::ltrb(12.0, 8.0, 12.0, 8.0)
+            }
+        } else if is_dense {
+            EdgeInsets::ltrb(0.0, 4.0, 0.0, 4.0)
         } else {
-            EdgeInsets::ltrb(12.0, 20.0, 12.0, 12.0)
-        }
-    } else if filled {
-        if is_dense {
-            EdgeInsets::ltrb(12.0, 4.0, 12.0, 4.0)
-        } else {
-            EdgeInsets::ltrb(12.0, 8.0, 12.0, 8.0)
-        }
-    } else if is_dense {
-        EdgeInsets::ltrb(0.0, 4.0, 0.0, 4.0)
-    } else {
-        EdgeInsets::ltrb(0.0, 8.0, 0.0, 8.0)
-    });
+            EdgeInsets::ltrb(0.0, 8.0, 0.0, 8.0)
+        });
     let style_or = |own: &Option<TextStyle>, themed: &Option<TextStyle>, base: &TextStyle, color: Color| {
         // Flutter: the M3 default (theme style in the state color) merged
         // with the theme's and then the decoration's style.
@@ -720,7 +730,10 @@ pub(crate) fn resolve(d: &InputDecoration, theme: &ThemeData, s: DecoratorStates
             .floating_label_behavior
             .or(it.floating_label_behavior)
             .unwrap_or_default(),
-        align_label_with_hint: d.align_label_with_hint.or(it.align_label_with_hint).unwrap_or(false),
+        align_label_with_hint: d
+            .align_label_with_hint
+            .or(it.align_label_with_hint)
+            .unwrap_or(false),
     }
 }
 
@@ -867,7 +880,10 @@ impl RenderInputDecorator {
     /// padding, applied from the center line.
     fn path_gap(&self) -> Option<(f64, f64)> {
         let label = self.computed.label?;
-        let InputBorder::Outline { side, gap_padding, .. } = self.config.border else {
+        let InputBorder::Outline {
+            side, gap_padding, ..
+        } = self.config.border
+        else {
             return None;
         };
         let t = self.config.float_progress;
@@ -894,11 +910,10 @@ impl RenderInputDecorator {
     }
 
     fn vertical_factor(&self) -> f64 {
-        let align = self.config.text_align_vertical.unwrap_or(if self.is_outline_aligned() {
-            0.0
-        } else {
-            -1.0
-        });
+        let align = self
+            .config
+            .text_align_vertical
+            .unwrap_or(if self.is_outline_aligned() { 0.0 } else { -1.0 });
         f64::midpoint(align, 1.0)
     }
 
@@ -950,7 +965,9 @@ fn layout_line_box(
     };
     let size = ctx.layout_child(id, constraints.normalize());
     boxes.size[slot as usize] = size;
-    boxes.baseline[slot as usize] = ctx.child_baseline(id, TextBaseline::Alphabetic).unwrap_or(size.height);
+    boxes.baseline[slot as usize] = ctx
+        .child_baseline(id, TextBaseline::Alphabetic)
+        .unwrap_or(size.height);
 }
 
 /// The vertical results of [`RenderInputDecorator::layout_vertical`].
@@ -982,15 +999,34 @@ impl RenderInputDecorator {
         let width = if constraints.max_width.is_finite() {
             constraints.max_width
         } else {
-            let input = ids[S::Input as usize].map_or(0.0, |id| ctx.child_max_intrinsic_width(id, f64::INFINITY));
+            let input =
+                ids[S::Input as usize].map_or(0.0, |id| ctx.child_max_intrinsic_width(id, f64::INFINITY));
             constraints.constrain_width(
-                pad.horizontal() + b.w(S::PrefixIcon) + b.w(S::Prefix) + input + b.w(S::Suffix) + b.w(S::SuffixIcon),
+                pad.horizontal()
+                    + b.w(S::PrefixIcon)
+                    + b.w(S::Prefix)
+                    + input
+                    + b.w(S::Suffix)
+                    + b.w(S::SuffixIcon),
             )
         };
-        let start_pad = if ids[S::PrefixIcon as usize].is_some() { 0.0 } else { pad.left };
-        let end_pad = if ids[S::SuffixIcon as usize].is_some() { 0.0 } else { pad.right };
+        let start_pad = if ids[S::PrefixIcon as usize].is_some() {
+            0.0
+        } else {
+            pad.left
+        };
+        let end_pad = if ids[S::SuffixIcon as usize].is_some() {
+            0.0
+        } else {
+            pad.right
+        };
         let input_width = (width
-            - (start_pad + b.w(S::PrefixIcon) + b.w(S::Prefix) + b.w(S::Suffix) + b.w(S::SuffixIcon) + end_pad))
+            - (start_pad
+                + b.w(S::PrefixIcon)
+                + b.w(S::Prefix)
+                + b.w(S::Suffix)
+                + b.w(S::SuffixIcon)
+                + end_pad))
             .max(0.0);
         let t = self.config.float_progress;
         let inverted_scale = 1.0 + (1.0 / FLOATING_LABEL_SCALE - 1.0) * t;
@@ -999,11 +1035,23 @@ impl RenderInputDecorator {
             suffix_icon_width *= 1.0 - t;
         }
         let label_width = (width - (pad.left + b.w(S::PrefixIcon) + suffix_icon_width + pad.right)).max(0.0);
-        layout_line_box(ctx, &mut b, ids, S::Label, with_max_width(loose, label_width * inverted_scale));
+        layout_line_box(
+            ctx,
+            &mut b,
+            ids,
+            S::Label,
+            with_max_width(loose, label_width * inverted_scale),
+        );
         layout_line_box(ctx, &mut b, ids, S::Hint, with_width(loose, input_width));
         layout_line_box(ctx, &mut b, ids, S::Counter, content);
         let helper_width = (content.max_width - b.w(S::Counter)).max(0.0);
-        layout_line_box(ctx, &mut b, ids, S::HelperError, with_max_width(content, helper_width));
+        layout_line_box(
+            ctx,
+            &mut b,
+            ids,
+            S::HelperError,
+            with_max_width(content, helper_width),
+        );
         (b, width.max(0.0))
     }
 
@@ -1020,20 +1068,35 @@ impl RenderInputDecorator {
         use DecoratorSlot as S;
         let pad = self.config.content_padding;
         let has = |s: S| ids[s as usize].is_some();
-        let label_height = if has(S::Label) { self.config.floating_label_height } else { 0.0 };
+        let label_height = if has(S::Label) {
+            self.config.floating_label_height
+        } else {
+            0.0
+        };
         let top_height = if self.config.border.is_outline() {
             (label_height - b.b(S::Label)).max(0.0)
         } else {
             label_height
         };
-        let counter_height = if has(S::Counter) { b.b(S::Counter) + SUBTEXT_GAP } else { 0.0 };
+        let counter_height = if has(S::Counter) {
+            b.b(S::Counter) + SUBTEXT_GAP
+        } else {
+            0.0
+        };
         let helper_exists = has(S::HelperError) && b.h(S::HelperError) > 0.0;
-        let helper_height = if helper_exists { b.h(S::HelperError) + SUBTEXT_GAP } else { 0.0 };
+        let helper_height = if helper_exists {
+            b.h(S::HelperError) + SUBTEXT_GAP
+        } else {
+            0.0
+        };
         let bottom_height = counter_height.max(helper_height);
         let input_constraints = with_width(
-            constraints
-                .loosen()
-                .deflate(EdgeInsets::ltrb(0.0, pad.top + top_height, 0.0, pad.bottom + bottom_height)),
+            constraints.loosen().deflate(EdgeInsets::ltrb(
+                0.0,
+                pad.top + top_height,
+                0.0,
+                pad.bottom + bottom_height,
+            )),
             input_width,
         );
         layout_line_box(ctx, b, ids, S::Input, input_constraints);
@@ -1057,18 +1120,23 @@ impl RenderInputDecorator {
         } else {
             content_height.max(min_height).min(max_height)
         };
-        let interactive_adjustment =
-            if min_height > content_height { (min_height - content_height) / 2.0 } else { 0.0 };
+        let interactive_adjustment = if min_height > content_height {
+            (min_height - content_height) / 2.0
+        } else {
+            0.0
+        };
         let overflow = (content_height - max_height).max(0.0);
         let factor = self.vertical_factor();
         let baseline_adjustment = fix_above - overflow * (1.0 - factor);
-        let top_baseline = pad.top + top_height + internal_baseline + baseline_adjustment + interactive_adjustment;
+        let top_baseline =
+            pad.top + top_height + internal_baseline + baseline_adjustment + interactive_adjustment;
         let max_content_height = container_height - pad.vertical() - top_height;
         let alignable = fix_above + input_height + fix_below;
         let max_vertical_offset = max_content_height - alignable;
         let input_baseline = top_baseline + max_vertical_offset * factor;
         let baseline = if self.is_outline_aligned() {
-            let center = internal_baseline + baseline_adjustment / 2.0 + (container_height - input_height) / 2.0;
+            let center =
+                internal_baseline + baseline_adjustment / 2.0 + (container_height - input_height) / 2.0;
             let top = top_baseline;
             let bottom = top_baseline + max_vertical_offset;
             let align = 2.0 * factor - 1.0;
@@ -1159,7 +1227,8 @@ impl RenderInputDecorator {
             if slot == S::Label {
                 self.computed.label = Some(Rect::from_origin_size(offset, size));
                 let mut float_x = offset.dx;
-                if has(S::PrefixIcon) && !self.config.align_label_with_hint && self.config.border.is_outline() {
+                if has(S::PrefixIcon) && !self.config.align_label_with_hint && self.config.border.is_outline()
+                {
                     float_x += -b.w(S::PrefixIcon) + pad.left;
                 }
                 self.computed.float_start_x = float_x;
@@ -1191,8 +1260,16 @@ impl RenderObject for RenderInputDecorator {
         let ids = self.ids(&children);
         let (mut boxes, width) = self.layout_boxes(ctx, &ids, constraints);
         let pad = self.config.content_padding;
-        let start_pad = if ids[S::PrefixIcon as usize].is_some() { 0.0 } else { pad.left };
-        let end_pad = if ids[S::SuffixIcon as usize].is_some() { 0.0 } else { pad.right };
+        let start_pad = if ids[S::PrefixIcon as usize].is_some() {
+            0.0
+        } else {
+            pad.left
+        };
+        let end_pad = if ids[S::SuffixIcon as usize].is_some() {
+            0.0
+        } else {
+            pad.right
+        };
         let input_width = (width
             - (start_pad
                 + boxes.w(S::PrefixIcon)
@@ -1286,7 +1363,11 @@ impl RenderObject for RenderInputDecorator {
         constraints.constrain(Size::new(width, self.intrinsic_height(ctx, width)))
     }
 
-    fn compute_distance_to_actual_baseline(&self, ctx: &BaselineCtx<'_>, baseline: TextBaseline) -> Option<f64> {
+    fn compute_distance_to_actual_baseline(
+        &self,
+        ctx: &BaselineCtx<'_>,
+        baseline: TextBaseline,
+    ) -> Option<f64> {
         let children: Vec<RenderId> = ctx.children().collect();
         let input = self.ids(&children)[DecoratorSlot::Input as usize]?;
         let b = ctx.child_baseline(input, baseline)?;
@@ -1508,13 +1589,21 @@ fn icon_box(icon: Widget, color: Color, constraints: Option<BoxConstraints>) -> 
         .child(
             Align::new(Alignment::CENTER)
                 .factors(Some(1.0), Some(1.0))
-                .child(IconTheme::merge(IconThemeData::new().with_color(color).with_size(24.0), icon)),
+                .child(IconTheme::merge(
+                    IconThemeData::new().with_color(color).with_size(24.0),
+                    icon,
+                )),
         )
         .into_widget()
 }
 
 impl State<InputDecorator> for InputDecoratorState {
-    fn did_update_widget_with_cx(&mut self, old: &InputDecorator, new: &InputDecorator, cx: &mut BuildCx<'_>) {
+    fn did_update_widget_with_cx(
+        &mut self,
+        old: &InputDecorator,
+        new: &InputDecorator,
+        cx: &mut BuildCx<'_>,
+    ) {
         let behavior = |w: &InputDecorator| w.decoration.floating_label_behavior.unwrap_or_default();
         let was = old.label_should_float(behavior(old));
         let now = new.label_should_float(behavior(new));
@@ -1533,6 +1622,7 @@ impl State<InputDecorator> for InputDecoratorState {
         crate::toggleable::tick(&mut self.float, cx, elapsed);
     }
 
+    #[allow(clippy::too_many_lines, reason = "one slot after another")]
     fn build(&mut self, widget: &InputDecorator, cx: &mut BuildCx<'_>) -> Widget {
         let theme = Theme::of(cx);
         let states = widget.states();
@@ -1547,11 +1637,17 @@ impl State<InputDecorator> for InputDecoratorState {
             slots.push(slot);
             children.push(child);
         };
-        let base = widget.base_style.clone().unwrap_or_else(|| theme.text_theme.body_large.clone());
+        let base = widget
+            .base_style
+            .clone()
+            .unwrap_or_else(|| theme.text_theme.body_large.clone());
         if let Some(child) = &widget.child {
             push(DecoratorSlot::Input, child.clone());
         }
-        let label = d.label.clone().or_else(|| d.label_text.clone().map(|t| Text::new(t).into_widget()));
+        let label = d
+            .label
+            .clone()
+            .or_else(|| d.label_text.clone().map(|t| Text::new(t).into_widget()));
         let label_hidden = r.behavior == FloatingLabelBehavior::Never && !widget.is_empty;
         if let Some(label) = label
             && !label_hidden
@@ -1570,7 +1666,12 @@ impl State<InputDecorator> for InputDecoratorState {
         if let Some(hint) = &d.hint_text {
             let visible = widget.is_empty && !has_inline_label;
             let text = line(base.merge(&r.hint_style), Text::new(hint.clone()).into_widget());
-            push(DecoratorSlot::Hint, Opacity::new(if visible { 1.0 } else { 0.0 }).child(text).into_widget());
+            push(
+                DecoratorSlot::Hint,
+                Opacity::new(if visible { 1.0 } else { 0.0 })
+                    .child(text)
+                    .into_widget(),
+            );
         }
         let affix_visible = !d.has_label() || floating;
         let affix_style = base.merge(&r.affix_style);
@@ -1600,11 +1701,20 @@ impl State<InputDecorator> for InputDecoratorState {
             );
         }
         if let Some(error) = &d.error_text {
-            push(DecoratorSlot::HelperError, line(r.error_style.clone(), Text::new(error.clone()).into_widget()));
+            push(
+                DecoratorSlot::HelperError,
+                line(r.error_style.clone(), Text::new(error.clone()).into_widget()),
+            );
         } else if let Some(helper) = &d.helper_text {
-            push(DecoratorSlot::HelperError, line(r.helper_style.clone(), Text::new(helper.clone()).into_widget()));
+            push(
+                DecoratorSlot::HelperError,
+                line(r.helper_style.clone(), Text::new(helper.clone()).into_widget()),
+            );
         }
-        let counter = d.counter.clone().or_else(|| d.counter_text.clone().map(|t| Text::new(t).into_widget()));
+        let counter = d
+            .counter
+            .clone()
+            .or_else(|| d.counter_text.clone().map(|t| Text::new(t).into_widget()));
         if let Some(counter) = counter {
             push(DecoratorSlot::Counter, line(r.counter_style.clone(), counter));
         }
@@ -1644,7 +1754,10 @@ mod tests {
             focused: true,
             ..DecoratorStates::default()
         };
-        assert_eq!(default_border_side(&s, true, focused), BorderSide::new(s.primary, 2.0));
+        assert_eq!(
+            default_border_side(&s, true, focused),
+            BorderSide::new(s.primary, 2.0)
+        );
         assert_eq!(
             default_border_side(&s, true, DecoratorStates::default()),
             BorderSide::new(s.outline, 1.0)

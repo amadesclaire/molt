@@ -71,7 +71,10 @@ impl MultiChildLayoutDelegate for ScaffoldLayout {
         if cx.has_child("bottom_navigation_bar") {
             let h = cx.layout_child("bottom_navigation_bar", full_width).height;
             bottom_widgets += h;
-            cx.position_child("bottom_navigation_bar", Offset::new(0.0, (size.height - h).max(0.0)));
+            cx.position_child(
+                "bottom_navigation_bar",
+                Offset::new(0.0, (size.height - h).max(0.0)),
+            );
         }
         if cx.has_child("persistent_footer") {
             bottom_widgets += cx.layout_child("persistent_footer", full_width).height;

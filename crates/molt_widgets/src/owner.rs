@@ -491,11 +491,14 @@ impl BuildOwner {
 
     fn sort_dirty(&mut self) {
         let elements = &self.elements;
-        // Shallowest first; among equals, dirty ones first. Dead ids last.
+        // Shallowest first; among equals, clean ones first, as in Flutter's
+        // `Element._sort`. `flush_dirty` steps back over dirty entries after
+        // a resort, so every dirty element must sit after the clean ones of
+        // its depth or it would be skipped. Dead ids last.
         self.dirty.sort_by_key(|&e| {
             elements
                 .get(e)
-                .map_or((usize::MAX, true), |n| (n.depth, !n.dirty))
+                .map_or((usize::MAX, true), |n| (n.depth, n.dirty))
         });
         self.dirty_needs_resort = false;
     }

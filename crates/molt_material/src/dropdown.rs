@@ -5,15 +5,17 @@
 use std::fmt;
 use std::rc::Rc;
 
-use molt_core::{Alignment, BorderRadius, BoxConstraints, Clip, Color, CrossAxisAlignment, EdgeInsets, Offset, Rect};
+use molt_core::{
+    Alignment, BorderRadius, BoxConstraints, Clip, Color, CrossAxisAlignment, EdgeInsets, Offset, Rect,
+};
 use molt_paint::Path;
 use molt_text::TextOverflow;
 use molt_widgets::{
-    BuildCx, Column, CompositedTransformFollower, CompositedTransformTarget, ConstrainedBox, DefaultTextStyle,
-    ElementId, EventCx, Focus, GlobalKey, HitTestBehavior, IgnorePointer, IntoWidget, IntrinsicWidth, KeyEvent,
-    KeyEventKind, KeyEventResult, LayerLink, Listener, LogicalKey, Opacity, OverlayPortal, OverlayPortalController,
-    Padding, Positioned, Row, SingleChildScrollView, SizedBox, Stack, State, StateHandle, StatefulWidget, Text,
-    TextEditingController, Widget,
+    BuildCx, Column, CompositedTransformFollower, CompositedTransformTarget, ConstrainedBox,
+    DefaultTextStyle, ElementId, EventCx, Focus, GlobalKey, HitTestBehavior, IgnorePointer, IntoWidget,
+    IntrinsicWidth, KeyEvent, KeyEventKind, KeyEventResult, LayerLink, Listener, LogicalKey, Opacity,
+    OverlayPortal, OverlayPortalController, Padding, Positioned, Row, SingleChildScrollView, SizedBox, Stack,
+    State, StateHandle, StatefulWidget, Text, TextEditingController, Widget,
 };
 
 use crate::form::{AutovalidateMode, FormField};
@@ -109,6 +111,7 @@ pub type SelectedCallback<T> = Rc<dyn Fn(&mut EventCx<'_>, Option<T>)>;
 
 /// A Material 3 dropdown menu: a text field showing the choice, with a menu
 /// of entries below it. Flutter's `DropdownMenu`.
+#[allow(clippy::struct_excessive_bools, reason = "Flutter's flags")]
 pub struct DropdownMenu<T: Clone + PartialEq + 'static> {
     /// The choices.
     pub entries: Vec<DropdownMenuEntry<T>>,
@@ -335,7 +338,10 @@ impl<T: Clone + PartialEq + 'static> StatefulWidget for DropdownMenu<T> {
 
 type MenuHandle<T> = StateHandle<DropdownMenuState<T>>;
 
-fn widget_of<T: Clone + PartialEq + 'static>(cx: &EventCx<'_>, handle: MenuHandle<T>) -> Option<DropdownMenu<T>> {
+fn widget_of<T: Clone + PartialEq + 'static>(
+    cx: &EventCx<'_>,
+    handle: MenuHandle<T>,
+) -> Option<DropdownMenu<T>> {
     cx.owner()
         .widget(handle.element())?
         .downcast_ref::<DropdownMenu<T>>()
@@ -371,7 +377,11 @@ fn shown<T: Clone + PartialEq + 'static>(widget: &DropdownMenu<T>, filter: Optio
         .entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| query.as_ref().is_none_or(|q| e.label.to_lowercase().contains(q.as_str())))
+        .filter(|(_, e)| {
+            query
+                .as_ref()
+                .is_none_or(|q| e.label.to_lowercase().contains(q.as_str()))
+        })
         .map(|(i, _)| i)
         .collect()
 }
@@ -397,10 +407,26 @@ fn open_menu<T: Clone + PartialEq + 'static>(cx: &mut EventCx<'_>, handle: MenuH
     let screen = screen_rect(cx, handle.element());
     let room = (screen.bottom - rect.bottom - MENU_VERTICAL_PADDING).max(DROPDOWN_MENU_ITEM_HEIGHT);
     let max_height = widget.menu_height.unwrap_or(room);
+    // Like Flutter's build-time search: the entry matching the field's
+    // text (the current selection, usually) opens highlighted.
+    let text = handle
+        .read(cx, |s| controller_of(&widget, s))
+        .flatten()
+        .map(|c| c.text(cx).to_lowercase())
+        .unwrap_or_default();
+    let highlighted = (widget.enable_search && !text.is_empty())
+        .then(|| {
+            widget
+                .entries
+                .iter()
+                .position(|e| e.label.to_lowercase().contains(&text))
+        })
+        .flatten();
     handle.set_state(cx, |s| {
         s.open = true;
         s.field_rect = rect;
         s.menu_max_height = max_height;
+        s.highlighted = highlighted;
     });
     portal.show(cx);
 }
@@ -451,7 +477,9 @@ fn move_highlight<T: Clone + PartialEq + 'static>(cx: &mut EventCx<'_>, handle: 
         return;
     };
     let shown = shown(&widget, filter.as_deref());
-    let enabled: Vec<usize> = (0..shown.len()).filter(|&i| widget.entries[shown[i]].enabled).collect();
+    let enabled: Vec<usize> = (0..shown.len())
+        .filter(|&i| widget.entries[shown[i]].enabled)
+        .collect();
     if enabled.is_empty() {
         return;
     }
@@ -500,7 +528,8 @@ fn on_submit<T: Clone + PartialEq + 'static>(cx: &mut EventCx<'_>, handle: MenuH
     let Some(widget) = widget_of(cx, handle) else {
         return;
     };
-    let Some((open, highlighted, filter)) = handle.read(cx, |s| (s.open, s.highlighted, s.filter.clone())) else {
+    let Some((open, highlighted, filter)) = handle.read(cx, |s| (s.open, s.highlighted, s.filter.clone()))
+    else {
         return;
     };
     if open && let Some(h) = highlighted {
@@ -516,7 +545,11 @@ fn on_submit<T: Clone + PartialEq + 'static>(cx: &mut EventCx<'_>, handle: MenuH
 /// Arrow keys and Escape. The field's editing shortcuts consume arrow key
 /// presses (molt has no `Action.overridable`), so an arrow whose press the
 /// field took acts on its release.
-fn on_key<T: Clone + PartialEq + 'static>(cx: &mut EventCx<'_>, handle: MenuHandle<T>, event: &KeyEvent) -> KeyEventResult {
+fn on_key<T: Clone + PartialEq + 'static>(
+    cx: &mut EventCx<'_>,
+    handle: MenuHandle<T>,
+    event: &KeyEvent,
+) -> KeyEventResult {
     let step = match event.logical {
         LogicalKey::ArrowDown => 1,
         LogicalKey::ArrowUp => -1,
@@ -596,7 +629,11 @@ fn menu_field<T: Clone + PartialEq + 'static>(
     handle: MenuHandle<T>,
     controller: TextEditingController,
 ) -> Widget {
-    let arrow = if state.open { arrow_drop_up() } else { arrow_drop_down() };
+    let arrow = if state.open {
+        arrow_drop_up()
+    } else {
+        arrow_drop_down()
+    };
     let mut decoration = if widget.filled {
         InputDecoration::filled_variant()
     } else {
@@ -637,7 +674,9 @@ fn intrinsic_width<T: Clone + PartialEq + 'static>(widget: &DropdownMenu<T>, fie
         let row = Row::new([
             SizedBox::new(lead, 0.0).into_widget(),
             DefaultTextStyle::new(
-                molt_text::TextStyle::new().with_font_size(16.0).with_letter_spacing(0.5),
+                molt_text::TextStyle::new()
+                    .with_font_size(16.0)
+                    .with_letter_spacing(0.5),
                 Text::new(entry.label.clone()).max_lines(1),
             )
             .into_widget(),
@@ -668,9 +707,15 @@ fn menu_overlay<T: Clone + PartialEq + 'static>(
     handle: MenuHandle<T>,
     widget: &DropdownMenu<T>,
 ) -> Widget {
-    let Some((field_rect, max_height, highlighted, filter, link)) =
-        handle.read(cx, |s| (s.field_rect, s.menu_max_height, s.highlighted, s.filter.clone(), s.link))
-    else {
+    let Some((field_rect, max_height, highlighted, filter, link)) = handle.read(cx, |s| {
+        (
+            s.field_rect,
+            s.menu_max_height,
+            s.highlighted,
+            s.filter.clone(),
+            s.link,
+        )
+    }) else {
         return SizedBox::shrink().into_widget();
     };
     let theme = Theme::of(cx);
@@ -750,13 +795,17 @@ pub(crate) fn menu_item(
     on_surface: Color,
     on_tap: impl Fn(&mut EventCx<'_>) + 'static,
 ) -> Widget {
-    let color = if enabled { on_surface } else { on_surface.scale_alpha(0.38) };
+    let color = if enabled {
+        on_surface
+    } else {
+        on_surface.scale_alpha(0.38)
+    };
     let mut row: Vec<Widget> = Vec::new();
     let icon_theme = crate::icon_theme::IconThemeData::new()
         .with_color(color)
         .with_size(24.0);
     if let Some(icon) = leading {
-        row.push(crate::icon_theme::IconTheme::merge(icon_theme.clone(), icon).into_widget());
+        row.push(crate::icon_theme::IconTheme::merge(icon_theme, icon).into_widget());
         row.push(SizedBox::new(12.0, 0.0).into_widget());
     }
     row.push(
@@ -781,11 +830,11 @@ pub(crate) fn menu_item(
     } else {
         Color::TRANSPARENT
     };
-    let ink = InkWell::new().overlay_color(crate::buttons::state_layer(on_surface)).child(content);
+    let ink = InkWell::new()
+        .overlay_color(crate::buttons::state_layer(on_surface))
+        .child(content);
     let ink = if enabled { ink.on_tap(on_tap) } else { ink };
-    Material::new().color(background)
-        .child(ink)
-        .into_widget()
+    Material::new().color(background).child(ink).into_widget()
 }
 
 // ---------------------------------------------------------------------------
@@ -930,7 +979,11 @@ impl<T: Clone + PartialEq + 'static> State<DropdownButton<T>> for DropdownButton
             .map(|i| i.child.clone())
             .or_else(|| widget.hint.clone())
             .unwrap_or_else(|| SizedBox::shrink().into_widget());
-        let color = if enabled { scheme.on_surface } else { scheme.on_surface.scale_alpha(0.38) };
+        let color = if enabled {
+            scheme.on_surface
+        } else {
+            scheme.on_surface.scale_alpha(0.38)
+        };
         let icon_color = if enabled {
             scheme.on_surface_variant
         } else {
@@ -944,8 +997,11 @@ impl<T: Clone + PartialEq + 'static> State<DropdownButton<T>> for DropdownButton
         let content = DefaultTextStyle::new(
             theme.text_theme.body_large.clone().with_color(color),
             SizedBox::from_options(None, Some(DROPDOWN_MENU_ITEM_HEIGHT)).child(
-                Row::new([label, Icon::new(arrow_drop_down()).color(icon_color).into_widget()])
-                    .cross_axis_alignment(CrossAxisAlignment::Center),
+                Row::new([
+                    label,
+                    Icon::new(arrow_drop_down()).color(icon_color).into_widget(),
+                ])
+                .cross_axis_alignment(CrossAxisAlignment::Center),
             ),
         );
         let underline = widget.underline;
@@ -1005,8 +1061,7 @@ fn button_menu<T: Clone + PartialEq + 'static>(
             let content = DefaultTextStyle::new(
                 style.clone(),
                 SizedBox::from_options(None, Some(DROPDOWN_MENU_ITEM_HEIGHT)).child(
-                    Padding::new(EdgeInsets::symmetric(12.0, 0.0))
-                        .child(Align::left(item.child.clone())),
+                    Padding::new(EdgeInsets::symmetric(12.0, 0.0)).child(Align::left(item.child.clone())),
                 ),
             );
             let background = if selected {
@@ -1014,20 +1069,18 @@ fn button_menu<T: Clone + PartialEq + 'static>(
             } else {
                 Color::TRANSPARENT
             };
-            let ink = InkWell::new().child(content);
-            let ink = if item.enabled {
-                ink.on_tap(move |cx| {
+            let well = InkWell::new().child(content);
+            let well = if item.enabled {
+                well.on_tap(move |cx| {
                     portal.hide(cx);
                     if let Some(f) = &on_changed {
                         f(cx, Some(value.clone()));
                     }
                 })
             } else {
-                ink
+                well
             };
-            Material::new().color(background)
-                .child(ink)
-                .into_widget()
+            Material::new().color(background).child(well).into_widget()
         })
         .collect();
     let menu = menu_surface(&theme, rect.width().max(112.0), f64::INFINITY, items);
@@ -1043,7 +1096,9 @@ struct Align;
 
 impl Align {
     fn left(child: Widget) -> Widget {
-        molt_widgets::Align::new(Alignment::CENTER_LEFT).child(child).into_widget()
+        molt_widgets::Align::new(Alignment::CENTER_LEFT)
+            .child(child)
+            .into_widget()
     }
 }
 
@@ -1059,9 +1114,9 @@ pub struct DropdownButtonFormField<T: Clone + PartialEq + 'static> {
     /// Called with the chosen value.
     pub on_changed: Option<SelectedCallback<T>>,
     /// Checks the value.
-    pub validator: Option<Rc<dyn Fn(Option<&T>) -> Option<String>>>,
+    pub validator: Option<crate::form::FormFieldValidator<T>>,
     /// Receives the value on save.
-    pub on_saved: Option<Rc<dyn Fn(Option<&T>)>>,
+    pub on_saved: Option<crate::form::FormFieldSetter<T>>,
     /// When the field validates on its own.
     pub autovalidate_mode: AutovalidateMode,
 }
@@ -1148,12 +1203,13 @@ impl<T: Clone + PartialEq + 'static> DropdownButtonFormField<T> {
                 decoration.error_text = Some(error.to_owned());
             }
             let user = on_changed.clone();
-            let mut button = DropdownButton::new(items.clone(), state.value().cloned()).on_changed(move |cx, v| {
-                handle.did_change(cx, v.clone());
-                if let Some(f) = &user {
-                    f(cx, v);
-                }
-            });
+            let mut button =
+                DropdownButton::new(items.clone(), state.value().cloned()).on_changed(move |cx, v| {
+                    handle.did_change(cx, v.clone());
+                    if let Some(f) = &user {
+                        f(cx, v);
+                    }
+                });
             button.underline = false;
             button.is_expanded = true;
             InputDecorator::new(decoration, button)
@@ -1164,8 +1220,8 @@ impl<T: Clone + PartialEq + 'static> DropdownButtonFormField<T> {
         if let Some(v) = &self.initial_value {
             field = field.initial_value(v.clone());
         }
-        field.validator = self.validator.clone();
-        field.on_saved = self.on_saved.clone();
+        field.validator.clone_from(&self.validator);
+        field.on_saved.clone_from(&self.on_saved);
         field
     }
 }

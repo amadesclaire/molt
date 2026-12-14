@@ -11,7 +11,7 @@ use molt_material::{
     RangeValues, Scaffold, SegmentedButton, TextField, ThemeData,
 };
 use molt_widgets::testing::WidgetTester;
-use molt_widgets::{Column, IntoWidget, Padding, Row, SizedBox, Widget};
+use molt_widgets::{Column, IntoWidget, Padding, PointerButtons, PointerDeviceKind, Row, SizedBox, Widget};
 
 /// Pumps `home` in a `MaterialApp` with `theme` at `width` x `height` with
 /// a steady caret, settles, runs `act`, and renders the frame.
@@ -44,7 +44,9 @@ fn column(children: Vec<Widget>) -> Widget {
 }
 
 fn sized<M>(width: f64, child: impl IntoWidget<M>) -> Widget {
-    SizedBox::from_options(Some(width), None).child(child).into_widget()
+    SizedBox::from_options(Some(width), None)
+        .child(child)
+        .into_widget()
 }
 
 // ---------------------------------------------------------------------------
@@ -64,9 +66,11 @@ fn field_states(base: fn() -> InputDecoration) -> Widget {
         ),
         sized(
             280.0,
-            TextField::new()
-                .controller_text("Ada Lovelace")
-                .with_decoration(base().label_text("With text").prefix_icon(Icon::new(Icons::person()))),
+            TextField::new().controller_text("Ada Lovelace").with_decoration(
+                base()
+                    .label_text("With text")
+                    .prefix_icon(Icon::new(Icons::person())),
+            ),
         ),
         sized(
             280.0,
@@ -111,8 +115,8 @@ fn toolbar_field() -> Widget {
 }
 
 fn long_press_word(t: &mut WidgetTester) {
-    // On "selection", inside the outlined field 60 below the top padding.
-    t.long_press_at(Offset::new(100.0, 104.0)).unwrap();
+    // On "selection": the field starts at 92 and is 56 high.
+    t.long_press_at(Offset::new(100.0, 120.0)).unwrap();
     t.pump_and_settle().unwrap();
 }
 
@@ -128,8 +132,15 @@ fn dropdown() -> Widget {
     page(DropdownMenu::new(entries).label("Fruit").initial_selection(1))
 }
 
+/// A mouse click, as on desktop (a touch tap would also show the caret
+/// handle).
 fn open_dropdown(t: &mut WidgetTester) {
-    t.tap_at(Offset::new(60.0, 44.0));
+    let mut click = t.start_gesture_with(
+        Offset::new(60.0, 44.0),
+        PointerDeviceKind::Mouse,
+        PointerButtons::PRIMARY,
+    );
+    click.up(t);
     t.pump_and_settle().unwrap();
 }
 
@@ -146,7 +157,10 @@ fn segmented() -> Widget {
         ]
     };
     page(column(vec![
-        sized(360.0, SegmentedButton::new(views(), vec![1]).on_selection_changed(|_, _| {})),
+        sized(
+            360.0,
+            SegmentedButton::new(views(), vec![1]).on_selection_changed(|_, _| {}),
+        ),
         sized(
             360.0,
             SegmentedButton::new(views(), vec![0, 2])
@@ -159,7 +173,10 @@ fn segmented() -> Widget {
 
 fn range_sliders() -> Widget {
     page(column(vec![
-        sized(320.0, RangeSlider::new(RangeValues::new(0.2, 0.7)).on_changed(|_, _| {})),
+        sized(
+            320.0,
+            RangeSlider::new(RangeValues::new(0.2, 0.7)).on_changed(|_, _| {}),
+        ),
         sized(
             320.0,
             RangeSlider::new(RangeValues::new(20.0, 60.0))
@@ -184,8 +201,24 @@ macro_rules! golden {
     };
 }
 
-golden!(text_fields_light, ThemeData::light(), "text_fields_light", 640, 480, text_fields(), nothing);
-golden!(text_fields_dark, ThemeData::dark(), "text_fields_dark", 640, 480, text_fields(), nothing);
+golden!(
+    text_fields_light,
+    ThemeData::light(),
+    "text_fields_light",
+    640,
+    480,
+    text_fields(),
+    nothing
+);
+golden!(
+    text_fields_dark,
+    ThemeData::dark(),
+    "text_fields_dark",
+    640,
+    480,
+    text_fields(),
+    nothing
+);
 golden!(
     text_field_toolbar_light,
     ThemeData::light(),
