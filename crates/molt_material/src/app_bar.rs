@@ -105,6 +105,10 @@ pub struct AppBar {
     pub toolbar_height: Option<f64>,
     /// Style of the title; the theme's title large when unset.
     pub title_text_style: Option<TextStyle>,
+    /// Whether, without a leading widget, a menu button (when the
+    /// scaffold has a drawer) or a back button (when the route can be
+    /// popped) is shown; true when unset.
+    pub automatically_imply_leading: Option<bool>,
 }
 
 impl AppBar {
@@ -152,6 +156,13 @@ impl AppBar {
     /// Centers the title.
     pub fn center_title(mut self, center: bool) -> Self {
         self.center_title = Some(center);
+        self
+    }
+
+    /// Sets whether a leading button is implied.
+    #[must_use]
+    pub fn automatically_imply_leading(mut self, imply: bool) -> Self {
+        self.automatically_imply_leading = Some(imply);
         self
     }
 }
@@ -209,7 +220,20 @@ impl StatelessWidget for AppBar {
             })
         };
         let mut children = Vec::new();
-        if let Some(leading) = &self.leading {
+        let leading = self.leading.clone().or_else(|| {
+            if self.automatically_imply_leading.unwrap_or(true) {
+                crate::drawer::implied_leading(cx)
+            } else {
+                None
+            }
+        });
+        let mut actions = self.actions.clone();
+        if actions.is_empty()
+            && let Some(button) = crate::drawer::implied_end_action(cx)
+        {
+            actions.push(button);
+        }
+        if let Some(leading) = &leading {
             children.push(
                 LayoutId::new(
                     "leading",
@@ -237,13 +261,13 @@ impl StatelessWidget for AppBar {
                 .into_widget(),
             );
         }
-        if !self.actions.is_empty() {
+        if !actions.is_empty() {
             children.push(
                 LayoutId::new(
                     "trailing",
                     IconTheme::merge(
                         IconThemeData::new().with_color(actions_color).with_size(24.0),
-                        Row::new(self.actions.clone()).main_axis_size(MainAxisSize::Min),
+                        Row::new(actions).main_axis_size(MainAxisSize::Min),
                     ),
                 )
                 .into_widget(),

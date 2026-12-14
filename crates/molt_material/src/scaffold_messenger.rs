@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use molt_animation::AnimationController;
 use molt_widgets::{
-    BuildCx, ElementId, EventCx, InheritedWidget, IntoWidget, OwnerContext, State, StateHandle,
+    BuildCx, BuildOwner, ElementId, EventCx, InheritedWidget, IntoWidget, OwnerContext, State, StateHandle,
     StatefulWidget, ValueCallback, Widget,
 };
 
@@ -70,6 +70,20 @@ impl ScaffoldMessenger {
     /// when messages change.
     pub fn of(cx: &BuildCx<'_>) -> Option<ScaffoldMessengerHandle> {
         cx.get_inherited::<ScaffoldMessengerScope>().map(|s| s.handle)
+    }
+
+    /// The nearest messenger at or above `element`. For callbacks and
+    /// tests: `cx.owner()` in an event callback, `tester.owner()` in a
+    /// test.
+    pub fn of_element(owner: &BuildOwner, element: ElementId) -> Option<ScaffoldMessengerHandle> {
+        let mut current = Some(element);
+        while let Some(e) = current {
+            if owner.widget(e).is_some_and(Widget::is::<ScaffoldMessenger>) {
+                return Some(ScaffoldMessengerHandle { element: e });
+            }
+            current = owner.parent(e);
+        }
+        None
     }
 }
 

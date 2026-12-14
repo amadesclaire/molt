@@ -7,9 +7,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use molt_animation::{Curve, Interval, curves};
+use molt_core::Color;
 use molt_widgets::{
-    BuildCx, IntoWidget, ModalRoute, PageTransition, Route, RouteSettings, ScaleTransition, State,
-    StatefulWidget, TargetPlatform, Widget,
+    BuildCx, EventCx, GlobalKey, InheritedWidget, IntoWidget, ModalRoute, NamedPageBuilder, Navigator,
+    NavigatorObserver, PageTransition, Route, RouteFactory, RouteRef, RouteSettings, ScaleTransition, SizedBox,
+    State, StatefulWidget, TargetPlatform, Widget,
 };
 
 use crate::theme::Theme;
@@ -381,6 +383,222 @@ pub(crate) fn in_fullscreen_dialog(cx: &BuildCx<'_>) -> bool {
     cx.get_inherited::<FullscreenDialogMarker>().is_some()
 }
 
+/// A route shared through an `Rc`, so a resolved route can be handed to
+/// [`Navigator::initial_route`].
+struct SharedRoute(Rc<dyn Route>);
+
+impl Route for SharedRoute {
+    fn settings(&self) -> RouteSettings {
+        self.0.settings()
+    }
+
+    fn opaque(&self) -> bool {
+        self.0.opaque()
+    }
+
+    fn maintain_state(&self) -> bool {
+        self.0.maintain_state()
+    }
+
+    fn transition_duration(&self) -> Duration {
+        self.0.transition_duration()
+    }
+
+    fn reverse_transition_duration(&self) -> Duration {
+        self.0.reverse_transition_duration()
+    }
+
+    fn barrier_color(&self) -> Option<Color> {
+        self.0.barrier_color()
+    }
+
+    fn barrier_dismissible(&self) -> bool {
+        self.0.barrier_dismissible()
+    }
+
+    fn barrier_label(&self) -> Option<String> {
+        self.0.barrier_label()
+    }
+
+    fn build_page(&self, cx: &mut BuildCx<'_>) -> Widget {
+        self.0.build_page(cx)
+    }
+
+    fn build_transitions(&self, cx: &mut BuildCx<'_>, animation: f64, secondary: f64, child: Widget) -> Widget {
+        self.0.build_transitions(cx, animation, secondary, child)
+    }
+
+    fn is_page_route(&self) -> bool {
+        self.0.is_page_route()
+    }
+
+    fn can_transition_to(&self, next: &dyn Route) -> bool {
+        self.0.can_transition_to(next)
+    }
+
+    fn can_transition_from(&self, previous: &dyn Route) -> bool {
+        self.0.can_transition_from(previous)
+    }
+}
+
+/// An observer shared through an `Rc`.
+struct SharedObserver(Rc<dyn NavigatorObserver>);
+
+impl NavigatorObserver for SharedObserver {
+    fn did_push(&self, cx: &mut EventCx<'_>, route: &RouteRef, previous: Option<&RouteRef>) {
+        self.0.did_push(cx, route, previous);
+    }
+
+    fn did_pop(&self, cx: &mut EventCx<'_>, route: &RouteRef, previous: Option<&RouteRef>) {
+        self.0.did_pop(cx, route, previous);
+    }
+
+    fn did_remove(&self, cx: &mut EventCx<'_>, route: &RouteRef, previous: Option<&RouteRef>) {
+        self.0.did_remove(cx, route, previous);
+    }
+
+    fn did_replace(&self, cx: &mut EventCx<'_>, new_route: Option<&RouteRef>, old_route: Option<&RouteRef>) {
+        self.0.did_replace(cx, new_route, old_route);
+    }
+}
+
+/// The app's home and routes table, read by the pages of the routes made
+/// from them, so a rebuilt app with a new home rebuilds the page.
+struct AppPages {
+    home: Option<Widget>,
+    routes: Vec<(String, NamedPageBuilder)>,
+    child: Widget,
+}
+
+impl fmt::Debug for AppPages {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppPages").finish_non_exhaustive()
+    }
+}
+
+impl InheritedWidget for AppPages {
+    fn child(&self) -> &Widget {
+        &self.child
+    }
+
+    fn update_should_notify(&self, old: &Self) -> bool {
+        let home_same = match (&self.home, &old.home) {
+            (Some(a), Some(b)) => Widget::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        !home_same
+            || self.routes.len() != old.routes.len()
+            || self
+                .routes
+                .iter()
+                .zip(&old.routes)
+                .any(|(a, b)| a.0 != b.0 || !Rc::ptr_eq(&a.1, &b.1))
+    }
+}
+
+/// Builds the page of the app route `name` from the nearest [`AppPages`].
+fn app_page(cx: &mut BuildCx<'_>, name: &str) -> Widget {
+    let Some(pages) = cx.depend_on::<AppPages>() else {
+        return SizedBox::shrink().into_widget();
+    };
+    if name == "/"
+        && let Some(home) = &pages.home
+    {
+        return home.clone();
+    }
+    match pages.routes.iter().find(|(n, _)| n == name) {
+        Some((_, builder)) => builder(cx),
+        None => SizedBox::shrink().into_widget(),
+    }
+}
+
+/// What a [`MaterialApp`](crate::MaterialApp) gives its navigator.
+pub(crate) struct AppRoutes {
+    pub(crate) home: Option<Widget>,
+    pub(crate) routes: Vec<(String, NamedPageBuilder)>,
+    pub(crate) initial_route: Option<String>,
+    pub(crate) on_generate_route: Option<RouteFactory>,
+    pub(crate) on_unknown_route: Option<RouteFactory>,
+    pub(crate) observers: Vec<Rc<dyn NavigatorObserver>>,
+    pub(crate) navigator_key: Option<GlobalKey>,
+}
+
+/// The splits of an initial route name, Flutter's
+/// `defaultGenerateInitialRoutes`: `/a/b` gives `/`, `/a`, `/a/b`.
+pub fn initial_route_names(name: &str) -> Vec<String> {
+    let mut names = vec!["/".to_owned()];
+    if name.starts_with('/') && name.len() > 1 {
+        let mut current = String::new();
+        for part in name[1..].split('/') {
+            current.push('/');
+            current.push_str(part);
+            names.push(current.clone());
+        }
+    } else if name != "/" {
+        names.push(name.to_owned());
+    }
+    names
+}
+
+/// The navigator of a [`MaterialApp`](crate::MaterialApp): `/` is the home
+/// page, table routes are [`MaterialPageRoute`]s, then
+/// `on_generate_route` and `on_unknown_route`.
+pub(crate) fn app_navigator(app: AppRoutes) -> Widget {
+    let names: Rc<Vec<String>> = Rc::new(app.routes.iter().map(|(n, _)| n.clone()).collect());
+    let has_home = app.home.is_some();
+    let generate = app.on_generate_route.clone();
+    let resolve: RouteFactory = Rc::new(move |settings: &RouteSettings| {
+        let name = settings.name.clone()?;
+        if (name == "/" && has_home) || names.contains(&name) {
+            let page_name = name.clone();
+            let route = MaterialPageRoute::new(move |cx| app_page(cx, &page_name)).settings(settings.clone());
+            return Some(Rc::new(route) as Rc<dyn Route>);
+        }
+        generate.as_ref().and_then(|g| g(settings))
+    });
+    let mut navigator = Navigator::new();
+    let initial = app.initial_route.unwrap_or_else(|| "/".to_owned());
+    let mut routes: Vec<Rc<dyn Route>> = Vec::new();
+    let names = initial_route_names(&initial);
+    let last = names.len() - 1;
+    for (i, name) in names.into_iter().enumerate() {
+        if let Some(route) = resolve(&RouteSettings::named(name)) {
+            routes.push(route);
+        } else if i == last {
+            // The full route does not exist: start at `/` alone.
+            routes.truncate(1);
+        }
+    }
+    if routes.is_empty()
+        && let Some(unknown) = &app.on_unknown_route
+        && let Some(route) = unknown(&RouteSettings::named(initial))
+    {
+        routes.push(route);
+    }
+    for route in routes {
+        navigator = navigator.initial_route(SharedRoute(route));
+    }
+    let resolve_for_nav = Rc::clone(&resolve);
+    navigator = navigator.on_generate_route(move |s| resolve_for_nav(s));
+    if let Some(unknown) = app.on_unknown_route {
+        navigator = navigator.on_unknown_route(move |s| unknown(s));
+    }
+    for observer in app.observers {
+        navigator = navigator.observer(SharedObserver(observer));
+    }
+    let mut navigator = navigator.into_widget();
+    if let Some(key) = app.navigator_key {
+        navigator = navigator.with_key(key);
+    }
+    AppPages {
+        home: app.home,
+        routes: app.routes,
+        child: navigator,
+    }
+    .into_widget()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,9 +607,16 @@ mod tests {
     fn zoom_values_at_the_ends() {
         assert_eq!(zoom_enter_values(0.0, false), (0.85, 0.0));
         assert_eq!(zoom_enter_values(1.0, false), (1.0, 1.0));
-        assert_eq!(zoom_exit_values(1.0, true), (0.9, 0.0));
+        let (scale, opacity) = zoom_exit_values(1.0, true);
+        assert!((scale - 0.9).abs() < 1e-9 && opacity.abs() < 1e-9);
         assert_eq!(zoom_exit_values(1.0, false), (1.05, 1.0));
         assert_eq!(zoom_enter_values(1.0, true), (1.0, 1.0));
+    }
+
+    #[test]
+    fn initial_route_splits() {
+        assert_eq!(initial_route_names("/"), ["/"]);
+        assert_eq!(initial_route_names("/a/b"), ["/", "/a", "/a/b"]);
     }
 
     #[test]

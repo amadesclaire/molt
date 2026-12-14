@@ -22,7 +22,7 @@ use crate::theme::Theme;
 
 /// How long a snack bar stays up once shown, Flutter's
 /// `_snackBarDisplayDuration`.
-pub const SNACK_BAR_DISPLAY_DURATION: Duration = Duration::from_millis(4000);
+pub const SNACK_BAR_DISPLAY_DURATION: Duration = Duration::from_secs(4);
 /// How long a snack bar takes to come in and to go, Flutter's
 /// `_snackBarTransitionDuration`.
 pub const SNACK_BAR_TRANSITION_DURATION: Duration = Duration::from_millis(250);

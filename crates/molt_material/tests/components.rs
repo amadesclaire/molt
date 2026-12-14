@@ -63,8 +63,9 @@ fn scaffold_places_its_parts() {
         rect_of::<NavigationBar>(&t, 0),
         Rect::from_ltwh(0.0, 520.0, 800.0, 80.0)
     );
+    // SizedBox 0 is the route's modal barrier.
     assert_eq!(
-        rect_of::<SizedBox>(&t, 0),
+        rect_of::<SizedBox>(&t, 1),
         Rect::from_ltwh(0.0, 64.0, 800.0, 456.0)
     );
     // The 56 x 56 button floats 16 from the end and from the bar.

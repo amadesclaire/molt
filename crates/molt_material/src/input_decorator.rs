@@ -8,7 +8,6 @@
 //! `_RenderDecoration`: same layout algorithm, same baselines, same
 //! floating label transform and outline gap.
 
-use std::rc::Rc;
 use std::time::Duration;
 
 use molt_animation::{AnimationController, Curve, curves};
@@ -511,6 +510,7 @@ impl InputDecoration {
 
 /// The interactive state of a decorator, for the state-dependent colors.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct DecoratorStates {
     /// The input has focus.
     pub focused: bool,
@@ -590,6 +590,7 @@ pub(crate) struct Resolved {
 }
 
 /// Applies the theme and Material 3 defaults to `d` in `states`.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn resolve(d: &InputDecoration, theme: &ThemeData, s: DecoratorStates) -> Resolved {
     let it = &theme.input_decoration_theme;
     let scheme = &theme.color_scheme;
@@ -677,12 +678,16 @@ pub(crate) fn resolve(d: &InputDecoration, theme: &ThemeData, s: DecoratorStates
         EdgeInsets::ltrb(0.0, 8.0, 0.0, 8.0)
     });
     let style_or = |own: &Option<TextStyle>, themed: &Option<TextStyle>, base: &TextStyle, color: Color| {
-        let style = own.clone().or_else(|| themed.clone()).unwrap_or_else(|| base.clone());
-        if style.color.is_none() {
-            style.with_color(color)
-        } else {
-            style
+        // Flutter: the M3 default (theme style in the state color) merged
+        // with the theme's and then the decoration's style.
+        let mut style = base.clone().with_color(color);
+        if let Some(themed) = themed {
+            style = style.merge(themed);
         }
+        if let Some(own) = own {
+            style = style.merge(own);
+        }
+        style
     };
     let suffix_icon_color = if s.error && !s.disabled {
         if s.hovered && !s.focused {
@@ -749,6 +754,7 @@ const SLOT_COUNT: usize = 9;
 
 /// The configuration of a [`RenderInputDecorator`].
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct DecoratorConfig {
     /// The role of each child, in child order.
     pub slots: Vec<DecoratorSlot>,
@@ -893,7 +899,7 @@ impl RenderInputDecorator {
         } else {
             -1.0
         });
-        (align + 1.0) / 2.0
+        f64::midpoint(align, 1.0)
     }
 
     fn is_outline_aligned(&self) -> bool {
@@ -1203,10 +1209,10 @@ impl RenderObject for RenderInputDecorator {
     }
 
     fn paint(&self, ctx: &mut PaintCtx<'_>, offset: Offset) {
+        use DecoratorSlot as S;
         self.paint_container(ctx.canvas(), offset);
         let children: Vec<RenderId> = ctx.children().collect();
         let ids = self.ids(&children);
-        use DecoratorSlot as S;
         if let (Some(label), Some(transform)) = (ids[S::Label as usize], self.label_transform()) {
             let canvas = ctx.canvas();
             canvas.save();
@@ -1370,6 +1376,7 @@ impl RenderObjectWidget for DecoratorLayout {
 /// `fastOutSlowIn` curve when focus or emptiness changes. Border colors and
 /// widths change at once (Flutter animates them).
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct InputDecorator {
     /// What to show.
     pub decoration: InputDecoration,

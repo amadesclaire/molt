@@ -251,6 +251,26 @@ pub struct ThemeData {
     pub slider_theme: SliderThemeData,
     /// Progress indicator overrides.
     pub progress_indicator_theme: ProgressIndicatorThemeData,
+    /// Page transition per platform.
+    pub page_transitions_theme: crate::page_transitions::PageTransitionsTheme,
+    /// Dialog overrides.
+    pub dialog_theme: crate::dialog::DialogThemeData,
+    /// Snack bar overrides.
+    pub snack_bar_theme: crate::snack_bar::SnackBarThemeData,
+    /// Material banner overrides.
+    pub banner_theme: crate::banner::MaterialBannerThemeData,
+    /// Popup menu overrides.
+    pub popup_menu_theme: crate::menu::PopupMenuThemeData,
+    /// Tooltip overrides.
+    pub tooltip_theme: crate::tooltip::TooltipThemeData,
+    /// Drawer overrides.
+    pub drawer_theme: crate::drawer::DrawerThemeData,
+    /// Bottom sheet overrides.
+    pub bottom_sheet_theme: crate::bottom_sheet::BottomSheetThemeData,
+    /// Tab bar overrides.
+    pub tab_bar_theme: crate::tabs::TabBarThemeData,
+    /// Navigation rail overrides.
+    pub navigation_rail_theme: crate::navigation_rail::NavigationRailThemeData,
     /// Text field decoration overrides.
     pub input_decoration_theme: crate::input_decorator::InputDecorationTheme,
 }
@@ -306,6 +326,16 @@ impl ThemeData {
             switch_theme: SwitchThemeData::default(),
             slider_theme: SliderThemeData::default(),
             progress_indicator_theme: ProgressIndicatorThemeData::default(),
+            page_transitions_theme: crate::page_transitions::PageTransitionsTheme::default(),
+            dialog_theme: crate::dialog::DialogThemeData::default(),
+            snack_bar_theme: crate::snack_bar::SnackBarThemeData::default(),
+            banner_theme: crate::banner::MaterialBannerThemeData::default(),
+            popup_menu_theme: crate::menu::PopupMenuThemeData::default(),
+            tooltip_theme: crate::tooltip::TooltipThemeData::default(),
+            drawer_theme: crate::drawer::DrawerThemeData::default(),
+            bottom_sheet_theme: crate::bottom_sheet::BottomSheetThemeData::default(),
+            tab_bar_theme: crate::tabs::TabBarThemeData::default(),
+            navigation_rail_theme: crate::navigation_rail::NavigationRailThemeData::default(),
             input_decoration_theme: crate::input_decorator::InputDecorationTheme::default(),
         }
     }
@@ -334,6 +364,16 @@ impl ThemeData {
             switch_theme: self.switch_theme,
             slider_theme: self.slider_theme,
             progress_indicator_theme: self.progress_indicator_theme,
+            page_transitions_theme: self.page_transitions_theme,
+            dialog_theme: self.dialog_theme,
+            snack_bar_theme: self.snack_bar_theme,
+            banner_theme: self.banner_theme,
+            popup_menu_theme: self.popup_menu_theme,
+            tooltip_theme: self.tooltip_theme,
+            drawer_theme: self.drawer_theme,
+            bottom_sheet_theme: self.bottom_sheet_theme,
+            tab_bar_theme: self.tab_bar_theme,
+            navigation_rail_theme: self.navigation_rail_theme,
             input_decoration_theme: self.input_decoration_theme,
             material_tap_target_size: self.material_tap_target_size,
             ..base
