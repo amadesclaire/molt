@@ -59,6 +59,9 @@ mod theme;
 mod toggleable;
 mod tooltip;
 
+mod date_picker_dialog;
+mod time_picker;
+
 pub use app::{MaterialApp, ThemeMode};
 pub use app_bar::{AppBar, LEADING_WIDTH, TITLE_SPACING, TOOLBAR_HEIGHT, ToolbarLayout};
 pub use autocomplete::{
@@ -93,6 +96,10 @@ pub use checkbox_list_tile::{CheckboxListTile, ListTileControlAffinity, RadioLis
 pub use chip::{CHIP_HEIGHT, CHIP_ICON_SIZE, CHIP_RADIUS, Chip};
 pub use color_scheme::{Brightness, ColorScheme};
 pub use date::{Date, DayPeriod, TimeOfDay, Weekday, days_in_month, is_leap_year};
+pub use date_picker_dialog::{
+    DATE_PICKER_CALENDAR_WIDTH, DATE_PICKER_HEADER_HEIGHT, DATE_PICKER_INPUT_WIDTH, DatePickerDialog,
+    DatePickerDialogState, DatePickerEntryMode, show_date_picker,
+};
 pub use dialog::{
     AlertDialog, DIALOG_BARRIER_COLOR, DIALOG_INSET_PADDING, DIALOG_MAX_WIDTH, DIALOG_MIN_WIDTH,
     DIALOG_TRANSITION_DURATION, Dialog, DialogRoute, DialogThemeData, SimpleDialog, SimpleDialogOption,
@@ -223,6 +230,13 @@ pub use theme::{
     ChipThemeData, DividerThemeData, FloatingActionButtonThemeData, ListTileThemeData,
     NavigationBarThemeData, ProgressIndicatorThemeData, RadioThemeData, SliderThemeData, SwitchThemeData,
     THEME_ANIMATION_DURATION, Theme, ThemeData,
+};
+pub use time_picker::{
+    ClockDialPainter, TIME_PICKER_CENTER_DOT_RADIUS, TIME_PICKER_DIAL_SIZE, TIME_PICKER_HAND_WIDTH,
+    TIME_PICKER_INNER_SELECTOR_RADIUS, TIME_PICKER_PORTRAIT_WIDTH, TIME_PICKER_SELECTOR_RADIUS, TimePicker,
+    TimePickerDialog, TimePickerDialogState, TimePickerEntryMode, TimePickerMode, TimePickerState,
+    dial_angle_for_hour, dial_angle_for_minute, dial_position_for_angle, parse_time_input, show_time_picker,
+    time_from_dial_offset,
 };
 pub use toggleable::{RADIAL_REACTION_RADIUS, TOGGLE_DURATION};
 pub use tooltip::{
