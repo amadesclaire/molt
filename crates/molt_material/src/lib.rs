@@ -145,8 +145,9 @@ pub use list_tile::{
     ListTile,
 };
 pub use material::{
-    Material, MaterialShapeBox, MaterialType, RenderMaterialShape, alpha_blend, apply_surface_tint,
-    paint_shape_shadow, surface_tint_opacity,
+    InkFeature, InkFeatureId, InkFeaturePainter, Material, MaterialInkController, MaterialShapeBox,
+    MaterialState, MaterialType, RenderMaterialShape, alpha_blend, apply_surface_tint, paint_shape_shadow,
+    surface_tint_opacity,
 };
 pub use menu::{
     CheckedPopupMenuItem, MENU_CLOSE_INTERVAL_END, MENU_DIVIDER_HEIGHT, MENU_DURATION,
