@@ -45,7 +45,10 @@ fn logging_target<T: Clone + std::fmt::Debug + 'static>(log: &Log) -> DragTarget
         square(Color::BLACK)
     })
     .on_accept_with_details(move |_cx, d| {
-        push(&accepted, format!("accept {:?} at {:.0},{:.0}", d.data, d.offset.dx, d.offset.dy));
+        push(
+            &accepted,
+            format!("accept {:?} at {:.0},{:.0}", d.data, d.offset.dx, d.offset.dy),
+        );
     })
     .on_leave(move |_cx, d| push(&left, format!("leave {d:?}")))
     .on_move(move |_cx, d| push(&moved, format!("move {:?}", d.data)))
@@ -99,13 +102,21 @@ fn dropping_on_a_target_of_the_same_type_delivers_the_data() {
     assert!(entries.contains(&"move 7".to_owned()), "{entries:?}");
     assert_eq!(entries.last().map(String::as_str), Some("build [7] rejected 0"));
     let draggable = super::find_one::<Draggable<i32>>(&t);
-    assert!(t.state::<DraggableState<i32>, _>(draggable, DraggableState::is_dragging).unwrap());
+    assert!(
+        t.state::<DraggableState<i32>, _>(draggable, DraggableState::is_dragging)
+            .unwrap()
+    );
     let mut g = g;
     g.up(&mut t);
     t.pump().unwrap();
     assert_eq!(
         take(&log),
-        ["accept 7 at 200,200", "end accepted=true", "completed", "build [] rejected 0"]
+        [
+            "accept 7 at 200,200",
+            "end accepted=true",
+            "completed",
+            "build [] rejected 0"
+        ]
     );
     assert!(feedback_rect(&t).is_none(), "the feedback entry is gone");
     assert!(!crate::drag_target::has_drag_overlay(&t, draggable));
@@ -123,7 +134,10 @@ fn a_target_of_another_type_rejects_the_data() {
     take(&log);
     let mut g = drag(&mut t, Offset::new(25.0, 25.0), Offset::new(225.0, 225.0), false);
     let target = super::find_one::<DragTarget<String>>(&t);
-    assert_eq!(t.state::<DragTargetState<String>, _>(target, DragTargetState::rejected_count), Some(1));
+    assert_eq!(
+        t.state::<DragTargetState<String>, _>(target, DragTargetState::rejected_count),
+        Some(1)
+    );
     g.up(&mut t);
     t.pump().unwrap();
     let entries = take(&log);
@@ -137,8 +151,11 @@ fn on_will_accept_can_refuse_and_leaving_reports_the_data() {
     let log = new_log();
     let mut t = WidgetTester::new();
     let target = logging_target::<i32>(&log).on_will_accept(|_cx, v| *v > 10);
-    t.pump_widget(app(logging_draggable(&log, 7).into_widget(), target.into_widget()))
-        .unwrap();
+    t.pump_widget(app(
+        logging_draggable(&log, 7).into_widget(),
+        target.into_widget(),
+    ))
+    .unwrap();
     take(&log);
     let mut g = drag(&mut t, Offset::new(25.0, 25.0), Offset::new(225.0, 225.0), false);
     assert!(take(&log).contains(&"build [] rejected 1".to_owned()));

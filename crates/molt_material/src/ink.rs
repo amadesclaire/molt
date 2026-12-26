@@ -1,16 +1,19 @@
 //! Ink: state layers and ripples. Flutter's `InkWell`, `InkResponse`,
 //! `InkHighlight` and `InkRipple`.
 //!
-//! Flutter draws ink on the nearest `Material` through ink features. Here
-//! an [`InkWell`] paints its own ink behind its child, clipped to its
-//! shape, which looks the same for the usual case of an ink well directly
-//! inside a Material.
+//! An [`InkWell`] locates the nearest ancestor [`Material`] through
+//! [`Material::of`] and registers an [`InkFeature`] that paints its
+//! highlights and ripples onto that `Material`'s canvas (beneath the
+//! `Material`'s children, clipped to the `Material`'s shape, and transformed
+//! from the `InkWell`'s render box into the `Material`'s coordinate space).
+//! When rendered without a `Material` ancestor, [`InkWell`] falls back to
+//! painting its ink directly behind its child.
 
 use std::rc::Rc;
 use std::time::Duration;
 
 use molt_animation::{AnimationController, Curve, Interval, curves};
-use molt_core::{Color, Offset, Rect, Size};
+use molt_core::{BorderRadius, Color, Offset, Rect, Size};
 use molt_paint::{BorderSide, Canvas, Paint};
 use molt_widgets::{
     ActivateIntent, BuildCx, Callback, CustomPaint, CustomPainter, EventCx, FocusHandle,
@@ -18,6 +21,7 @@ use molt_widgets::{
     StateHandle, StatefulWidget, TapDownDetails, ValueCallback, Widget,
 };
 
+use crate::material::{InkFeature, InkFeatureId, InkFeaturePainter, Material, MaterialInkController};
 use crate::shape::MaterialShape;
 use crate::state::{WidgetState, WidgetStateProperty, WidgetStates};
 use crate::theme::Theme;
@@ -156,6 +160,10 @@ impl RipplePaint {
 pub struct InkPainter {
     /// The ink's outline.
     pub shape: MaterialShape,
+    /// Whether highlights and ripples are clipped to `shape` within the
+    /// ink well's bounds. When `false`, ripples may expand onto the
+    /// enclosing [`Material`] beyond the ink well's own box.
+    pub contained: bool,
     /// Highlight colors with their current alpha, painted in order.
     pub highlights: Vec<Color>,
     /// Ripples, oldest first.
@@ -166,22 +174,41 @@ pub struct InkPainter {
     pub focus_ring: Option<BorderSide>,
 }
 
-impl CustomPainter for InkPainter {
-    fn paint(&self, canvas: &mut Canvas, size: Size) {
+impl InkPainter {
+    /// Whether this painter would draw any visible ink or focus ring.
+    pub fn is_visible(&self) -> bool {
+        self.highlights.iter().any(|c| c.a > 0.0)
+            || self.ripples.iter().any(|r| r.color.a > 0.0)
+            || self.focus_ring.is_some_and(BorderSide::is_visible)
+    }
+
+    /// Paints the highlights, ripples, and focus ring in the ink well's local
+    /// coordinates (`(0, 0)` to `size`).
+    pub fn paint_ink(&self, canvas: &mut Canvas, size: Size) {
         let rect = Rect::from_origin_size(Offset::ZERO, size);
         let visible =
             self.highlights.iter().any(|c| c.a > 0.0) || self.ripples.iter().any(|r| r.color.a > 0.0);
         if visible {
-            canvas.save();
-            match self.shape.rrect(rect) {
-                Some(rounded) => canvas.clip_rrect(rounded),
-                None => canvas.clip_path(&self.shape.path(rect)),
+            if self.contained {
+                canvas.save();
+                match self.shape.rrect(rect) {
+                    Some(rounded) => canvas.clip_rrect(rounded),
+                    None => canvas.clip_path(&self.shape.path(rect)),
+                }
             }
             for &color in &self.highlights {
                 if color.a > 0.0 {
-                    match self.shape.rrect(rect) {
-                        Some(rounded) => canvas.draw_rrect(rounded, &Paint::fill(color)),
-                        None => canvas.draw_oval(MaterialShape::circle(rect), &Paint::fill(color)),
+                    if let Some(rounded) = self.shape.rrect(rect) {
+                        canvas.draw_rrect(rounded, &Paint::fill(color));
+                    } else {
+                        let circle = if !self.contained
+                            && let Some(radius) = self.radius
+                        {
+                            Rect::from_center(rect.center(), radius * 2.0, radius * 2.0)
+                        } else {
+                            MaterialShape::circle(rect)
+                        };
+                        canvas.draw_oval(circle, &Paint::fill(color));
                     }
                 }
             }
@@ -191,7 +218,9 @@ impl CustomPainter for InkPainter {
                     canvas.draw_circle(center, radius, &Paint::fill(ripple.color));
                 }
             }
-            canvas.restore();
+            if self.contained {
+                canvas.restore();
+            }
         }
         if let Some(side) = self.focus_ring
             && side.is_visible()
@@ -204,6 +233,18 @@ impl CustomPainter for InkPainter {
             }
         }
     }
+}
+
+impl InkFeaturePainter for InkPainter {
+    fn paint(&self, canvas: &mut Canvas, reference_box_size: Size) {
+        self.paint_ink(canvas, reference_box_size);
+    }
+}
+
+impl CustomPainter for InkPainter {
+    fn paint(&self, canvas: &mut Canvas, size: Size) {
+        self.paint_ink(canvas, size);
+    }
 
     fn should_repaint(&self, old: &Self) -> bool {
         self != old
@@ -215,9 +256,15 @@ impl CustomPainter for InkPainter {
 /// `InkWell`. With [`InkWell::circle`] it is Flutter's `InkResponse` with a
 /// circular highlight that fills the box.
 ///
+/// Ink is painted on the nearest ancestor [`Material`] (beneath its child,
+/// clipped to the `Material`'s shape, and optionally clipped to this ink
+/// well's bounds/shape when [`contained_ink_well`](Self::contained_ink_well)
+/// is `true`). Without a `Material` ancestor, the ink falls back to painting
+/// behind the child directly.
+///
 /// Keyboard: when focused, the `ActivateIntent` (Enter and Space with the
 /// default shortcuts) runs `on_tap` and plays a ripple from the center.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct InkWell {
     /// The content.
     pub child: Option<Widget>,
@@ -249,6 +296,14 @@ pub struct InkWell {
     pub focus_color: Option<Color>,
     /// Outline of the highlights and the clip of the ripples.
     pub shape: MaterialShape,
+    /// Corner radius of the ink highlight and clip when [`shape`](Self::shape)
+    /// is [`MaterialShape::Rectangle`]. Flutter's `InkWell.borderRadius`.
+    pub border_radius: Option<BorderRadius>,
+    /// Whether highlights and ripples are clipped to this ink well's bounds
+    /// and shape/border radius (`true` by default, as in Flutter's `InkWell`).
+    /// When `false`, ripples may expand onto the enclosing [`Material`] beyond
+    /// the ink well's box (like Flutter's `InkResponse`).
+    pub contained_ink_well: bool,
     /// Fixed ripple radius.
     pub radius: Option<f64>,
     /// A ring drawn inside the outline while focused.
@@ -263,11 +318,19 @@ pub struct InkWell {
     pub mouse_cursor: MouseCursor,
 }
 
+impl Default for InkWell {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl std::fmt::Debug for InkWell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InkWell")
             .field("enabled", &self.enabled())
             .field("shape", &self.shape)
+            .field("border_radius", &self.border_radius)
+            .field("contained_ink_well", &self.contained_ink_well)
             .finish_non_exhaustive()
     }
 }
@@ -276,9 +339,28 @@ impl InkWell {
     /// An ink well with no callbacks (disabled) and no child.
     pub fn new() -> Self {
         Self {
+            child: None,
+            on_tap: None,
+            on_tap_down: None,
+            on_tap_cancel: None,
+            on_long_press: None,
+            on_hover: None,
+            on_focus_change: None,
+            on_states_changed: None,
+            overlay_color: None,
+            splash_color: None,
+            highlight_color: None,
+            hover_color: None,
+            focus_color: None,
+            shape: MaterialShape::Rectangle,
+            border_radius: None,
+            contained_ink_well: true,
+            radius: None,
+            focus_ring: None,
+            focus_node: None,
+            autofocus: false,
             can_request_focus: true,
             mouse_cursor: MouseCursor::Click,
-            ..Self::default()
         }
     }
 
@@ -333,9 +415,45 @@ impl InkWell {
         self
     }
 
+    /// Sets the pressed highlight color.
+    pub fn highlight_color(mut self, color: Color) -> Self {
+        self.highlight_color = Some(color);
+        self
+    }
+
+    /// Sets the hover highlight color.
+    pub fn hover_color(mut self, color: Color) -> Self {
+        self.hover_color = Some(color);
+        self
+    }
+
+    /// Sets the focus highlight color.
+    pub fn focus_color(mut self, color: Color) -> Self {
+        self.focus_color = Some(color);
+        self
+    }
+
     /// Sets the shape.
     pub fn shape(mut self, shape: MaterialShape) -> Self {
         self.shape = shape;
+        self
+    }
+
+    /// Sets the corner radius of the ink highlight and clip.
+    pub fn border_radius(mut self, radius: BorderRadius) -> Self {
+        self.border_radius = Some(radius);
+        self
+    }
+
+    /// Sets whether ink is clipped to this ink well's bounds and shape.
+    pub fn contained_ink_well(mut self, contained: bool) -> Self {
+        self.contained_ink_well = contained;
+        self
+    }
+
+    /// Sets a fixed ripple radius.
+    pub fn radius(mut self, radius: f64) -> Self {
+        self.radius = Some(radius);
         self
     }
 
@@ -355,6 +473,15 @@ impl InkWell {
     pub fn focus_ring(mut self, side: BorderSide) -> Self {
         self.focus_ring = Some(side);
         self
+    }
+
+    /// The effective ink outline shape, applying [`border_radius`](Self::border_radius)
+    /// when [`shape`](Self::shape) is [`MaterialShape::Rectangle`].
+    pub fn effective_shape(&self) -> MaterialShape {
+        match (self.shape, self.border_radius) {
+            (MaterialShape::Rectangle, Some(radius)) => MaterialShape::RoundedRectangle(radius),
+            (shape, _) => shape,
+        }
     }
 
     /// Whether any gesture callback is set.
@@ -391,6 +518,18 @@ pub struct InkWellState {
     /// Index into `ripples` of the ripple of the tap in progress.
     current: Option<usize>,
     colors: InkColors,
+    /// Visual parameters captured from the widget at the last build, used
+    /// when pushing ink updates to the ancestor `Material` during ticks.
+    shape: MaterialShape,
+    radius: Option<f64>,
+    contained_ink_well: bool,
+    focus_ring: Option<BorderSide>,
+    /// Nearest ancestor `Material` found at the last build, if any.
+    material: Option<MaterialInkController>,
+    /// Unique ink feature id used on the ancestor `Material`.
+    feature_id: InkFeatureId,
+    /// Whether an ink feature is currently registered on `material`.
+    feature_registered: bool,
 }
 
 impl InkWellState {
@@ -402,6 +541,18 @@ impl InkWellState {
     /// Number of ripples alive (growing or fading).
     pub fn ripple_count(&self) -> usize {
         self.ripples.len()
+    }
+
+    /// The nearest ancestor [`Material`] controller this ink well paints on,
+    /// or `None` if it is rendered without a `Material` ancestor.
+    pub fn material(&self) -> Option<MaterialInkController> {
+        self.material
+    }
+
+    /// The [`InkFeatureId`] this ink well registers with its ancestor
+    /// [`Material`].
+    pub fn feature_id(&self) -> InkFeatureId {
+        self.feature_id
     }
 
     fn highlight(&mut self, kind: HighlightKind) -> &mut AnimationController {
@@ -448,6 +599,102 @@ impl InkWellState {
             ripple.cancel();
         }
     }
+
+    fn snapshot_painter(&self) -> InkPainter {
+        let highlights = KINDS
+            .iter()
+            .map(|&kind| {
+                let base = match kind {
+                    HighlightKind::Hover => self.colors.hover,
+                    HighlightKind::Focus => self.colors.focus,
+                    HighlightKind::Pressed => self.colors.pressed,
+                };
+                #[allow(clippy::cast_possible_truncation)]
+                let t = self.highlights[kind as usize].value() as f32;
+                base.scale_alpha(t)
+            })
+            .collect();
+        InkPainter {
+            shape: self.shape,
+            contained: self.contained_ink_well,
+            highlights,
+            ripples: self.ripples.iter().map(Ripple::snapshot).collect(),
+            radius: self.radius,
+            focus_ring: if self.states.is_focused() {
+                self.focus_ring
+            } else {
+                None
+            },
+        }
+    }
+
+    fn sync_material_after_build(
+        &mut self,
+        cx: &mut BuildCx<'_>,
+        new_material: Option<MaterialInkController>,
+        painter: InkPainter,
+    ) {
+        let feature_id = self.feature_id;
+        if self.material != new_material {
+            if let Some(old_material) = self.material
+                && self.feature_registered
+            {
+                cx.add_post_build_callback(move |ecx| {
+                    old_material.remove_feature(ecx.owner_mut(), feature_id);
+                });
+                self.feature_registered = false;
+            }
+            self.material = new_material;
+        }
+        let Some(material) = self.material else {
+            return;
+        };
+        if painter.is_visible() {
+            self.feature_registered = true;
+            let ink_element = cx.element();
+            cx.add_post_build_callback(move |ecx| {
+                let owner = ecx.owner_mut();
+                if let Some(reference_box) = owner.render_object_of(ink_element) {
+                    material.set_feature(
+                        owner,
+                        InkFeature::new(feature_id, reference_box, Rc::new(painter)),
+                    );
+                }
+            });
+        } else if self.feature_registered {
+            self.feature_registered = false;
+            cx.add_post_build_callback(move |ecx| {
+                material.remove_feature(ecx.owner_mut(), feature_id);
+            });
+        }
+    }
+
+    fn sync_material_after_tick(&mut self, cx: &mut BuildCx<'_>) {
+        let Some(material) = self.material else {
+            cx.mark_needs_build();
+            return;
+        };
+        let painter = self.snapshot_painter();
+        let feature_id = self.feature_id;
+        if painter.is_visible() {
+            self.feature_registered = true;
+            let ink_element = cx.element();
+            cx.run_after_ticks(move |ecx| {
+                let owner = ecx.owner_mut();
+                if let Some(reference_box) = owner.render_object_of(ink_element) {
+                    material.set_feature(
+                        owner,
+                        InkFeature::new(feature_id, reference_box, Rc::new(painter)),
+                    );
+                }
+            });
+        } else if self.feature_registered {
+            self.feature_registered = false;
+            cx.run_after_ticks(move |ecx| {
+                material.remove_feature(ecx.owner_mut(), feature_id);
+            });
+        }
+    }
 }
 
 impl StatefulWidget for InkWell {
@@ -465,6 +712,13 @@ impl StatefulWidget for InkWell {
             ripples: Vec::new(),
             current: None,
             colors: InkColors::default(),
+            shape: self.effective_shape(),
+            radius: self.radius,
+            contained_ink_well: self.contained_ink_well,
+            focus_ring: self.focus_ring,
+            material: None,
+            feature_id: InkFeatureId::new(),
+            feature_registered: false,
         }
     }
 }
@@ -526,7 +780,7 @@ impl State<InkWell> for InkWellState {
         self.ripples = kept;
         self.current = current;
         if changed {
-            cx.mark_needs_build();
+            self.sync_material_after_tick(cx);
         }
         if !animating {
             cx.stop_ticker();
@@ -557,35 +811,24 @@ impl State<InkWell> for InkWellState {
                 .or(widget.splash_color)
                 .unwrap_or(on_surface.scale_alpha(0.1)),
         };
-        let highlights = KINDS
-            .iter()
-            .map(|&kind| {
-                let base = match kind {
-                    HighlightKind::Hover => self.colors.hover,
-                    HighlightKind::Focus => self.colors.focus,
-                    HighlightKind::Pressed => self.colors.pressed,
-                };
-                #[allow(clippy::cast_possible_truncation)]
-                let t = self.highlights[kind as usize].value() as f32;
-                base.scale_alpha(t)
-            })
-            .collect();
-        let painter = InkPainter {
-            shape: widget.shape,
-            highlights,
-            ripples: self.ripples.iter().map(Ripple::snapshot).collect(),
-            radius: widget.radius,
-            focus_ring: if self.states.is_focused() {
-                widget.focus_ring
-            } else {
-                None
-            },
-        };
+        self.shape = widget.effective_shape();
+        self.radius = widget.radius;
+        self.contained_ink_well = widget.contained_ink_well;
+        self.focus_ring = widget.focus_ring;
+
+        let new_material = Material::of(cx);
+        let painter = self.snapshot_painter();
         let child = widget
             .child
             .clone()
             .unwrap_or_else(|| SizedBox::shrink().into_widget());
-        let ink_layer = CustomPaint::new(painter).child(child);
+        let ink_layer = if new_material.is_some() {
+            self.sync_material_after_build(cx, new_material, painter);
+            child
+        } else {
+            self.sync_material_after_build(cx, None, painter.clone());
+            CustomPaint::new(painter).child(child).into_widget()
+        };
 
         let handle = cx.handle::<Self>();
         let enabled = widget.enabled();
@@ -687,5 +930,6 @@ impl State<InkWell> for InkWellState {
 
     fn dispose(&mut self) {
         self.ripples.clear();
+        self.feature_registered = false;
     }
 }

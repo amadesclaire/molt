@@ -48,8 +48,8 @@ use std::time::Duration;
 
 use molt_animation::{AnimationController, Curve, curves};
 use molt_core::{Axis, EdgeInsets, Offset, Size};
-use molt_scroll::ScrollPhysics;
 use molt_gestures::DragStartBehavior;
+use molt_scroll::ScrollPhysics;
 
 use crate::context::{BuildCx, EventCx, StateHandle, ValueCallback, owner_of, owner_of_mut};
 use crate::element::ElementId;
@@ -173,7 +173,10 @@ impl SliverReorderableList {
 
     /// Sets [`proxy_decorator`](Self::proxy_decorator).
     #[must_use]
-    pub fn proxy_decorator(mut self, f: impl Fn(&mut BuildCx<'_>, Widget, usize, f64) -> Widget + 'static) -> Self {
+    pub fn proxy_decorator(
+        mut self,
+        f: impl Fn(&mut BuildCx<'_>, Widget, usize, f64) -> Widget + 'static,
+    ) -> Self {
         self.proxy_decorator = Some(Rc::new(f));
         self
     }
@@ -304,7 +307,9 @@ impl StatefulWidget for SliverReorderableList {
 impl State<SliverReorderableList> for SliverReorderableListState {
     fn on_tick(&mut self, _widget: &SliverReorderableList, cx: &mut BuildCx<'_>, elapsed: Duration) {
         self.proxy.tick(elapsed);
-        let dt = self.last_tick.map_or(Duration::ZERO, |last| elapsed.saturating_sub(last));
+        let dt = self
+            .last_tick
+            .map_or(Duration::ZERO, |last| elapsed.saturating_sub(last));
         self.last_tick = Some(elapsed);
         let handle: StateHandle<Self> = cx.handle();
         cx.run_after_ticks(move |cx| tick_drag(cx, handle, dt));
@@ -430,10 +435,7 @@ impl State<ReorderableItem> for ReorderableItemState {
         // The child stays mounted while it is hidden: it holds the gesture
         // recognizer of the drag.
         Transform::new(molt_core::Affine::translate(self.offset()))
-            .child(
-                Visibility::new(!self.dragging, widget.child.clone())
-                    .maintain_size(true),
-            )
+            .child(Visibility::new(!self.dragging, widget.child.clone()).maintain_size(true))
             .into_widget()
     }
 
@@ -604,7 +606,11 @@ pub fn update_item_drag(cx: &mut EventCx<'_>, list: StateHandle<SliverReorderabl
 
 /// Moves the dragged item's pointer to `start + total`, for gestures that
 /// report their total movement (a long press).
-fn update_item_drag_total(cx: &mut EventCx<'_>, list: StateHandle<SliverReorderableListState>, total: Offset) {
+fn update_item_drag_total(
+    cx: &mut EventCx<'_>,
+    list: StateHandle<SliverReorderableListState>,
+    total: Offset,
+) {
     let delta = list
         .read(cx, |s| {
             s.drag
@@ -707,7 +713,7 @@ pub fn end_item_drag(cx: &mut EventCx<'_>, list: StateHandle<SliverReorderableLi
         // Against the far edge of the last item that moved up.
         rect_at(insert - 1).map(|r| r.top_left() + axis_offset(axis, r.size().along(axis) - extent))
     } else {
-        rect_at(insert).map(|r| r.top_left())
+        rect_at(insert).map(molt_core::Rect::top_left)
     };
     let drop = drop.unwrap_or(origin);
     list.set_state(cx, |s| {
@@ -808,8 +814,16 @@ fn auto_scroll(cx: &mut EventCx<'_>, list: StateHandle<SliverReorderableListStat
             let scalar = s
                 .widget
                 .as_ref()
-                .map_or(DEFAULT_AUTO_SCROLL_VELOCITY_SCALAR, |w| w.auto_scroller_velocity_scalar);
-            Some((s.scrollable?, s.axis, offset_along(s.axis, d.proxy_origin()), d.extent, scalar))
+                .map_or(DEFAULT_AUTO_SCROLL_VELOCITY_SCALAR, |w| {
+                    w.auto_scroller_velocity_scalar
+                });
+            Some((
+                s.scrollable?,
+                s.axis,
+                offset_along(s.axis, d.proxy_origin()),
+                d.extent,
+                scalar,
+            ))
         })
         .flatten()
     else {
@@ -846,7 +860,11 @@ fn auto_scroll(cx: &mut EventCx<'_>, list: StateHandle<SliverReorderableListStat
 }
 
 /// The overlay entry showing the dragged proxy. Flutter's `_DragItemProxy`.
-fn proxy_entry(cx: &mut BuildCx<'_>, list: StateHandle<SliverReorderableListState>, overlay: OverlayHandle) -> Widget {
+fn proxy_entry(
+    cx: &mut BuildCx<'_>,
+    list: StateHandle<SliverReorderableListState>,
+    overlay: OverlayHandle,
+) -> Widget {
     let info = list
         .read(cx, |s| {
             let d = s.drag.as_ref()?;
@@ -1116,7 +1134,12 @@ impl ReorderableListView {
         let children = Rc::new(children);
         Self::builder(
             count,
-            move |_cx, index| children.get(index).cloned().unwrap_or_else(|| SizedBox::shrink().into_widget()),
+            move |_cx, index| {
+                children
+                    .get(index)
+                    .cloned()
+                    .unwrap_or_else(|| SizedBox::shrink().into_widget())
+            },
             on_reorder,
         )
     }

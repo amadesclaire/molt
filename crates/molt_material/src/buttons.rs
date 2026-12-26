@@ -457,7 +457,11 @@ text_button!(
     /// Flutter's `FilledButton`.
     FilledButton,
     filled_button_style,
-    |t, variant| if variant == 1 { filled_tonal_button_defaults(t) } else { filled_button_defaults(t) },
+    |t, variant| if variant == 1 {
+        filled_tonal_button_defaults(t)
+    } else {
+        filled_button_defaults(t)
+    },
     EdgeInsets::ltrb(16.0, 0.0, 24.0, 0.0)
 );
 

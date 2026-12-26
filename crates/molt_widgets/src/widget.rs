@@ -341,11 +341,7 @@ impl<'a, R: RenderObject> RenderMut<'a, R> {
     /// Applies `f` with [`layout`](Self::layout) if `changed` says the
     /// current object differs from the widget. Returns whether `f` ran.
     pub fn layout_if(&mut self, changed: impl FnOnce(&R) -> bool, f: impl FnOnce(&mut R)) -> bool {
-        if self.get().is_some_and(changed) {
-            self.layout(f)
-        } else {
-            false
-        }
+        self.get().is_some_and(changed) && self.layout(f)
     }
 
     /// Applies `f` and marks only the semantics of the render object dirty,
@@ -358,11 +354,7 @@ impl<'a, R: RenderObject> RenderMut<'a, R> {
     /// Applies `f` with [`paint`](Self::paint) if `changed` says the current
     /// object differs from the widget. Returns whether `f` ran.
     pub fn paint_if(&mut self, changed: impl FnOnce(&R) -> bool, f: impl FnOnce(&mut R)) -> bool {
-        if self.get().is_some_and(changed) {
-            self.paint(f)
-        } else {
-            false
-        }
+        self.get().is_some_and(changed) && self.paint(f)
     }
 }
 

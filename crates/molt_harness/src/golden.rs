@@ -78,14 +78,14 @@ pub fn compare_rgba(
     let mut mismatched_pixels = 0;
     let mut max_channel_delta = 0;
     let mut diff_rgba = Vec::with_capacity(len);
-    for (a, e) in actual.chunks_exact(4).zip(expected.chunks_exact(4)) {
+    for (a, e) in actual.as_chunks::<4>().0.iter().zip(expected.as_chunks::<4>().0) {
         let delta = a.iter().zip(e).map(|(&x, &y)| x.abs_diff(y)).max().unwrap_or(0);
         max_channel_delta = max_channel_delta.max(delta);
         if delta > options.channel_tolerance {
             mismatched_pixels += 1;
             diff_rgba.extend_from_slice(&DIFF_MISMATCH_COLOR);
         } else {
-            let gray = dimmed_gray(e);
+            let gray = dimmed_gray(*e);
             diff_rgba.extend_from_slice(&[gray, gray, gray, 255]);
         }
     }
@@ -98,7 +98,7 @@ pub fn compare_rgba(
 
 /// Rec. 601 luma of a straight-alpha RGBA pixel composited over white,
 /// scaled to a third so magenta stands out.
-fn dimmed_gray(pixel: &[u8]) -> u8 {
+fn dimmed_gray(pixel: [u8; 4]) -> u8 {
     let alpha = u32::from(pixel[3]);
     let over_white = |c: u8| (u32::from(c) * alpha + 255 * (255 - alpha)) / 255;
     let luma = (299 * over_white(pixel[0]) + 587 * over_white(pixel[1]) + 114 * over_white(pixel[2])) / 1000;

@@ -129,10 +129,8 @@ impl BuildOwner {
             };
             if dispatch.action == forward {
                 self.semantics_scroll(scrollable, true)
-            } else if dispatch.action == backward {
-                self.semantics_scroll(scrollable, false)
             } else {
-                false
+                dispatch.action == backward && self.semantics_scroll(scrollable, false)
             }
         } else {
             false

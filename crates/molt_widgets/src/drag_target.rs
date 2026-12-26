@@ -408,9 +408,7 @@ impl<T: Clone + 'static> State<Draggable<T>> for DraggableState<T> {
             detector
                 .on_long_press_start(move |cx, d| start_drag(cx, handle, d.global_position))
                 .on_long_press_move_update(move |cx, d| {
-                    let last = handle
-                        .read(cx, |s| s.drag.as_ref().map(|d| d.pointer))
-                        .flatten();
+                    let last = handle.read(cx, |s| s.drag.as_ref().map(|d| d.pointer)).flatten();
                     if let Some(last) = last {
                         let details = DragUpdateDetails {
                             source_time_stamp: None,
@@ -473,9 +471,16 @@ fn restrict(axis: Option<Axis>, delta: Offset) -> Offset {
     }
 }
 
-fn start_drag<T: Clone + 'static>(cx: &mut EventCx<'_>, handle: StateHandle<DraggableState<T>>, global: Offset) {
+fn start_drag<T: Clone + 'static>(
+    cx: &mut EventCx<'_>,
+    handle: StateHandle<DraggableState<T>>,
+    global: Offset,
+) {
     let element = handle.element();
-    let Some(widget) = handle.read(cx, |s| (s.drag.is_none()).then(|| s.widget.clone())).flatten().flatten()
+    let Some(widget) = handle
+        .read(cx, |s| (s.drag.is_none()).then(|| s.widget.clone()))
+        .flatten()
+        .flatten()
     else {
         return;
     };
@@ -524,9 +529,7 @@ fn update_drag<T: Clone + 'static>(
     handle: StateHandle<DraggableState<T>>,
     details: &DragUpdateDetails,
 ) {
-    let moved = handle
-        .read(cx, |s| s.drag.is_some())
-        .unwrap_or(false);
+    let moved = handle.read(cx, |s| s.drag.is_some()).unwrap_or(false);
     if !moved {
         return;
     }
@@ -696,7 +699,9 @@ fn feedback_entry<T: Clone + 'static>(
     overlay: OverlayHandle,
 ) -> Widget {
     let info = handle
-        .read(cx, |s| s.drag.as_ref().map(|d| (d.feedback.clone(), d.feedback_origin())))
+        .read(cx, |s| {
+            s.drag.as_ref().map(|d| (d.feedback.clone(), d.feedback_origin()))
+        })
         .flatten();
     let Some((feedback, global)) = info else {
         return SizedBox::shrink().into_widget();
@@ -813,7 +818,10 @@ impl<T: Clone + 'static> DragTarget<T> {
     /// Sets [`on_accept`](Self::on_accept). Flutter's
     /// `onAcceptWithDetails`.
     #[must_use]
-    pub fn on_accept_with_details(mut self, f: impl Fn(&mut EventCx<'_>, DragTargetDetails<T>) + 'static) -> Self {
+    pub fn on_accept_with_details(
+        mut self,
+        f: impl Fn(&mut EventCx<'_>, DragTargetDetails<T>) + 'static,
+    ) -> Self {
         self.on_accept = Some(Rc::new(f));
         self
     }
@@ -946,7 +954,10 @@ impl<T: Clone + 'static> TargetHooks for TargetLink<T> {
     }
 
     fn did_drop(&self, cx: &mut EventCx<'_>, drag: u64, data: &Rc<dyn Any>, offset: Offset) {
-        if !self.handle.set_state(cx, |s| s.candidates.retain(|(d, _)| *d != drag)) {
+        if !self
+            .handle
+            .set_state(cx, |s| s.candidates.retain(|(d, _)| *d != drag))
+        {
             return;
         }
         if let (Some(f), Some(value)) = (&self.widget.on_accept, data.downcast_ref::<T>()) {

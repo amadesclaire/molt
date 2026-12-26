@@ -551,7 +551,11 @@ fn range_slider_thumbs_take_focus_and_arrow_keys() {
     assert_eq!(focused(&t), Some(molt_material::RangeThumb::Start));
     t.send_key_down_up(LogicalKey::ArrowRight);
     t.pump().unwrap();
-    assert!((values.borrow().start - 0.25).abs() < 1e-9, "{:?}", values.borrow());
+    assert!(
+        (values.borrow().start - 0.25).abs() < 1e-9,
+        "{:?}",
+        values.borrow()
+    );
     // The focused thumb shows its state layer.
     let primary = ThemeData::light().color_scheme.primary;
     assert!(
@@ -568,7 +572,10 @@ fn range_slider_thumbs_take_focus_and_arrow_keys() {
     }
     // The end thumb stops at the start thumb.
     let v = *values.borrow();
-    assert!((v.end - 0.25).abs() < 1e-9 && (v.start - 0.25).abs() < 1e-9, "{v:?}");
+    assert!(
+        (v.end - 0.25).abs() < 1e-9 && (v.start - 0.25).abs() < 1e-9,
+        "{v:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------

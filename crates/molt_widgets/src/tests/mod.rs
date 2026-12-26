@@ -32,6 +32,7 @@ mod navigator;
 mod overlay;
 mod render_wiring;
 mod reorderable;
+mod scheduler;
 mod scrolling;
 mod scrolling2;
 mod selection_hooks;

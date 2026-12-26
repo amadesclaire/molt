@@ -13,8 +13,7 @@ use molt_text::TextAlign;
 use molt_widgets::{
     Align, BuildCx, Callback, Column, ConstrainedBox, DefaultTextStyle, EventCx, FadeTransition, Flexible,
     IntoWidget, IntrinsicWidth, MediaQuery, NavigatorHandle, OwnerContext, Padding, Route, RouteId,
-    RouteResultCallback, RouteSettings, Row, SafeArea, SingleChildScrollView,
-    StatelessWidget, Widget,
+    RouteResultCallback, RouteSettings, Row, SafeArea, SingleChildScrollView, StatelessWidget, Widget,
 };
 
 use crate::icon_theme::{IconTheme, IconThemeData};

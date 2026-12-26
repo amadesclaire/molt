@@ -233,3 +233,126 @@ fn start_listeners_outside_a_list_do_nothing() {
     t.pump().unwrap();
     assert_eq!(ran.get(), 0);
 }
+
+#[test]
+fn stateful_reorder_updates_item_positions_and_supports_repeat_drags() {
+    let mut t = WidgetTester::with_size(Size::new(300.0, 400.0));
+    let view = crate::StatefulBuilder::new(vec!["A", "B", "C", "D"], |_cx, items, handle| {
+        let items = items.clone();
+        ReorderableList::new(
+            items.len(),
+            move |_cx, i| {
+                let text = items[i];
+                ReorderableDragStartListener::new(i, SizedBox::new(300.0, ITEM).child(Text::new(text)))
+                    .into_widget()
+                    .with_key(Key::value(text))
+            },
+            move |cx, from, mut to| {
+                handle.set_state(cx, |s| {
+                    if from < to {
+                        to -= 1;
+                    }
+                    let moved = s.value.remove(from);
+                    s.value.insert(to, moved);
+                });
+            },
+        )
+        .into_widget()
+    });
+    t.pump_widget(in_overlay(view.into_widget())).unwrap();
+    let top = |t: &WidgetTester, name: &str| {
+        t.find_text(name)
+            .first()
+            .and_then(|&e| t.global_rect(e))
+            .map(|r| r.top)
+    };
+    assert_eq!(top(&t, "A"), Some(0.0));
+    assert_eq!(top(&t, "B"), Some(50.0));
+    assert_eq!(top(&t, "C"), Some(100.0));
+
+    // Move "A" down past "B" and "C": [B, C, A, D].
+    let mut g = drag_by(&mut t, Offset::new(150.0, 25.0), Offset::new(0.0, 120.0), 6);
+    g.up(&mut t);
+    t.pump_and_settle().unwrap();
+    assert_eq!(top(&t, "B"), Some(0.0));
+    assert_eq!(top(&t, "C"), Some(50.0));
+    assert_eq!(top(&t, "A"), Some(100.0));
+    assert_eq!(top(&t, "D"), Some(150.0));
+
+    // Drag "D" (now at index 3) up to the top: [D, B, C, A].
+    let mut g = drag_by(&mut t, Offset::new(150.0, 175.0), Offset::new(0.0, -160.0), 8);
+    g.up(&mut t);
+    t.pump_and_settle().unwrap();
+    assert_eq!(top(&t, "D"), Some(0.0));
+    assert_eq!(top(&t, "B"), Some(50.0));
+    assert_eq!(top(&t, "C"), Some(100.0));
+    assert_eq!(top(&t, "A"), Some(150.0));
+}
+
+#[test]
+fn horizontal_reorder_and_start_end_callbacks() {
+    let log = new_log();
+    let mut t = WidgetTester::with_size(Size::new(400.0, 100.0));
+    let (on_start, on_end, on_reorder) = (log.clone(), log.clone(), log.clone());
+    let view = ReorderableList::new(
+        4,
+        |_cx, i| {
+            ReorderableDragStartListener::new(i, SizedBox::new(ITEM, 100.0).child(Text::new(label(i))))
+                .into_widget()
+                .with_key(Key::value(i as u64))
+        },
+        move |_cx, from, to| push(&on_reorder, format!("reorder {from} -> {to}")),
+    )
+    .scroll_direction(molt_core::Axis::Horizontal)
+    .map_sliver(move |s| {
+        s.on_reorder_start(move |_cx, i| push(&on_start, format!("start {i}")))
+            .on_reorder_end(move |_cx, i| push(&on_end, format!("end {i}")))
+    });
+    t.pump_widget(in_overlay(view.into_widget())).unwrap();
+
+    let mut g = drag_by(&mut t, Offset::new(25.0, 50.0), Offset::new(120.0, 0.0), 6);
+    assert_eq!(list_state(&t, SliverReorderableListState::drag_index), Some(0));
+    assert_eq!(list_state(&t, SliverReorderableListState::insert_index), Some(3));
+    g.up(&mut t);
+    t.pump_and_settle().unwrap();
+    assert_eq!(take(&log), ["start 0", "end 3", "reorder 0 -> 3"]);
+}
+
+#[test]
+fn cancel_item_drag_restores_items_without_reordering() {
+    let log = new_log();
+    let mut t = WidgetTester::with_size(Size::new(300.0, 400.0));
+    let inner = list(4, &log, None);
+    let view = crate::Focus::new(inner)
+        .autofocus(true)
+        .on_key_event(|cx, _node, event| {
+            if event.kind == crate::KeyEventKind::Down && event.logical == crate::LogicalKey::Escape {
+                let owner = cx.owner();
+                if let Some(root) = owner.root() {
+                    for e in owner.descendants(root) {
+                        if owner
+                            .widget(e)
+                            .is_some_and(Widget::is::<crate::SliverReorderableList>)
+                        {
+                            crate::cancel_item_drag(cx, crate::StateHandle::new(e));
+                            return crate::KeyEventResult::Handled;
+                        }
+                    }
+                }
+            }
+            crate::KeyEventResult::Ignored
+        });
+    t.pump_widget(view).unwrap();
+    let mut g = drag_by(&mut t, Offset::new(150.0, 25.0), Offset::new(0.0, 120.0), 6);
+    assert_eq!(list_state(&t, SliverReorderableListState::drag_index), Some(0));
+    t.send_key_down_up(crate::LogicalKey::Escape);
+    t.pump_and_settle().unwrap();
+    g.up(&mut t);
+    t.pump_and_settle().unwrap();
+    assert!(take(&log).is_empty());
+    assert_eq!(list_state(&t, SliverReorderableListState::drag_index), None);
+    assert_eq!(t.find_text(&label(0)).len(), 1);
+    assert_eq!(top_of(&t, 0), Some(0.0));
+    assert_eq!(top_of(&t, 1), Some(50.0));
+    assert_eq!(top_of(&t, 2), Some(100.0));
+}

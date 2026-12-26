@@ -288,8 +288,10 @@ fn snack_bar_short_drag_slides_back() {
 #[test]
 fn fixed_snack_bar_pads_its_content_out_of_the_safe_area() {
     let mut t = WidgetTester::new();
-    let data = t.media_query_data().with_padding(molt_core::EdgeInsets::ltrb(0.0, 24.0, 0.0, 30.0));
-    t.pump_widget_with_media(data.clone(), scaffold_app()).unwrap();
+    let data = t
+        .media_query_data()
+        .with_padding(molt_core::EdgeInsets::ltrb(0.0, 24.0, 0.0, 30.0));
+    t.pump_widget_with_media(data, scaffold_app()).unwrap();
     messenger(&t).show_snack_bar(&mut t, SnackBar::new(Text::new("Saved")));
     t.pump().unwrap();
     t.pump_duration(Duration::from_millis(300)).unwrap();
@@ -321,19 +323,22 @@ fn fab_scales_in_when_added_and_out_when_removed() {
     use molt_material::{FloatingActionButtonTransitionState, fab_entrance_values};
     use molt_widgets::StatefulBuilder;
     let mut t = WidgetTester::new();
-    t.pump_widget(MaterialApp::new(StatefulBuilder::new(false, |_cx, shown, handle| {
-        let mut scaffold = Scaffold::new().body(
-            TextButton::new(Text::new("Toggle"))
-                .on_pressed(move |cx| {
-                    handle.set_state(cx, |s| s.value = !s.value);
-                })
-                .into_widget(),
-        );
-        if *shown {
-            scaffold = scaffold.floating_action_button(fab());
-        }
-        scaffold.into_widget()
-    })))
+    t.pump_widget(MaterialApp::new(StatefulBuilder::new(
+        false,
+        |_cx, shown, handle| {
+            let mut scaffold = Scaffold::new().body(
+                TextButton::new(Text::new("Toggle"))
+                    .on_pressed(move |cx| {
+                        handle.set_state(cx, |s| s.value = !s.value);
+                    })
+                    .into_widget(),
+            );
+            if *shown {
+                scaffold = scaffold.floating_action_button(fab());
+            }
+            scaffold.into_widget()
+        },
+    )))
     .unwrap();
     assert!(t.find_by_type::<FloatingActionButton>().is_empty());
     let transition = t.find_by_type::<molt_material::FloatingActionButtonTransition>()[0];
@@ -342,7 +347,10 @@ fn fab_scales_in_when_added_and_out_when_removed() {
     t.pump().unwrap();
     t.pump_duration(Duration::from_millis(100)).unwrap();
     let value = t
-        .state::<FloatingActionButtonTransitionState, _>(transition, FloatingActionButtonTransitionState::current_value)
+        .state::<FloatingActionButtonTransitionState, _>(
+            transition,
+            FloatingActionButtonTransitionState::current_value,
+        )
         .unwrap();
     assert!(value > 0.0 && value < 1.0, "{value}");
     let (scale, turns) = fab_entrance_values(value);
@@ -351,7 +359,12 @@ fn fab_scales_in_when_added_and_out_when_removed() {
         .into_iter()
         .find(|e| t.owner().descendants(transition).contains(e))
         .unwrap();
-    let w = t.owner().widget(scale_el).unwrap().downcast_ref::<molt_widgets::ScaleTransition>().unwrap();
+    let w = t
+        .owner()
+        .widget(scale_el)
+        .unwrap()
+        .downcast_ref::<molt_widgets::ScaleTransition>()
+        .unwrap();
     assert!((w.scale - scale).abs() < 1e-9);
     assert!(turns > 0.875 && turns < 1.0);
     t.pump_and_settle().unwrap();
@@ -364,7 +377,10 @@ fn fab_scales_in_when_added_and_out_when_removed() {
     t.pump_duration(Duration::from_millis(100)).unwrap();
     assert_eq!(t.find_by_type::<FloatingActionButton>().len(), 1);
     let going = t
-        .state::<FloatingActionButtonTransitionState, _>(transition, FloatingActionButtonTransitionState::previous_value)
+        .state::<FloatingActionButtonTransitionState, _>(
+            transition,
+            FloatingActionButtonTransitionState::previous_value,
+        )
         .unwrap();
     assert!(going > 0.0 && going < 1.0, "{going}");
     t.pump_and_settle().unwrap();
@@ -380,7 +396,10 @@ fn fab_present_from_the_start_does_not_animate() {
     assert!(!t.owner().has_active_tickers());
     let transition = t.find_by_type::<molt_material::FloatingActionButtonTransition>()[0];
     let v = t
-        .state::<molt_material::FloatingActionButtonTransitionState, _>(transition, |s| s.current_value())
+        .state::<molt_material::FloatingActionButtonTransitionState, _>(
+            transition,
+            molt_material::FloatingActionButtonTransitionState::current_value,
+        )
         .unwrap();
     assert_eq!(v, 1.0);
 }

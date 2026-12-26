@@ -76,6 +76,7 @@ mod platform;
 mod reorderable_list;
 mod routes;
 mod safe_area;
+mod scheduler;
 mod scroll_view;
 mod scrollable;
 mod scrollbar;
@@ -212,14 +213,15 @@ pub use platform::{DefaultTargetPlatform, TargetPlatform};
 pub use reorderable_list::{
     DEFAULT_AUTO_SCROLL_VELOCITY_SCALAR, IndexedWidgetBuilder, REORDER_ITEM_DURATION, ReorderCallback,
     ReorderItemProxyDecorator, ReorderableDelayedDragStartListener, ReorderableDragStartListener,
-    ReorderableList, ReorderableListView, SliverReorderableList, SliverReorderableListState, cancel_item_drag,
-    end_item_drag, start_item_drag, update_item_drag,
+    ReorderableList, ReorderableListView, SliverReorderableList, SliverReorderableListState,
+    cancel_item_drag, end_item_drag, start_item_drag, update_item_drag,
 };
 pub use routes::{
     DEFAULT_DIALOG_BARRIER_COLOR, MENU_SCREEN_PADDING, MENU_VERTICAL_PADDING, ModalBarrier, PopupMenuLayout,
     PopupRoute, RawDialogRoute, RelativeRect, show_general_dialog,
 };
 pub use safe_area::{PLACEHOLDER_COLOR, Placeholder, PrimaryScrollController, SafeArea, safe_insets};
+pub use scheduler::{FrameCallbackId, PersistentFrameCallbackId, SchedulerPhase};
 pub use scroll_view::{CustomScrollView, GridView, ListView, ScrollView, SingleChildScrollView};
 pub use scrollable::{
     SCROLL_ACTION_DURATION, SCROLL_LINE_INCREMENT, SCROLL_PAGE_FACTOR, ScrollBehavior, ScrollConfiguration,

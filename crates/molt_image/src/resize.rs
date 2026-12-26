@@ -93,7 +93,9 @@ pub(crate) fn resize_rgba(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec
 
     // Linear, premultiplied.
     let linear: Vec<[f32; 4]> = src
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| {
             let a = f32::from(p[3]) / 255.0;
             [

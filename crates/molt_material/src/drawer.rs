@@ -591,10 +591,14 @@ impl Scaffold {
 }
 
 /// `child` under a media query without bottom padding, when `remove`.
-fn without_bottom_padding(child: Widget, media: Option<&molt_widgets::MediaQueryData>, remove: bool) -> Widget {
+fn without_bottom_padding(
+    child: Widget,
+    media: Option<&molt_widgets::MediaQueryData>,
+    remove: bool,
+) -> Widget {
     match media {
         Some(m) if remove && m.padding.bottom > 0.0 => {
-            let mut data = m.clone();
+            let mut data = *m;
             data.padding.bottom = 0.0;
             MediaQuery::new(data, child).into_widget()
         }
@@ -604,6 +608,35 @@ fn without_bottom_padding(child: Widget, media: Option<&molt_widgets::MediaQuery
 
 fn layout_slot(id: &'static str, w: Option<Widget>) -> Option<Widget> {
     w.map(|w| LayoutId::new(id, w).into_widget())
+}
+
+fn scaffold_snack_bar(messages: &ScaffoldMessengerScope, theme: &crate::ThemeData) -> Option<(Widget, bool)> {
+    let s = messages.snack_bar.as_ref()?;
+    let floating = s.snack_bar.effective_behavior(&theme.snack_bar_theme)
+        == crate::snack_bar::SnackBarBehavior::Floating;
+    let w = SnackBarPresentationScope {
+        data: SnackBarPresentation {
+            animation: s.animation,
+            hiding: s.hiding,
+            messenger: messages.handle,
+        },
+        child: s.snack_bar.clone().into_widget(),
+    }
+    .into_widget()
+    .with_key(Key::value(("snack_bar", s.id)));
+    Some((w, floating))
+}
+
+fn scaffold_banner(messages: &ScaffoldMessengerScope, theme: &crate::ThemeData) -> Option<(Widget, bool)> {
+    let b = messages.banner.as_ref()?;
+    let pushes = b.banner.elevation.or(theme.banner_theme.elevation).unwrap_or(0.0) <= 0.0;
+    let w = BannerPresentationScope {
+        animation: b.animation,
+        child: b.banner.clone().into_widget(),
+    }
+    .into_widget()
+    .with_key(Key::value(("banner", b.id)));
+    Some((w, pushes))
 }
 
 fn build_scaffold(state: &mut ScaffoldState, widget: &Scaffold, cx: &mut BuildCx<'_>) -> Widget {
@@ -616,33 +649,8 @@ fn build_scaffold(state: &mut ScaffoldState, widget: &Scaffold, cx: &mut BuildCx
     } else {
         cx.depend_on::<ScaffoldMessengerScope>()
     };
-    let snack = messages.as_ref().and_then(|m| {
-        let s = m.snack_bar.as_ref()?;
-        let floating = s.snack_bar.effective_behavior(&theme.snack_bar_theme)
-            == crate::snack_bar::SnackBarBehavior::Floating;
-        let w = SnackBarPresentationScope {
-            data: SnackBarPresentation {
-                animation: s.animation,
-                hiding: s.hiding,
-                messenger: m.handle,
-            },
-            child: s.snack_bar.clone().into_widget(),
-        }
-        .into_widget()
-        .with_key(Key::value(("snack_bar", s.id)));
-        Some((w, floating))
-    });
-    let banner = messages.as_ref().and_then(|m| {
-        let b = m.banner.as_ref()?;
-        let pushes = b.banner.elevation.or(theme.banner_theme.elevation).unwrap_or(0.0) <= 0.0;
-        let w = BannerPresentationScope {
-            animation: b.animation,
-            child: b.banner.clone().into_widget(),
-        }
-        .into_widget()
-        .with_key(Key::value(("banner", b.id)));
-        Some((w, pushes))
-    });
+    let snack = messages.as_deref().and_then(|m| scaffold_snack_bar(m, &theme));
+    let banner = messages.as_deref().and_then(|m| scaffold_banner(m, &theme));
     let footer = (!widget.persistent_footer_buttons.is_empty()).then(|| persistent_footer(cx, widget));
     let handle = ScaffoldHandle {
         state: cx.handle::<ScaffoldState>(),

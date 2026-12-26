@@ -310,7 +310,7 @@ impl WidgetTester {
             }
             self.pump_duration(step)?;
             frames += 1;
-            if !self.owner.has_active_tickers() && !self.owner.needs_build() {
+            if !self.owner.needs_frame() {
                 return Ok(frames);
             }
         }
