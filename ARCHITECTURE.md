@@ -45,9 +45,9 @@ molt_render      RenderTree, box and sliver layout, paint, hit testing,       (c
    +-- molt_text      parley shaping, Paragraph, RenderParagraph,            (core, paint, render, parley,
    |                  editing model, RenderEditable                           unicode-segmentation)
    |
-molt_widgets     widget, element and state layer, BuildOwner, input,          (core, paint, render, text,
-   ^             focus, scrolling, semantics, overlays, navigation, text       animation, gestures, scroll,
-   |             editing                                                       semantics)
+molt_widgets     widget, element and state layer, BuildOwner, scheduler,      (core, paint, render, text,
+   ^             input, focus, scrolling, semantics, images, overlays,         animation, gestures, scroll,
+   |             navigation, heroes, text editing                              semantics, image)
    +-- molt_material  Material 3 theme and components                         (core, paint, render, text,
    |                                                                           animation, gestures, widgets)
    +-- molt_shell     AppRunner, headless renderer, winit window,             (core, paint, render, text,
@@ -70,8 +70,8 @@ The leaf crates under `molt_core` (`molt_semantics`, `molt_animation`,
 tree or widgets. Each is plain data and logic driven by its owner, so it is
 tested on its own.
 
-`molt_widgets` does not depend on `molt_image` yet. The `Image` widget will
-add it; `molt_image` sits below `molt_widgets`, so the direction holds.
+`molt_widgets` depends on `molt_image` for the `Image` widget; `molt_image`
+sits below `molt_widgets`, so the dependency direction holds.
 `molt_material` and `molt_shell` take `molt_vello`, `molt_harness` and each
 other only as dev-dependencies, for goldens and examples.
 
@@ -799,8 +799,9 @@ Image decoding, resizing and caching, synchronous and pure Rust.
   1000 entries and 100 MiB.
 - `ImageSource`: bytes in memory or a file, loaded synchronously.
 
-`DecodedImage` is `Send + Sync`, so a widget layer can decode on a worker
-thread. Nothing uses this crate above the render layer yet.
+`DecodedImage` is `Send + Sync`, so `molt_widgets::image` decodes files and
+large images on the owner's worker thread (`BuildOwner::spawn_async`) and
+shares decoded images through `BuildOwner::image_cache`.
 
 ## molt_widgets
 
@@ -905,12 +906,15 @@ pub struct BuildOwner {
     inactive: Vec<ElementId>,
     global_keys: HashMap<GlobalKey, ElementId>,
     root: Option<ElementId>,
-    tickers: HashMap<ElementId, Option<Duration>>,
+    tickers: HashMap<ElementId, TickerEntry>,
     input: InputState,          // GestureSystem, listeners, recognizers, mouse tracker
     focus: FocusManager,        // focus tree, held keys
     scroll: ScrollRegistry,     // scrollables, lazy slivers, controllers
     semantics_handlers: HashMap<ElementId, SemanticsHandlers>,
     hooks: FrameHooks,          // post-build callbacks, after-layout hooks
+    scheduler: FrameScheduler,  // transient, persistent and post-frame callbacks
+    async_work: AsyncWork,      // worker-thread jobs and completions
+    heroes: HeroRegistry,       // hero transitions waiting for layout and in flight
     // errors, build count, last layout
 }
 ```
@@ -990,11 +994,22 @@ returns true.
 
 ### Frame pipeline
 
-`BuildOwner::begin_frame(timestamp)` ticks the states with an active ticker
-(see "Tickers"). Then `BuildOwner::pump(constraints) -> Result<FrameOutput,
-FrameError>` (`FrameOutput { display_list, size }`) runs:
+Each frame moves through `SchedulerPhase` in Flutter's order:
 
-1. Scroll notifications queued since the last event are delivered.
+- `BuildOwner::begin_frame(timestamp)` enters
+  `SchedulerPhase::TransientCallbacks`: active tickers run in tree order
+  (see "Tickers"), followed by one-shot transient callbacks registered with
+  `schedule_frame_callback` (canceled via `cancel_frame_callback`) in
+  registration order; callbacks scheduled during this phase wait for the
+  next frame. It then enters `SchedulerPhase::MidFrameMicrotasks` to run
+  post-tick callbacks (`run_after_ticks`) and deliver scroll notifications,
+  then returns to `SchedulerPhase::Idle`.
+- `BuildOwner::pump(constraints) -> Result<FrameOutput, FrameError>`
+  (`FrameOutput { display_list, size }`) enters
+  `SchedulerPhase::PersistentCallbacks`:
+
+1. Finished worker-thread completions (`spawn_async`) are polled and scroll
+   notifications queued since the last event are delivered.
 2. Each round: `build_scope`; every scrollable's pixels are copied to its
    viewport; layout of the root render object (`flush_layout` when the
    root and constraints are unchanged); then the outboxes layout left
@@ -1003,18 +1018,28 @@ FrameError>` (`FrameOutput { display_list, size }`) runs:
    `SliverChildRequests`, layout builders get their new constraints
    through `LayoutBuilderRequests`, editable text scrolls its caret into
    view, after-layout hooks run (persistent headers and `AnimatedSize`
-   read what layout produced), and scroll notifications are delivered. If any of that
-   dirtied an element or a render object, another round runs.
+   read what layout produced), pending hero flights measure their rects,
+   and scroll notifications are delivered. If any of that dirtied an
+   element or a render object, another round runs.
 3. After at most `MAX_LAYOUT_ROUNDS` (16) rounds, `flush_paint`. A frame
    cut off this way paints what it has and reports
    `FrameError::LayoutDidNotSettle`, and the next frame carries on. The
    mouse tracker checks the regions under the mouse.
+4. Persistent frame callbacks (`add_persistent_frame_callback`, removed
+   with `remove_persistent_frame_callback`) run in registration order; they
+   do not schedule frames on their own.
+5. `SchedulerPhase::PostFrameCallbacks`: one-shot callbacks registered with
+   `add_post_frame_callback` run in registration order (callbacks added
+   during this phase wait for the next frame), then the phase returns to
+   `SchedulerPhase::Idle`.
 
 A frame where nothing asks for more work runs one round.
 `last_frame_layout_rounds()` reports how many the last frame took. All
-phases run even when an earlier one reports an error. Semantics are
-separate: `BuildOwner::flush_semantics(&mut SemanticsOwner)` after `pump`.
-The shell encodes the display list to a scene.
+phases run even when an earlier one reports an error.
+`BuildOwner::needs_frame()` reports whether another frame is needed (dirty
+elements, active tickers, or scheduled transient/post-frame callbacks).
+Semantics are separate: `BuildOwner::flush_semantics(&mut SemanticsOwner)`
+after `pump`. The shell encodes the display list to a scene.
 
 `molt_widgets` has a headless test harness (`testing::WidgetTester`: pump a
 widget, optionally with a `MediaQuery`, pump for a duration or until
@@ -1028,15 +1053,18 @@ actions) that needs no GPU.
 - Box layout and painting: `Container`, `Padding`, `Align`, `Center`,
   `SizedBox`, `ConstrainedBox`, `LimitedBox`, `Row`, `Column`, `Flex`,
   `Expanded`, `Flexible`, `Spacer`, `Stack`, `Positioned`, `IndexedStack`,
-  `Wrap`, the clips, `Opacity`, `Transform`, `RotatedBox`, `FittedBox`,
-  `FractionalTranslation`, `AspectRatio`, `IntrinsicWidth`/`Height`,
-  `Offstage`, `Visibility`, the overflow boxes, `UnconstrainedBox`,
-  `Baseline`, `ColoredBox`, `DecoratedBox`, `PhysicalModel`,
-  `CustomPaint`, `CustomSingleChildLayout`, `CustomMultiChildLayout`,
-  `IgnorePointer`, `AbsorbPointer`, `RepaintBoundary`, `SafeArea`,
-  `Placeholder`, `Builder`, `StatefulBuilder`, `LayoutBuilder`,
-  `OrientationBuilder`, `MediaQuery`, `Directionality`,
-  `DefaultTargetPlatform`.
+  `Wrap`, `Table`, the clips, `Opacity`, `Transform`, `RotatedBox`,
+  `FittedBox`, `FractionalTranslation`, `AspectRatio`,
+  `IntrinsicWidth`/`Height`, `Offstage`, `Visibility`, the overflow boxes,
+  `UnconstrainedBox`, `Baseline`, `ColoredBox`, `DecoratedBox`,
+  `PhysicalModel`, `CustomPaint`, `CustomSingleChildLayout`,
+  `CustomMultiChildLayout`, `IgnorePointer`, `AbsorbPointer`,
+  `RepaintBoundary`, `SafeArea`, `Placeholder`, `Builder`,
+  `StatefulBuilder`, `LayoutBuilder`, `OrientationBuilder`, `MediaQuery`,
+  `Directionality`, `DefaultTargetPlatform`.
+- Images: `Image` (`ImageProvider`, `ImageKey`, `precache_image`,
+  worker-thread decoding via `spawn_async`, animated GIF/WebP/PNG),
+  `RawImage`.
 - Text: `Text`, `RichText`, `DefaultTextStyle`, `SelectableText`,
   `EditableText`.
 - Animation: `AnimatedContainer`, `AnimatedOpacity`, `AnimatedAlign`,
@@ -1045,22 +1073,27 @@ actions) that needs no GPU.
   `AnimatedSize`, `AnimatedCrossFade`, `AnimatedSwitcher`, and the
   `*Transition` widgets.
 - Input: `Listener`, `MouseRegion`, `GestureDetector`,
-  `RawGestureDetector`, `Focus`, `FocusScope`, `FocusTraversalGroup`,
-  `Shortcuts`, `CallbackShortcuts`, `Actions`, `FocusableActionDetector`.
+  `RawGestureDetector`, `Draggable`, `LongPressDraggable`, `DragTarget`,
+  `Dismissible`, `InteractiveViewer` (`TransformationController`), `Focus`,
+  `FocusScope`, `FocusTraversalGroup`, `Shortcuts`, `CallbackShortcuts`,
+  `Actions`, `FocusableActionDetector`.
 - Scrolling: `Scrollable`, `ListView`, `GridView`, `CustomScrollView`,
-  `SingleChildScrollView`, `PageView`, `Scrollbar`, the viewports and
-  slivers, `SliverPersistentHeader`, `KeepAlive`, `AutomaticKeepAlive`,
-  `NotificationListener`, `ScrollConfiguration`.
+  `SingleChildScrollView`, `PageView`, `AnimatedList`/`SliverAnimatedList`,
+  `ReorderableListView`/`ReorderableList`/`SliverReorderableList`,
+  `Scrollbar`, the viewports and slivers, `SliverPersistentHeader`,
+  `KeepAlive`, `AutomaticKeepAlive`, `NotificationListener`,
+  `ScrollConfiguration`.
 - Semantics: `Semantics`, `MergeSemantics`, `ExcludeSemantics`,
   `BlockSemantics`, `IndexedSemantics`.
 - Overlays and navigation: `Overlay`, `OverlayPortal`,
   `CompositedTransformTarget`/`Follower`, `Navigator`, `PageRoute`,
-  `RawDialogRoute`, `PopupRoute`, `ModalBarrier`, `PopScope`.
+  `RawDialogRoute`, `PopupRoute`, `ModalBarrier`, `PopScope`, `Hero`,
+  `HeroController`, `HeroControllerScope`.
 
 ### Tickers
 
 No shared mutable animation controllers. A `State` owns its
-`AnimationController` as a plain field, and the owner keeps a ticker flag
+`AnimationController` as a plain field, and the owner keeps a ticker entry
 per element. While it is on, `BuildOwner::begin_frame(timestamp)` calls
 `State::on_tick(widget, cx, elapsed)` once per frame, before the build
 scope, with the time since the ticker's first frame. The state ticks its
@@ -1068,9 +1101,11 @@ controller, rebuilds itself through `cx` when the value changed, and stops
 the ticker when it is done. Start and stop with `cx.start_ticker()` /
 `cx.stop_ticker()` (in `init_state`, `did_update_widget_with_cx`, `build`
 and `on_tick`) or `StateHandle::start_ticker` from an event callback. A
-ticker stops for good when its element unmounts.
-`BuildOwner::has_active_tickers()` tells the shell whether to schedule
-another frame. `ImplicitlyAnimatedWidget`, `TweenAnimationBuilder`, the
+ticker stops for good when its element unmounts. States that only change at
+known times (such as the caret blink) override `State::next_tick_after`,
+which `BuildOwner::next_ticker_deadline()` exposes so the shell can sleep
+until then; `BuildOwner::has_active_tickers()` tells the shell whether any
+ticker is running. `ImplicitlyAnimatedWidget`, `TweenAnimationBuilder`, the
 `Animated*` widgets, scrolling, the caret blink and route transitions all
 build on this.
 
@@ -1094,11 +1129,12 @@ nothing input-related lives in shared cells.
   diffs the `MouseRegion`s under the mouse after every pointer event and
   every frame (exit deepest first, enter outermost first, then hover) and
   resolves `mouse_cursor()`. Global rectangles (focus, text input, tests)
-  come from `RenderTree::global_rect`. The recognizers' global-to-local
-  transforms still come from `crates/molt_widgets/src/geometry.rs`, which
-  knows only `RenderTransform`, `RenderRotatedBox`, `RenderFittedBox` and
-  `RenderFractionalTranslation`, instead of `HitTestResult::transform`
-  (see the roadmap's known gaps).
+  come from `RenderTree::global_rect`, and recognizers' global-to-local
+  transforms come from `HitTestResult::transform` (through
+  `crates/molt_widgets/src/geometry.rs::hit_entry_transform`, falling back
+  to a solved translation only for entries pushed outside a hit test), so
+  `CompositedTransformFollower` and custom transforming render objects are
+  honored the same way as the built-in ones.
 - Focus: Flutter's `FocusManager`/`FocusNode`/`FocusScopeNode` as a
   `Tree<FocusId, FocusNodeData>` in the owner, handled by copyable
   `FocusHandle`s. `Focus` (and `FocusScope`, `FocusTraversalGroup`,
@@ -1179,8 +1215,14 @@ viewport per step).
   `RouteResult` when the route is popped. `PageRoute` takes a
   `PageTransition` (fade upwards or Cupertino-style values),
   `show_general_dialog` pushes a `RawDialogRoute`, and `PopupMenuLayout`
-  positions popup menus. Not ported: the declarative `pages` API,
-  `Router`, restoration, `Hero` and swipe-back gestures.
+  positions popup menus. `Hero` flights run through a `HeroController`
+  (`NavigatorObserver`, installed on a navigator or via
+  `HeroControllerScope`), flying a shuttle in the navigator's overlay
+  between matching hero tags using rects measured after layout. Not
+  ported: the declarative `pages` API, `Router`, restoration and a
+  built-in swipe-back gesture (and hero flights end immediately on a new
+  push/pop instead of diverting mid-air, and do not look into nested
+  navigators).
 
 ### Text editing and platform services
 
@@ -1212,35 +1254,60 @@ viewport per step).
   view insets, text scale factor, platform brightness). Nothing installs one on its
   own; a shell or app wraps its root (`MediaQueryData::from_view`).
 
-## molt_material (in progress)
+## molt_material
 
 A port of the core of Flutter's Material library, Material 3 only, on top
-of `molt_widgets`. Present today:
+of `molt_widgets`:
 
 - Theme: `ColorScheme` (including `from_seed`, through an HCT port of
   `material_color_utilities` in `hct`), `TextTheme`, `ThemeData` with
   component themes, `Theme`, `AnimatedTheme`, `IconTheme`, and
   `WidgetState`/`WidgetStateProperty` for state-dependent values.
 - Surfaces and ink: `Material` (elevation shadow through `draw_shadow` on
-  the shape's path in `paint_shape_shadow`, surface tint, `MaterialShape`) and `InkWell` with state layers and
-  ripples. An `InkWell` paints its own ink behind its child, clipped to its
-  shape, rather than on the nearest `Material`.
-- Components: `MaterialApp` (theme, text defaults, direction and keyboard
-  wiring; no navigator or routes yet), `Scaffold`, `AppBar`, the buttons
-  (`ElevatedButton`, `FilledButton`, `OutlinedButton`, `TextButton`,
-  `IconButton`, `FloatingActionButton`) on a shared `ButtonStyle`,
-  `Checkbox`, `Radio`, `Switch`, `Slider`, `Card`, `Chip`, `Badge`,
-  `Divider`, `ListTile`, `NavigationBar`, `CircularProgressIndicator`,
-  `LinearProgressIndicator`, and `Icon` with a small built-in set of vector
-  icons (no icon font; the set does not reproduce the Material Icons
-  glyphs).
+  the shape's path in `paint_shape_shadow`, surface tint, `MaterialShape`,
+  `MaterialInkController` via `Material::of`/`maybe_of`/`of_element`, and
+  `InkFeature`/`InkFeaturePainter`) and `InkWell` with state layers and
+  ripples. An `InkWell` registers an `InkFeature` on the nearest ancestor
+  `Material` so highlights and ripples paint on that `Material`'s canvas
+  beneath its children, clipped to its shape and transformed from the
+  `InkWell`'s `reference_box` (falling back to painting behind its own
+  child only when there is no `Material` ancestor).
+- App shell, navigation and bars: `MaterialApp` (theme, text defaults,
+  direction, keyboard wiring, `ScaffoldMessenger`, and a `Navigator` with
+  named routes, `initial_route`, `on_generate_route`, `on_unknown_route`,
+  `MaterialPageRoute` and `PageTransitionsTheme`), `Scaffold`, `AppBar`,
+  `SliverAppBar`/`FlexibleSpaceBar`, `BottomAppBar`,
+  `Drawer`/`NavigationDrawer`, `NavigationBar`, `NavigationRail`,
+  `MaterialBanner`, and tabs (`TabController`, `DefaultTabController`,
+  `Tab`, `TabBar`, `TabBarView`).
+- Controls, inputs and forms: the buttons (`ElevatedButton`,
+  `FilledButton`, `OutlinedButton`, `TextButton`, `IconButton`,
+  `FloatingActionButton`, `SegmentedButton`) on a shared `ButtonStyle`,
+  `Checkbox`, `Radio`, `Switch`,
+  `CheckboxListTile`/`RadioListTile`/`SwitchListTile`, `Slider`,
+  `RangeSlider`, `Card`, `Chip`, `Badge`, `Divider`/`VerticalDivider`,
+  `ListTile`, `ExpansionTile`, `CircularProgressIndicator`,
+  `LinearProgressIndicator`, `InputDecoration`/`InputDecorator`
+  (`RenderInputDecorator`), `TextField` (with selection handles and
+  floating/desktop selection toolbars), `Form`/`FormField`/`TextFormField`,
+  `DropdownMenu`/`DropdownButton`/`DropdownButtonFormField`,
+  `Autocomplete`, and `Icon` with a small built-in set of vector icons (no
+  icon font; the set does not reproduce the Material Icons glyphs).
+- Overlays and pickers: `Dialog`/`AlertDialog`/`SimpleDialog`/`show_dialog`,
+  `PopupMenuButton`/`PopupMenuItem`/`CheckedPopupMenuItem`/`show_menu`,
+  `Tooltip`, `SnackBar`/`ScaffoldMessenger`,
+  `BottomSheet`/`show_modal_bottom_sheet`, and date/time pickers (`Date`,
+  `TimeOfDay`, `CalendarDatePicker`, `DatePickerDialog`/`show_date_picker`,
+  `TimePicker`/`TimePickerDialog`/`show_time_picker`).
 
-Not there yet: dialogs, menus, tabs, text fields and forms, navigation in
-`MaterialApp`. Known divergences: `ColorScheme::from_seed` skips Flutter's
-`DynamicScheme` contrast adjustments, and `ThemeData` has no visual
-density, platform adaptation or Cupertino override.
+Known divergences: `ColorScheme::from_seed` skips Flutter's `DynamicScheme`
+contrast adjustments, the HCT solver is the older search one (not
+bit-identical), `ThemeData` has no visual density, platform adaptation or
+Cupertino override, `MaterialApp` treats `ThemeMode::System` as light and
+does not install a default `HeroControllerScope`, and `BottomAppBar` omits
+the docked-FAB notch.
 
-## molt_shell (in progress)
+## molt_shell
 
 `AppRunner` is the platform-free core: it owns the `BuildOwner`, turns
 `AppEvent`s into widget callbacks and draws frames into a reusable
@@ -1256,10 +1323,12 @@ presents on a wgpu surface through vello's surface blitter, and
   `handle_key_event`, window focus to `set_app_focused`, and the cursor
   follows `mouse_cursor()`.
 - Clock: the runner keeps the app clock (`set_time`, on a monotonic clock
-  in the window): gesture timers fire from it, tickers get it as the frame
-  timestamp, and the window sleeps until `next_wakeup`. `needs_frame` is
-  true only when something is dirty or a ticker runs, so input that changes
-  nothing draws nothing.
+  in the window): gesture timers fire from it, tickers and scheduled frame
+  callbacks get it as the frame timestamp, and the window sleeps until
+  `next_wakeup` (the next gesture timer deadline). `needs_frame` is true
+  only when the runner has pending changes or `BuildOwner::needs_frame()`
+  is true (dirty elements, active tickers, or scheduled transient/post-frame
+  callbacks), so input that changes nothing draws nothing.
 - Fonts: a `FontCollection` with the bundled test fonts is installed at
   startup. With feature `system-fonts` the window also loads the
   platform's UI font (`SystemFonts`: a pure Rust scan of the standard font
@@ -1273,24 +1342,21 @@ presents on a wgpu surface through vello's surface blitter, and
   no window types and is tested headless: a synthetic window root carries
   the scale factor, semantics node `n` is AccessKit node `n + 1`, and roles,
   states, names and actions are mapped from flags and configuration.
-- Services: `ClipboardService` (in memory headless, `SystemClipboard`
-  through `arboard` in a window with feature `clipboard`), `TextInput`
-  (the window turns the input method on and places its candidate window
-  from the text input state, and sends `AppEvent::Ime` events back), and
-  `WindowHandle` (title, fullscreen and close requests, scale factor,
-  size, `AppLifecycleState`), all reachable from callbacks through
+- Services and view wrapper: `ClipboardService` and `TextInput` are defined
+  in `molt_widgets` (where `EditableText` uses them) and re-exported here;
+  the shell provides the platform half (`SystemClipboard` through `arboard`
+  in a window with feature `clipboard`, turning IME on/off and placing the
+  candidate window from `TextInputState`, and delivering `AppEvent::Ime`
+  events), plus `WindowHandle` (title, fullscreen and close requests, scale
+  factor, size, `AppLifecycleState`), all reachable from callbacks through
   `cx.owner_mut().service_mut::<T>()` or the helpers `clipboard`,
-  `text_input` and `window_handle`.
+  `text_input` and `window_handle`. `run_app`, `AppRunner::new_in_view` and
+  `HeadlessApp::new_in_view` wrap the root in a `MediaQuery` built from the
+  window and a `DefaultTargetPlatform` of the host (`ViewConfig`).
 - `AppRunner::frame_stats()` times build, layout, paint, encode, render and
   semantics per frame (`FrameStats`), for a future performance overlay.
 
-The shell is switching to the services `molt_widgets` defines, where
-`EditableText` uses them: the clipboard and text input types are defined
-there and re-exported here, and the shell keeps only the platform half
-(`SystemClipboard`, delivering IME events, reading the text input state).
-The same change wraps the root in a `MediaQuery` built from the window and
-a `DefaultTargetPlatform` of the host (`ViewConfig`). One window per app;
-multiple windows are not supported yet.
+One window per app; multiple windows are not supported yet.
 
 ## molt_harness
 
@@ -1314,7 +1380,7 @@ that want visual tests take it as a dev-dependency.
 ## Verification
 
 ```
-cargo test --workspace
+RUSTFLAGS="-D warnings" cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```

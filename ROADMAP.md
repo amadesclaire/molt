@@ -91,10 +91,13 @@ Status key: [x] done, [~] in progress, [ ] not started.
 - [x] LayoutBuilder, OrientationBuilder, MediaQuery, notifications
 
 ## M7 Runtime
-- [~] Scheduler: post-build callbacks and after-layout hooks exist; no general
-      frame callback registry
+- [x] Scheduler: `SchedulerPhase`, transient (`schedule_frame_callback` /
+      `cancel_frame_callback`), persistent (`add_persistent_frame_callback`)
+      and post-frame (`add_post_frame_callback`) registries, plus post-build
+      callbacks and after-layout hooks
 - [x] Animation values: AnimationController, curves, tweens, physics simulations (`molt_animation`)
-- [x] Tickers: `State::on_tick`, `BuildOwner::begin_frame`, `has_active_tickers`
+- [x] Tickers: `State::on_tick`, `State::next_tick_after`, `BuildOwner::begin_frame`,
+      `has_active_tickers`, `next_ticker_deadline`
 - [x] Implicit animations, AnimatedSize, AnimatedCrossFade, AnimatedSwitcher, transitions
 - [x] Pointer events, gesture arena, tap, double tap, drag, long press, scale
       (`molt_gestures`), wired into widgets through `GestureSystem` in the owner
@@ -115,8 +118,9 @@ Status key: [x] done, [~] in progress, [ ] not started.
       widgets and action delivery
 - [x] AccessKit bridge (feature `accesskit`)
 - [x] System clipboard, IME, system fonts, window handle, frame stats
-- [~] Switch to the services defined in `molt_widgets` (clipboard, text input)
-      and a MediaQuery from the window
+- [x] Services defined in `molt_widgets` (`ClipboardService`, `TextInput`)
+      re-exported and wired to the platform, plus `MediaQuery` and
+      `DefaultTargetPlatform` from the window (`ViewConfig`, `new_in_view`)
 
 ## M9 Text editing, overlays and navigation (`molt_widgets`)
 - [x] TextEditingController, EditableText, SelectableText, editing shortcuts
@@ -128,25 +132,41 @@ Status key: [x] done, [~] in progress, [ ] not started.
 ## M10 Images
 - [x] Decoding, resizing, ImageCache (`molt_image`)
 - [x] RenderImage and image painting at the render level
-- [~] Image widget (adds `molt_image` to `molt_widgets`)
-- [~] Hero
+- [x] Image widget (`Image`, `RawImage`, `ImageProvider`, `precache_image`,
+      owner `ImageCache`, worker-thread decoding and animated images;
+      `molt_image` wired into `molt_widgets`)
+- [x] Hero (`Hero`, `HeroController`, `HeroControllerScope`)
 
 ## M11 Component library (`molt_material`)
 - [x] Theme: ColorScheme (with from_seed), TextTheme, ThemeData, AnimatedTheme,
       IconTheme, WidgetStateProperty
-- [x] Material surfaces, InkWell with state layers and ripples
-- [x] MaterialApp, Scaffold, AppBar, buttons, IconButton, FAB, Checkbox,
-      Radio, Switch, Slider, Card, Chip, Badge, Divider, ListTile,
-      NavigationBar, progress indicators, Icon
-- [~] Overlays: dialogs, menus, tooltips, snack bars, bottom sheets
-- [~] Tabs
-- [~] TextField, InputDecoration and forms
-- [ ] Date and time pickers
+- [x] Material surfaces (`Material`, `MaterialInkController`, `InkFeature`) and
+      `InkWell` painting state layers and ripples onto the nearest `Material`
+- [x] MaterialApp (with `Navigator`, named routes, `MaterialPageRoute`,
+      `PageTransitionsTheme`, `ScaffoldMessenger`), Scaffold, AppBar,
+      SliverAppBar, BottomAppBar, Drawer/NavigationDrawer, buttons,
+      SegmentedButton, IconButton, FAB, Checkbox, Radio, Switch,
+      CheckboxListTile/RadioListTile/SwitchListTile, Slider, RangeSlider, Card,
+      Chip, Badge, Divider, ListTile, ExpansionTile, NavigationBar,
+      NavigationRail, MaterialBanner, progress indicators, Icon
+- [x] Overlays: dialogs (`Dialog`, `AlertDialog`, `SimpleDialog`, `show_dialog`),
+      menus (`PopupMenuButton`, `show_menu`), tooltips (`Tooltip`), snack bars
+      (`SnackBar`, `ScaffoldMessenger`), bottom sheets (`BottomSheet`,
+      `show_modal_bottom_sheet`)
+- [x] Tabs (`TabController`, `DefaultTabController`, `Tab`, `TabBar`, `TabBarView`)
+- [x] TextField, InputDecoration, selection handles/toolbars, Form/FormField,
+      TextFormField, DropdownMenu, DropdownButton/DropdownButtonFormField,
+      Autocomplete
+- [x] Date and time pickers (`Date`, `TimeOfDay`, `CalendarDatePicker`,
+      `DatePickerDialog`, `show_date_picker`, `TimePicker`, `TimePickerDialog`,
+      `show_time_picker`)
 
 ## M12 Later
 - [ ] Router and declarative navigation (Navigator 2.0 `pages`)
 - [ ] NestedScrollView
-- [ ] ReorderableListView
+- [x] ReorderableListView (`ReorderableListView`, `ReorderableList`,
+      `SliverReorderableList` in `molt_widgets`, plus `Draggable`/`DragTarget`,
+      `Dismissible`, `AnimatedList`, `InteractiveViewer`, `Table`)
 - [ ] A platform channels equivalent (calling platform code from widgets)
 - [ ] Mobile targets (Android, iOS)
 - [ ] Web target
@@ -193,31 +213,32 @@ Found in code comments. Each is documented where it lives.
 - `Affine` is 2D only; no perspective transforms.
 - `molt_gestures`: Flutter's `averageBoundaryPointers` (drag) and
   `trackpadScrollCausesScale` (scale) are not ported.
-- The widget layer computes the gesture recognizers' global-to-local
-  transforms in `molt_widgets/src/geometry.rs` from four known transforming
-  render objects instead of using `HitTestResult::transform`, so gestures
-  under a `CompositedTransformFollower` or a custom transforming render
-  object get a translation-only transform.
 - Focus traversal reading order is left to right only.
 - Overlay entries below the topmost opaque one that maintain state are laid
   out (Flutter skips their layout).
-- Navigator: no declarative `pages` API, `Router`, restoration, `Hero` or
-  swipe-back gesture.
+- Navigator: no declarative `pages` API, `Router`, restoration or built-in
+  swipe-back gesture. `Hero` flights end immediately on a new push/pop instead
+  of diverting mid-air and do not look into nested navigators.
 - PageView: no `keepPage`/`PageStorage`, no `padEnds: false`, and no
   one-viewport cache extent for `allowImplicitScrolling`.
-- `MediaQuery` is not installed by `molt_widgets` itself; the shell or app
-  provides it.
+- `ReorderableListView`: reversed lists are not supported, default drag
+  handles are long-press on every platform (no desktop drag-handle icon), and
+  the drag proxy does not capture inherited themes.
+- `MediaQuery` is not installed by `molt_widgets` itself; `molt_shell`
+  installs it from the window in `run_app` / `new_in_view` (tests and plain
+  `AppRunner::new` provide one explicitly when needed).
 - `molt_material`: `ColorScheme::from_seed` skips the `DynamicScheme`
   contrast adjustments; the HCT solver is the older search one, not
   bit-identical; `ThemeData` has no visual density, platform adaptation or
-  Cupertino override; `InkWell` paints its own ink rather than on the
-  nearest `Material`; the built-in icons are simple originals, not the
-  Material Icons glyphs; `MaterialApp` has no navigator yet.
+  Cupertino override; `MaterialApp` treats `ThemeMode::System` as light and
+  does not install a default `HeroControllerScope`; the built-in icons are
+  simple originals, not the Material Icons glyphs.
 - Shell: one window per app; Windows, macOS and Wayland compile but have not
   been run.
 
 ## Working agreements
 - Every milestone lands with unit tests. Visual features also land with goldens.
-- `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`
-  and `cargo fmt --all -- --check` pass before every commit.
+- `RUSTFLAGS="-D warnings" cargo test --workspace`,
+  `cargo clippy --workspace --all-targets -- -D warnings` and
+  `cargo fmt --all -- --check` pass before every commit.
 - Goldens are rendered with lavapipe (`apt-get install -y mesa-vulkan-drivers`).
