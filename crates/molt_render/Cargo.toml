@@ -1,0 +1,22 @@
+[package]
+name = "molt_render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+molt_core.workspace = true
+molt_paint.workspace = true
+molt_semantics.workspace = true
+slotmap.workspace = true
+
+[dev-dependencies]
+molt_vello.workspace = true
+molt_harness.workspace = true
+vello.workspace = true
