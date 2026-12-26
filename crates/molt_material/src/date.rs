@@ -189,8 +189,7 @@ impl Date {
         let shifted = days.saturating_add(719_468);
         let era = shifted.div_euclid(146_097);
         let day_of_era = shifted.rem_euclid(146_097);
-        let year_of_era =
-            (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
         let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
         let shifted_month = (5 * day_of_year + 2) / 153;
         let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
@@ -447,7 +446,13 @@ mod tests {
     #[test]
     fn only_real_days_exist() {
         assert!(Date::new(2024, 2, 29).is_some());
-        for (y, m, day) in [(2023, 2, 29), (2024, 4, 31), (2024, 1, 0), (2024, 0, 1), (2024, 13, 1)] {
+        for (y, m, day) in [
+            (2023, 2, 29),
+            (2024, 4, 31),
+            (2024, 1, 0),
+            (2024, 0, 1),
+            (2024, 13, 1),
+        ] {
             assert_eq!(Date::new(y, m, day), None);
         }
         assert_eq!(Date::clamped(2023, 2, 31), d(2023, 2, 28));
@@ -567,7 +572,16 @@ mod tests {
         assert_eq!(Date::parse_compact("08/07/2026"), Some(d(2026, 8, 7)));
         assert_eq!(Date::parse_compact(" 8/7/2026 "), Some(d(2026, 8, 7)));
         for bad in [
-            "", "8/7", "8/7/2026/1", "2/30/2024", "13/1/2024", "a/b/c", "+8/7/2026", "8/7/0", "//", "8-7-2026",
+            "",
+            "8/7",
+            "8/7/2026/1",
+            "2/30/2024",
+            "13/1/2024",
+            "a/b/c",
+            "+8/7/2026",
+            "8/7/0",
+            "//",
+            "8-7-2026",
             "999/1/2024",
         ] {
             assert_eq!(Date::parse_compact(bad), None, "{bad}");
@@ -586,6 +600,9 @@ mod tests {
         assert_eq!(TimeOfDay::new(19, 30).format(false), "7:30 PM");
         assert_eq!(TimeOfDay::new(19, 30).with_period(DayPeriod::Am).hour(), 7);
         assert_eq!(TimeOfDay::new(25, 61), TimeOfDay::new(1, 1));
-        assert_eq!(TimeOfDay::new(1, 1).with_hour(9).with_minute(8), TimeOfDay::new(9, 8));
+        assert_eq!(
+            TimeOfDay::new(1, 1).with_hour(9).with_minute(8),
+            TimeOfDay::new(9, 8)
+        );
     }
 }

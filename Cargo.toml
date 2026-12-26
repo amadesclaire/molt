@@ -29,7 +29,6 @@ molt_gestures = { path = "crates/molt_gestures" }
 molt_shell = { path = "crates/molt_shell" }
 molt_scroll = { path = "crates/molt_scroll" }
 molt_semantics = { path = "crates/molt_semantics" }
-molt_material = { path = "crates/molt_material" }
 molt_image = { path = "crates/molt_image" }
 accesskit = "0.25"
 accesskit_winit = { version = "0.34", default-features = false, features = ["accesskit_unix", "async-io", "rwh_06"] }
@@ -54,3 +53,5 @@ return_self_not_must_use = "allow"
 float_cmp = "allow"
 # Short names like `a`, `b`, `t` are normal in geometry and tree tests.
 many_single_char_names = "allow"
+# Test suites check emptiness with `assert!(v.is_empty())`; typed empty-slice assertions add noise.
+assert_is_empty = "allow"

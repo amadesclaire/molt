@@ -497,8 +497,8 @@ fn halving_a_checkerboard_gives_linear_mid_gray() {
     let image = only_frame(&decoded);
     assert_eq!((image.width(), image.height()), (4, 3));
     // Linear 0.5 encodes to sRGB 187.5..., which rounds to 188.
-    for chunk in image.data().chunks_exact(4) {
-        assert_eq!(chunk, [188, 188, 188, 255]);
+    for chunk in image.data().as_chunks::<4>().0 {
+        assert_eq!(*chunk, [188, 188, 188, 255]);
     }
     // Height only, and both.
     let by_height = decode_resized(&bytes, None, Some(3)).unwrap();
@@ -509,8 +509,10 @@ fn halving_a_checkerboard_gives_linear_mid_gray() {
         both.frames[0]
             .image
             .data()
-            .chunks_exact(4)
-            .all(|c| c == [188, 188, 188, 255])
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|&c| c == [188, 188, 188, 255])
     );
 }
 

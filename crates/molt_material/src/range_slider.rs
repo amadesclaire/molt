@@ -300,11 +300,8 @@ fn end(cx: &mut EventCx<'_>, handle: Handle, w: &RangeSlider) {
     }
 }
 
-impl State<RangeSlider> for RangeSliderState {
-    fn build(&mut self, widget: &RangeSlider, cx: &mut BuildCx<'_>) -> Widget {
-        let theme = Theme::of(cx);
-        let scheme = &theme.color_scheme;
-        let rtl = Directionality::maybe_of(cx) == Some(TextDirection::Rtl);
+impl RangeSliderState {
+    fn painter(&self, widget: &RangeSlider, scheme: &crate::ColorScheme, rtl: bool) -> RangeSliderPainter {
         let enabled = widget.on_changed.is_some();
         let active = if enabled {
             widget.active_color.unwrap_or(scheme.primary)
@@ -322,11 +319,13 @@ impl State<RangeSlider> for RangeSliderState {
             crate::alpha_blend(scheme.on_surface.scale_alpha(0.38), scheme.surface)
         };
         let (overlay, overlay_thumb) = match (enabled, self.dragging, self.focused, self.hovered) {
-            (true, Some(thumb), _, _) | (true, None, Some(thumb), _) => (active.scale_alpha(0.1), Some(thumb)),
+            (true, Some(thumb), _, _) | (true, None, Some(thumb), _) => {
+                (active.scale_alpha(0.1), Some(thumb))
+            }
             (true, None, None, true) => (active.scale_alpha(0.08), None),
             _ => (Color::TRANSPARENT, None),
         };
-        let painter = RangeSliderPainter {
+        RangeSliderPainter {
             start: widget.fraction(widget.values.start),
             end: widget.fraction(widget.values.end),
             rtl,
@@ -339,7 +338,16 @@ impl State<RangeSlider> for RangeSliderState {
             active_tick_color: scheme.on_primary.scale_alpha(0.38),
             inactive_tick_color: scheme.on_surface_variant.scale_alpha(0.38),
             shadow_color: scheme.shadow,
-        };
+        }
+    }
+}
+
+impl State<RangeSlider> for RangeSliderState {
+    fn build(&mut self, widget: &RangeSlider, cx: &mut BuildCx<'_>) -> Widget {
+        let theme = Theme::of(cx);
+        let rtl = Directionality::maybe_of(cx) == Some(TextDirection::Rtl);
+        let enabled = widget.on_changed.is_some();
+        let painter = self.painter(widget, &theme.color_scheme, rtl);
         let handle: Handle = cx.handle();
         let w = widget.clone();
         let layout = LayoutBuilder::new(move |_cx, constraints| {

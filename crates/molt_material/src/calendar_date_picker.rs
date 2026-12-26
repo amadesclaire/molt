@@ -6,15 +6,15 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use molt_animation::{AnimationController, curves};
-use molt_core::{Color, CrossAxisAlignment, EdgeInsets, MainAxisAlignment, TextDirection};
+use molt_core::{Color, CrossAxisAlignment, EdgeInsets, FlexFit, MainAxisAlignment, TextDirection};
 use molt_paint::{Border, BorderSide, BoxDecoration, BoxShape};
 use molt_text::TextStyle;
 use molt_widgets::{
-    ActivateIntent, BuildCx, Center, Column, DecoratedBox, DirectionalFocusIntent,
-    Directionality, EventCx, Expanded, FlexFit, Flexible, FocusableActionDetector, GridView, IntoWidget,
-    PageController, PageView, Positioned, RotationTransition, Row, ScrollController, Semantics,
-    SemanticsProperties, SizedBox, SliverGridDelegate, Spacer, Stack, State, StateHandle, StatefulWidget,
-    StatelessWidget, Text, TraversalDirection, ValueCallback, Widget,
+    ActivateIntent, BuildCx, Center, Column, DecoratedBox, DirectionalFocusIntent, Directionality, EventCx,
+    Expanded, Flexible, FocusableActionDetector, GridView, IntoWidget, PageController, PageView, Positioned,
+    RotationTransition, Row, ScrollController, Semantics, SemanticsProperties, SizedBox, SliverGridDelegate,
+    Spacer, Stack, State, StateHandle, StatefulWidget, StatelessWidget, Text, TraversalDirection,
+    ValueCallback, Widget,
 };
 
 use crate::buttons::state_layer;
@@ -596,7 +596,7 @@ impl CalendarDatePickerState {
 
     fn year_picker(&self, widget: &CalendarDatePicker, handle: Handle, cx: &mut BuildCx<'_>) -> Widget {
         let theme = Theme::of(cx);
-        let scheme = theme.color_scheme.clone();
+        let scheme = theme.color_scheme;
         let style = theme.text_theme.body_large.clone();
         let (years, before) = year_cells(widget);
         let config = widget.clone();
@@ -676,13 +676,15 @@ struct Cell {
 
 impl fmt::Debug for Cell {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Cell").field("text", &self.text).finish_non_exhaustive()
+        f.debug_struct("Cell")
+            .field("text", &self.text)
+            .finish_non_exhaustive()
     }
 }
 
 impl StatelessWidget for Cell {
     fn build(&self, cx: &mut BuildCx<'_>) -> Widget {
-        let scheme = Theme::of(cx).color_scheme.clone();
+        let scheme = Theme::of(cx).color_scheme;
         let ink = if self.selected {
             scheme.on_primary
         } else {
@@ -697,14 +699,19 @@ impl StatelessWidget for Cell {
         let decoration = BoxDecoration {
             color: fill,
             border: self.side.map(Border::all),
-            shape: if circle { BoxShape::Circle } else { BoxShape::Rectangle },
+            shape: if circle {
+                BoxShape::Circle
+            } else {
+                BoxShape::Rectangle
+            },
             border_radius: match (self.shape, self.size) {
                 (MaterialShape::Stadium, Some((_, h))) => Some(molt_core::BorderRadius::circular(h / 2.0)),
                 _ => None,
             },
             ..BoxDecoration::default()
         };
-        let text = Center::new().child(Text::new(self.text.clone()).style(self.style.clone().with_color(self.color)));
+        let text = Center::new()
+            .child(Text::new(self.text.clone()).style(self.style.clone().with_color(self.color)));
         let mut content = text.into_widget();
         if let Some(on_tap) = self.on_tap.clone() {
             let mut well = InkWell::new()
@@ -727,9 +734,12 @@ impl StatelessWidget for Cell {
             focused: self.focused.then_some(true),
             ..SemanticsProperties::default()
         };
-        Semantics::new(properties, molt_widgets::ExcludeSemantics::new(cell).excluding(self.on_tap.is_none()))
-            .container(true)
-            .into_widget()
+        Semantics::new(
+            properties,
+            molt_widgets::ExcludeSemantics::new(cell).excluding(self.on_tap.is_none()),
+        )
+        .container(true)
+        .into_widget()
     }
 }
 
@@ -744,7 +754,9 @@ struct MonthGrid {
 
 impl fmt::Debug for MonthGrid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MonthGrid").field("month", &self.month).finish_non_exhaustive()
+        f.debug_struct("MonthGrid")
+            .field("month", &self.month)
+            .finish_non_exhaustive()
     }
 }
 
@@ -753,7 +765,11 @@ impl MonthGrid {
         let scheme = &theme.color_scheme;
         let selected = self.selected == Some(date);
         let enabled = self.config.is_selectable(date);
-        let base = if date == today { scheme.primary } else { scheme.on_surface };
+        let base = if date == today {
+            scheme.primary
+        } else {
+            scheme.on_surface
+        };
         let color = match (selected, enabled) {
             (true, _) => scheme.on_primary,
             (false, true) => base,

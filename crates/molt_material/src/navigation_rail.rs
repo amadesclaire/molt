@@ -5,11 +5,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use molt_animation::{AnimationController, Curve, curves};
-use molt_core::{Alignment, BoxConstraints, Color, CrossAxisAlignment, MainAxisSize, Offset, RRect, Radius, Rect, Size};
+use molt_core::{
+    Alignment, BoxConstraints, Color, CrossAxisAlignment, MainAxisSize, Offset, RRect, Radius, Rect, Size,
+};
 use molt_paint::{Canvas, Paint};
 use molt_widgets::{
-    Align, BuildCx, Column, ConstrainedBox, CustomPaint, CustomPainter, DefaultTextStyle, EventCx, IntoWidget,
-    Row, SizedBox, State, StatefulWidget, ValueCallback, Widget,
+    Align, BuildCx, Column, ConstrainedBox, CustomPaint, CustomPainter, DefaultTextStyle, EventCx,
+    IntoWidget, Row, SizedBox, State, StatefulWidget, ValueCallback, Widget,
 };
 
 use crate::icon_theme::{IconTheme, IconThemeData};
@@ -227,13 +229,13 @@ impl NavigationRail {
             d.icon.clone()
         };
         let indicator = CustomPaint::new(painter).child(
-                SizedBox::new(NAVIGATION_RAIL_INDICATOR_WIDTH, NAVIGATION_RAIL_INDICATOR_HEIGHT).child(
-                    Align::new(Alignment::CENTER).child(IconTheme::merge(
-                        IconThemeData::new().with_color(icon_color).with_size(24.0),
-                        icon,
-                    )),
-                ),
-            );
+            SizedBox::new(NAVIGATION_RAIL_INDICATOR_WIDTH, NAVIGATION_RAIL_INDICATOR_HEIGHT).child(
+                Align::new(Alignment::CENTER).child(IconTheme::merge(
+                    IconThemeData::new().with_color(icon_color).with_size(24.0),
+                    icon,
+                )),
+            ),
+        );
         let label = DefaultTextStyle::new(
             theme.text_theme.label_medium.clone().with_color(label_color),
             d.label.clone(),
@@ -343,7 +345,12 @@ impl State<NavigationRail> for NavigationRailState {
         self.sync_len(widget);
     }
 
-    fn did_update_widget_with_cx(&mut self, old: &NavigationRail, new: &NavigationRail, cx: &mut BuildCx<'_>) {
+    fn did_update_widget_with_cx(
+        &mut self,
+        old: &NavigationRail,
+        new: &NavigationRail,
+        cx: &mut BuildCx<'_>,
+    ) {
         self.sync_len(new);
         if old.selected_index == new.selected_index {
             return;

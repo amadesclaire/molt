@@ -9,8 +9,8 @@ use molt_animation::{Curve, Interval, curves};
 use molt_core::{Alignment, BoxConstraints, Color, EdgeInsets, TextDirection};
 use molt_widgets::{
     Align, BuildCx, Callback, ConstrainedBox, DefaultTextStyle, Directionality, DismissDirection,
-    Dismissible, EventCx, Expanded, FadeTransition, HitTestBehavior, IntoWidget, Key, Padding, Row,
-    SafeArea, StatelessWidget, Widget,
+    Dismissible, EventCx, Expanded, FadeTransition, HitTestBehavior, IntoWidget, Key, Padding, Row, SafeArea,
+    StatelessWidget, Widget,
 };
 
 use crate::buttons::TextButton;

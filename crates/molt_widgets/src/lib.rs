@@ -212,8 +212,8 @@ pub use platform::{DefaultTargetPlatform, TargetPlatform};
 pub use reorderable_list::{
     DEFAULT_AUTO_SCROLL_VELOCITY_SCALAR, IndexedWidgetBuilder, REORDER_ITEM_DURATION, ReorderCallback,
     ReorderItemProxyDecorator, ReorderableDelayedDragStartListener, ReorderableDragStartListener,
-    ReorderableList, ReorderableListView, SliverReorderableList, SliverReorderableListState, cancel_item_drag,
-    end_item_drag, start_item_drag, update_item_drag,
+    ReorderableList, ReorderableListView, SliverReorderableList, SliverReorderableListState,
+    cancel_item_drag, end_item_drag, start_item_drag, update_item_drag,
 };
 pub use routes::{
     DEFAULT_DIALOG_BARRIER_COLOR, MENU_SCREEN_PADDING, MENU_VERTICAL_PADDING, ModalBarrier, PopupMenuLayout,

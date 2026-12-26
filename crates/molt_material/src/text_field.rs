@@ -569,7 +569,9 @@ fn position_outside_editable(
         return None;
     }
     let local = tree.global_to_local(id, global)?;
-    let position = tree.object::<molt_text::RenderEditable>(id)?.position_for_point(local);
+    let position = tree
+        .object::<molt_text::RenderEditable>(id)?
+        .position_for_point(local);
     Some((editable, position))
 }
 
@@ -591,7 +593,8 @@ fn decorator_gestures(handle: Handle, widget: &TextField, key: GlobalKey, child:
             let GestureEvent::TapUp { details, .. } = event else {
                 return false;
             };
-            let Some((editable, position)) = position_outside_editable(cx, key, details.global_position) else {
+            let Some((editable, position)) = position_outside_editable(cx, key, details.global_position)
+            else {
                 return false;
             };
             let selection = TextSelection::collapsed(position.offset).with_affinity(position.affinity);
@@ -622,7 +625,11 @@ fn decorator_gestures(handle: Handle, widget: &TextField, key: GlobalKey, child:
                     else {
                         return false;
                     };
-                    let Some(text) = editable.read(cx, |s| s.controller()).flatten().map(|c| c.text(cx)) else {
+                    let Some(text) = editable
+                        .read(cx, EditableTextState::controller)
+                        .flatten()
+                        .map(|c| c.text(cx))
+                    else {
                         return false;
                     };
                     let range = if obscured {

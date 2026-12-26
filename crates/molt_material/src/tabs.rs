@@ -602,6 +602,10 @@ impl molt_widgets::StatelessWidget for TabBar {
 
 /// What a [`RenderTabBar`] draws and how it places its tabs.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent tab bar layout flags"
+)]
 pub struct RenderTabBarConfig {
     /// Number of tabs (the render object has twice as many children: the
     /// tap areas, then the labels).
@@ -677,7 +681,9 @@ impl RenderTabBar {
         let t = (value - lo as f64).clamp(0.0, 1.0);
         let (a, b) = (rects[lo], rects[hi]);
         let (left, right) = match self.config.animation {
-            TabIndicatorAnimation::Linear => (a.left + (b.left - a.left) * t, a.right + (b.right - a.right) * t),
+            TabIndicatorAnimation::Linear => {
+                (a.left + (b.left - a.left) * t, a.right + (b.right - a.right) * t)
+            }
             TabIndicatorAnimation::Elastic => self.elastic_edges(a, b, t),
         };
         Some(Rect::from_ltrb(

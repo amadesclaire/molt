@@ -12,17 +12,15 @@ use molt_core::{Offset, Rect};
 use molt_material::{
     BOTTOM_APP_BAR_HEIGHT, BottomAppBar, ColorScheme, DefaultTabController, ExpansionTile,
     ExpansionTileState, FlexibleSpaceBar, Icon, Icons, MaterialApp, NavigationDrawer,
-    NavigationDrawerDestination, NavigationRail, NavigationRailDestination, NavigationRailLabelType, NavigationRailState,
-    navigation_indicator_scale,
-    Scaffold, SliverAppBar, Tab, TabBar, TabBarView, TabController, TabIndicatorAnimation,
-    elastic_edge_fraction, flexible_space_t, flexible_space_values,
-    sliver_app_bar_state,
+    NavigationDrawerDestination, NavigationRail, NavigationRailDestination, NavigationRailLabelType,
+    NavigationRailState, Scaffold, SliverAppBar, Tab, TabBar, TabBarView, TabController,
+    TabIndicatorAnimation, elastic_edge_fraction, flexible_space_t, flexible_space_values,
+    navigation_indicator_scale, sliver_app_bar_state,
 };
 use molt_widgets::testing::WidgetTester;
 use molt_widgets::{
     Column, CustomScrollView, Expanded, IntoWidget, Row, ScrollController, SizedBox, SliverToBoxAdapter,
-    StatefulBuilder,
-    Text, Widget,
+    StatefulBuilder, Text, Widget,
 };
 
 fn rect_of<W: 'static>(t: &WidgetTester, index: usize) -> Rect {
@@ -224,7 +222,10 @@ fn elastic_indicator_moving_left_leads_with_its_left_edge() {
     assert!((indicator.left - left).abs() < 1e-9);
     assert!((indicator.right - right).abs() < 1e-9);
     t.pump_and_settle().unwrap();
-    assert_eq!(primary_indicator(&t), Rect::from_ltrb(one.left, 45.0, one.right, 48.0));
+    assert_eq!(
+        primary_indicator(&t),
+        Rect::from_ltrb(one.left, 45.0, one.right, 48.0)
+    );
 }
 
 #[test]
@@ -480,7 +481,10 @@ fn navigation_rail_indicator_grows_and_fades_between_destinations() {
     assert!((growing.width() - 56.0 * navigation_indicator_scale(new)).abs() < 1e-6);
     assert!((growing.center().dx - 40.0).abs() < 1e-9);
     t.pump_and_settle().unwrap();
-    assert_eq!(indicator_rect(&t), Rect::from_ltwh(12.0, 8.0 + 56.0 + 12.0, 56.0, 32.0));
+    assert_eq!(
+        indicator_rect(&t),
+        Rect::from_ltwh(12.0, 8.0 + 56.0 + 12.0, 56.0, 32.0)
+    );
     assert_eq!(navigation_indicator_scale(0.0), 0.0);
     assert!((navigation_indicator_scale(1.0) - 1.0).abs() < 1e-12);
     assert!((navigation_indicator_scale(1e-9) - 0.4).abs() < 1e-6);
