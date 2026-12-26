@@ -594,10 +594,10 @@ impl AppRunner {
     /// Whether [`draw_frame`](Self::draw_frame) should be called: nothing
     /// has been drawn yet, a resize, root change or owner access may have
     /// changed what is on screen, a widget needs to rebuild (an event
-    /// callback set state), or a ticker is running (an animation wants
-    /// the next frame).
+    /// callback set state), a ticker is running (an animation wants the next
+    /// frame), or a transient or post-frame callback is scheduled.
     pub fn needs_frame(&self) -> bool {
-        self.has_pending_changes() || self.owner.has_active_tickers()
+        self.has_pending_changes() || self.owner.needs_frame()
     }
 
     /// Whether something changed that the next frame must show: the part

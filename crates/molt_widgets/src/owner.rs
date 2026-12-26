@@ -80,6 +80,8 @@ pub struct BuildOwner {
     pub(crate) semantics_handlers: HashMap<ElementId, crate::semantics::SemanticsHandlers>,
     /// Post-build callbacks and after-layout hooks.
     pub(crate) hooks: crate::hooks::FrameHooks,
+    /// Transient, persistent, and post-frame callback registries.
+    pub(crate) scheduler: crate::scheduler::FrameScheduler,
     /// Jobs on the worker thread and their completions.
     pub(crate) async_work: crate::async_work::AsyncWork,
     /// Hero transitions waiting for layout and heroes in flight.
@@ -132,6 +134,7 @@ impl BuildOwner {
             scroll: crate::scrollable::ScrollRegistry::default(),
             semantics_handlers: HashMap::new(),
             hooks: crate::hooks::FrameHooks::default(),
+            scheduler: crate::scheduler::FrameScheduler::default(),
             async_work: crate::async_work::AsyncWork::default(),
             heroes: crate::heroes::HeroRegistry::default(),
         }
@@ -327,6 +330,7 @@ impl BuildOwner {
     ///
     /// The first error of the frame, build errors first.
     pub fn pump(&mut self, constraints: BoxConstraints) -> Result<FrameOutput, FrameError> {
+        self.set_scheduler_phase(crate::scheduler::SchedulerPhase::PersistentCallbacks);
         self.poll_async(None);
         self.dispatch_scroll_notifications();
         let mut build_error: Option<BuildError> = None;
@@ -341,6 +345,7 @@ impl BuildOwner {
             let Some(root) = self.render.root() else {
                 self.last_layout = None;
                 self.scroll.last_frame_rounds = rounds;
+                self.finish_frame_callbacks();
                 return match build_error {
                     Some(e) => Err(e.into()),
                     None => Ok(FrameOutput {
@@ -382,6 +387,7 @@ impl BuildOwner {
         }
         self.scroll.last_frame_rounds = rounds;
         let Some(root) = self.render.root() else {
+            self.finish_frame_callbacks();
             return Ok(FrameOutput {
                 display_list: Arc::new(DisplayList::default()),
                 size: Size::ZERO,
@@ -389,6 +395,7 @@ impl BuildOwner {
         };
         let paint = self.render.flush_paint(root);
         self.post_frame_mouse_check();
+        self.finish_frame_callbacks();
         if let Some(e) = build_error {
             return Err(e.into());
         }

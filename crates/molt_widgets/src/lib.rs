@@ -76,6 +76,7 @@ mod platform;
 mod reorderable_list;
 mod routes;
 mod safe_area;
+mod scheduler;
 mod scroll_view;
 mod scrollable;
 mod scrollbar;
@@ -220,6 +221,7 @@ pub use routes::{
     PopupRoute, RawDialogRoute, RelativeRect, show_general_dialog,
 };
 pub use safe_area::{PLACEHOLDER_COLOR, Placeholder, PrimaryScrollController, SafeArea, safe_insets};
+pub use scheduler::{FrameCallbackId, PersistentFrameCallbackId, SchedulerPhase};
 pub use scroll_view::{CustomScrollView, GridView, ListView, ScrollView, SingleChildScrollView};
 pub use scrollable::{
     SCROLL_ACTION_DURATION, SCROLL_LINE_INCREMENT, SCROLL_PAGE_FACTOR, ScrollBehavior, ScrollConfiguration,

@@ -59,8 +59,10 @@ pub(crate) struct TickerEntry {
 
 impl BuildOwner {
     /// Calls [`on_tick`](crate::State::on_tick) on every state whose ticker
-    /// is active, in tree order (depth-first pre-order), like the transient
-    /// frame callbacks of Flutter's `handleBeginFrame`. Call it once per
+    /// is active, in tree order (depth-first pre-order), and then runs every
+    /// transient frame callback registered with
+    /// [`schedule_frame_callback`](Self::schedule_frame_callback) in
+    /// registration order, like Flutter's `handleBeginFrame`. Call it once per
     /// frame, before [`pump`](Self::pump), with a monotonic frame
     /// `timestamp`.
     ///
@@ -68,45 +70,49 @@ impl BuildOwner {
     /// with zero elapsed time. A state that stops its own ticker, or whose
     /// ticker is stopped by an earlier state in the same frame, is not
     /// called. Tickers of elements that are not in the tree are dropped.
+    /// Transient callbacks scheduled during this call wait for the next frame.
     pub fn begin_frame(&mut self, timestamp: Duration) {
-        if self.tickers.is_empty() {
-            return;
-        }
-        let order: Vec<ElementId> = match self.root() {
-            Some(root) => self
-                .elements
-                .descendants(root)
-                .filter(|e| self.tickers.contains_key(e))
-                .collect(),
-            None => Vec::new(),
-        };
-        // Tickers of elements outside the tree cannot fire. Drop them.
-        if order.len() != self.tickers.len() {
-            let live: HashSet<ElementId> = order.iter().copied().collect();
-            self.tickers.retain(|e, _| live.contains(e));
-        }
-        self.hooks.in_tick_phase = true;
-        for element in order {
-            let Some(entry) = self.tickers.get_mut(&element) else {
-                continue;
+        let transient = self.begin_transient_phase(timestamp);
+        if !self.tickers.is_empty() {
+            let order: Vec<ElementId> = match self.root() {
+                Some(root) => self
+                    .elements
+                    .descendants(root)
+                    .filter(|e| self.tickers.contains_key(e))
+                    .collect(),
+                None => Vec::new(),
             };
-            let start = *entry.start.get_or_insert(timestamp);
-            let elapsed = timestamp.saturating_sub(start);
-            self.tick_state(element, elapsed);
-            // Read the next deadline only if the same ticker still runs: a
-            // state that restarted its ticker during the tick wants its new
-            // first frame as soon as possible.
-            let next = self.state_next_tick_after(element, elapsed);
-            if let Some(entry) = self.tickers.get_mut(&element)
-                && entry.start == Some(start)
-            {
-                entry.deadline = next.map(|delay| timestamp.saturating_add(delay));
+            // Tickers of elements outside the tree cannot fire. Drop them.
+            if order.len() != self.tickers.len() {
+                let live: HashSet<ElementId> = order.iter().copied().collect();
+                self.tickers.retain(|e, _| live.contains(e));
             }
+            self.hooks.in_tick_phase = true;
+            for element in order {
+                let Some(entry) = self.tickers.get_mut(&element) else {
+                    continue;
+                };
+                let start = *entry.start.get_or_insert(timestamp);
+                let elapsed = timestamp.saturating_sub(start);
+                self.tick_state(element, elapsed);
+                // Read the next deadline only if the same ticker still runs: a
+                // state that restarted its ticker during the tick wants its new
+                // first frame as soon as possible.
+                let next = self.state_next_tick_after(element, elapsed);
+                if let Some(entry) = self.tickers.get_mut(&element)
+                    && entry.start == Some(start)
+                {
+                    entry.deadline = next.map(|delay| timestamp.saturating_add(delay));
+                }
+            }
+            self.hooks.in_tick_phase = false;
         }
-        self.hooks.in_tick_phase = false;
+        self.run_transient_frame_callbacks(transient, timestamp);
+        self.set_scheduler_phase(crate::scheduler::SchedulerPhase::MidFrameMicrotasks);
         self.run_after_tick_callbacks();
-        // Scroll motions moved during the ticks.
+        // Scroll motions moved during the ticks or transient callbacks.
         self.dispatch_scroll_notifications();
+        self.set_scheduler_phase(crate::scheduler::SchedulerPhase::Idle);
     }
 
     /// Whether any state's ticker is active, so a shell should schedule

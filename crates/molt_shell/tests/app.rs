@@ -285,3 +285,70 @@ fn close_and_background() {
     assert!(!frame.unchanged);
     assert_eq!(frame.base_color, molt_vello::to_peniko_color(Color::BLACK));
 }
+
+#[test]
+fn frame_callbacks_drive_needs_frame() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
+    let mut app = counter_app();
+    app.draw_frame().unwrap();
+    assert!(!app.needs_frame());
+
+    // A persistent callback runs on every frame without requesting frames on its own.
+    let persistent_hits = Rc::new(Cell::new(0u32));
+    let ph = persistent_hits.clone();
+    let pid = app.owner_mut().add_persistent_frame_callback(move |_, _| {
+        ph.set(ph.get() + 1);
+    });
+    app.draw_frame().unwrap();
+    assert_eq!(persistent_hits.get(), 1);
+    assert!(
+        !app.needs_frame(),
+        "persistent callback alone must not keep needs_frame true"
+    );
+
+    // Schedule a transient callback that schedules a second transient callback
+    // (which in turn schedules a re-entrant post-frame callback).
+    let stage = Rc::new(Cell::new(0u32));
+    let s1 = stage.clone();
+    app.owner_mut().schedule_frame_callback(move |cx, _| {
+        s1.set(1);
+        let s2 = s1.clone();
+        cx.schedule_frame_callback(move |cx2, _| {
+            s2.set(2);
+            let s3 = s2.clone();
+            cx2.add_post_frame_callback(move |cx3, _| {
+                s3.set(3);
+                let s4 = s3.clone();
+                cx3.add_post_frame_callback(move |_, _| {
+                    s4.set(4);
+                });
+            });
+        });
+    });
+
+    app.advance_time(Duration::from_millis(16));
+    app.draw_frame().unwrap();
+    assert_eq!(stage.get(), 1);
+    assert!(
+        app.needs_frame(),
+        "second transient callback keeps needs_frame true while pending is Idle"
+    );
+
+    app.advance_time(Duration::from_millis(16));
+    app.draw_frame().unwrap();
+    assert_eq!(stage.get(), 3);
+    assert!(
+        app.needs_frame(),
+        "re-entrant post-frame callback keeps needs_frame true"
+    );
+
+    app.advance_time(Duration::from_millis(16));
+    app.draw_frame().unwrap();
+    assert_eq!(stage.get(), 4);
+    assert!(!app.needs_frame());
+
+    assert!(app.owner_mut().remove_persistent_frame_callback(pid));
+}
